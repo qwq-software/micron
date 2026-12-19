@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Micron — Design, prototype and hand off</title>
+<meta name="description" content="A local-first desktop design tool built in Rust. Draw vectors, connect prototypes and inspect CSS on macOS, Windows and Linux.">
+<meta property="og:image" content="https://qwq-software.github.io/micron/assets/readme/micron.png">
+<link rel="icon" href="apps/desktop/icons/Micron.png">
+<link rel="stylesheet" href="assets/site/main.css">
+<script src="assets/site/main.js" defer></script>
+</head>
+<body>
+<header>
+<a class="brand" href="./"><img src="apps/desktop/icons/Micron.png" width="34" height="34" alt="">Micron</a>
+<nav><a href="#workflow" data-zh="工作流程">Workflow</a><a href="https://github.com/qwq-software/micron#快速开始" data-zh="文档">Docs</a><a href="https://github.com/qwq-software/micron">GitHub ↗</a></nav>
+<button id="lang">中文</button>
+<a class="button small" href="#download" data-zh="下载 ↓">Download ↓</a>
+</header>
+<main>
+<section class="hero">
+<a class="release" href="https://github.com/qwq-software/micron/releases" data-zh="Micron 0.1.0　 发行说明 ↗">Micron 0.1.0　 Release notes ↗</a>
+<h1><span data-zh="从第一笔，">From first sketch</span><br><em data-zh="到交付。">to handoff.</em></h1>
+<p data-zh="在同一块画布上绘制矢量、连接原型、检查代码。设计稿保存在本地，无需登录。">Draw vectors, connect screens and inspect code on one canvas. Your files stay on your computer. No account required.</p>
+<div class="actions"><a class="button" href="#download" data-zh="下载 Micron ↓">Download Micron ↓</a><a class="button secondary" href="https://github.com/qwq-software/micron" data-zh="查看源码 ↗">View source ↗</a></div>
+</section>
+<figure><img src="assets/readme/micron.png" width="1536" height="1024" alt="Micron desktop editor with blue and orange poster studies" fetchpriority="high">
+<figcaption><span data-zh="Micron 桌面版 · 设计示意图">Micron desktop · Design illustration</span><a href="assets/readme/editor.png" data-zh="查看原始截图 ↗">Original screenshot ↗</a></figcaption></figure>
+<section id="workflow">
+<h2 data-zh="一个按钮，三种视角。">One button, three views.</h2>
+<div class="split">
+<div class="steps">
+<button aria-pressed="true"><b data-zh="01　设计">01　Design</b><span data-zh="调整圆角和内边距，把按钮做成可复用的组件。">Set the radius and padding. Reuse the button as a component across screens.</span></button>
+<button aria-pressed="false"><b data-zh="02　原型">02　Prototype</b><span data-zh="点击右侧示例按钮，体验操作后的状态变化。">Try the sample button to see how a click changes its state.</span></button>
+<button aria-pressed="false"><b data-zh="03　交付">03　Handoff</b><span data-zh="查看对应 CSS。将鼠标移到变量上或用键盘聚焦，查看实际值。">Inspect the CSS. Hover or focus the spacing variable to see its value.</span></button>
+</div>
+<div class="demo">
+<div><div class="sample selected">Continue →</div></div>
+<div hidden><button class="sample" id="try">Continue →</button></div>
+<div hidden><pre>.button {
+  padding: <i>var</i>(<u tabindex="0" aria-label="--space, 12px">--space</u>) 24px;
+  border-radius: 12px;
+  background: <strong>#3857ef</strong>;
+  color: <strong>#fff</strong>;
+}</pre></div>
+</div>
+</div>
+</section>
+<section id="download">
+<h2 data-zh="下载 Micron">Get Micron</h2>
+<p data-zh="选择系统下载 0.1.0 桌面版。">Choose your desktop build for version 0.1.0.</p>
+<div class="platforms">
+<a href="https://github.com/qwq-software/micron/releases/download/v0.1.0/Micron-0.1.0-macOS-Universal.zip"><b>macOS ↓</b>13+ · Intel &amp; Apple silicon · ZIP</a>
+<a href="https://github.com/qwq-software/micron/releases/download/v0.1.0/Micron-0.1.0-Windows-x64.exe"><b>Windows ↓</b>x64 · WebView2 · EXE</a>
+<a href="https://github.com/qwq-software/micron/releases/download/v0.1.0/Micron-0.1.0-Linux-x64.tar.gz"><b>Linux ↓</b>x64 · GTK 4 &amp; WebKitGTK 6 · TAR.GZ</a>
+</div>
+<p class="note" data-zh="macOS 包采用临时签名，未经 Apple 公证。Windows 可执行文件未签名。">The macOS build is ad hoc signed and not notarized. The Windows executable is unsigned.</p>
+<a href="https://github.com/qwq-software/micron/releases/tag/v0.1.0" data-zh="发行说明与 SHA-256 校验值 ↗">Release notes and SHA-256 checksums ↗</a>
+</section>
+</main>
+<footer><a href="https://github.com/qwq-software">QWQ Software</a><a href="https://github.com/qwq-software/micron/issues" data-zh="反馈问题 ↗">Report an issue ↗</a></footer>
+</body></html>

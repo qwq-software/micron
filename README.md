@@ -6,7 +6,7 @@
 
 **在本地绘制界面、串联原型，连同设计说明一起交付。**
 
-[快速开始](#快速开始) · [设计流程](#设计流程) · [开发交付](#开发交付) · [代码预览](#代码预览) · [本地数据](#本地数据) · [文件交换](#文件交换) · [开发与测试](#开发与测试)
+[项目主页](https://qwq-software.github.io/micron/) · [下载桌面版](https://github.com/qwq-software/micron/releases/latest) · [快速开始](#快速开始) · [设计流程](#设计流程) · [开发交付](#开发交付) · [代码预览](#代码预览) · [本地数据](#本地数据) · [文件交换](#文件交换) · [开发与测试](#开发与测试)
 
 <img src="assets/readme/micron.png" width="100%" alt="Micron 编辑器示意图，画布上并排展示蓝色与橙色的 Micron 系列海报">
 
@@ -17,6 +17,16 @@
 Micron 是一款用 Rust 和 Native Shell 构建的桌面界面设计工具。你可以在同一份工程里绘制矢量图形、复用组件、制作交互原型，并为开发者导出资源。新建和编辑本地工程无需登录。
 
 ## 快速开始
+
+从 [GitHub Releases](https://github.com/qwq-software/micron/releases) 下载对应平台的文件，并与同一版本的 `SHA256SUMS.txt` 核对。
+
+| 平台 | 运行方式 |
+| --- | --- |
+| macOS 13 及以上 | 解压 Universal ZIP，将 Micron.app 移到「应用程序」。支持 Apple 芯片与 Intel，采用临时签名，未经 Apple 公证 |
+| Windows x64 | 直接运行便携版 EXE，需要 WebView2 Runtime。文件未签名 |
+| Linux x64 | 在配有 GTK 4 和 WebKitGTK 6 的桌面环境中解压 tar.gz，运行 `./Micron/micron`。构建环境为 Ubuntu 24.04 |
+
+### 从源码运行
 
 安装稳定版 Rust 和对应平台的构建工具，在仓库根目录运行应用。
 

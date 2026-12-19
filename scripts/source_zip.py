@@ -8,10 +8,10 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = 'micron'
-TOP = {'Cargo.toml', 'Cargo.lock', 'README.md', 'NOTICE.txt', '.gitignore', '.gitattributes'}
+TOP = {'Cargo.toml', 'Cargo.lock', 'README.md', 'index.html', 'NOTICE.txt', '.gitignore', '.gitattributes'}
 FOLDERS = {'apps', 'crates', 'scripts', 'tests', 'tools'}
 FOLDERS.add('.github')
-DATA_IMAGES = {'assets/readme/micron.png', 'assets/readme/editor.png'}
+SITE = {'assets/site/main.css', 'assets/site/main.js', 'assets/readme/micron.png', 'assets/readme/editor.png'}
 EXCLUDE = {'.git', '.nsh', 'target', 'node_modules', '__pycache__', 'dist', 'build-output'}
 SUFFIXES = {
     '.rs', '.rc', '.m', '.swift', '.ts', '.tsx', '.py', '.sh', '.mjs', '.js',
@@ -25,11 +25,11 @@ DATA = {
 
 
 def sources():
-    required = TOP | DATA | DATA_IMAGES
+    required = TOP | DATA | SITE
     for name in required:
         if not (ROOT / name).is_file() or (ROOT / name).is_symlink():
             raise FileNotFoundError(name)
-    for name in sorted(DATA_IMAGES):
+    for name in sorted(SITE):
         yield name, ROOT / name
     for directory, children, files in os.walk(ROOT):
         folder = Path(directory)
