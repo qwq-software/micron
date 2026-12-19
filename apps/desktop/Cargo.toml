@@ -1,0 +1,60 @@
+[package]
+name = "micron"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+env_logger = "0.11"
+gif = "0.14"
+i_overlay.workspace = true
+micron-export.workspace = true
+micron-vector.workspace = true
+image = { workspace = true, features = ["webp", "gif"] }
+micron-catalog.workspace = true
+micron-document.workspace = true
+micron-project.workspace = true
+micron-fig = { path = "../../crates/micron-fig" }
+micron-html = { path = "../../crates/micron-html" }
+micron-mcp = { path = "../../crates/micron-mcp" }
+micron-plugins.workspace = true
+nsh-core.workspace = true
+nsh-base = { version = "0.9.0", default-features = false, features = ["editor"] }
+regex = "1"
+resvg = { version = "0.48.1", default-features = false, features = ["text", "raster-images"] }
+serde.workspace = true
+serde_json.workspace = true
+skrifa = {version = "0.44", default-features = false, features = ["std"]}
+tokio = { workspace = true, features = ["net", "time", "sync", "io-util", "macros"] }
+unicode-linebreak = "0.1"
+unicode-segmentation = "1"
+ureq.workspace = true
+url = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+platform-linux.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+platform-macos.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+platform-windows.workspace = true
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tempfile = "3"
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+zip = { version = "=2.6.1", default-features = false, features = ["deflate"] }
+moxcms = { version = "0.8", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nsh-core = { workspace = true, features = ["glsl"] }

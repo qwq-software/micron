@@ -1,0 +1,9 @@
+[package]
+name = "micron-vector"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+micron-document.workspace = true
+i_overlay.workspace = true

@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["apps/desktop", "crates/*", "tests/ui"]
+default-members = ["apps/desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+micron-project = { path = "crates/micron-project" }
+micron-vector = { path = "crates/micron-vector" }
+micron-export = { path = "crates/micron-export" }
+i_overlay = "=4.0.6"
+micron-document = { path = "crates/micron-document" }
+micron-catalog = { path = "crates/micron-catalog" }
+micron-plugins = { path = "crates/micron-plugins" }
+tokio = "1"
+nsh-core = { version = "0.9.0", features = ["shader"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "3"
+base64 = "0.22.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+platform-linux = { package = "nsh-platform-linux", version = "0.9.0", default-features = false, features = ["shader", "svg", "net", "webview"] }
+platform-macos = { package = "nsh-platform-macos", version = "0.9.0", default-features = false, features = ["shader", "svg"] }
+platform-windows = { package = "nsh-platform-windows", version = "0.9.0", default-features = false, features = ["shader", "svg", "net", "webview"] }

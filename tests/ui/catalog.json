@@ -1,0 +1,93 @@
+{
+  "kits": [
+    {
+      "name": "Fixture Buttons",
+      "color": 3499501,
+      "items": [
+        {
+          "name": "Primary Button",
+          "width": 144,
+          "height": 44,
+          "radius": 22,
+          "fill": 621567,
+          "label": "Continue",
+          "ink": 16777215,
+          "category": "Buttons"
+        }
+      ]
+    },
+    {
+      "name": "Fixture Controls",
+      "color": 7494075,
+      "items": [
+        {
+          "name": "Card",
+          "width": 250,
+          "height": 132,
+          "radius": 24,
+          "fill": 15591414,
+          "label": "Card title",
+          "ink": 2105380,
+          "category": "Cards"
+        },
+        {
+          "name": "Floating button",
+          "width": 56,
+          "height": 56,
+          "radius": 18,
+          "fill": 14668287,
+          "label": "+",
+          "ink": 2105380,
+          "category": "Buttons"
+        },
+        {
+          "name": "Chip",
+          "width": 112,
+          "height": 32,
+          "radius": 8,
+          "fill": 15261432,
+          "label": "Selected",
+          "ink": 2105380,
+          "category": "Chips"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "Pixel stretch",
+      "category": "Design",
+      "kind": "Shader effect",
+      "price": "Free",
+      "author": "Micron",
+      "action": 2,
+      "color": 3749487,
+      "path": "M3 7V17 M6 4V20 M10 3V21 M15 4V20 M21 7V17"
+    },
+    {
+      "name": "Table builder",
+      "category": "Layout",
+      "kind": "Widget",
+      "price": "Free",
+      "author": "Micron",
+      "action": 3,
+      "color": 5270271,
+      "path": "M4 5H20V20H4Z M4 10H20 M4 15H20 M10 5V20 M5 3V6 M19 3V6"
+    },
+    {
+      "name": "Fixture Resize",
+      "category": "Layout",
+      "kind": "Plugin",
+      "author": "Fixture",
+      "price": "Free",
+      "color": 5270271,
+      "path": "M4 4H20V20H4Z",
+      "plugin": {
+        "id": "test.resize",
+        "version": "1",
+        "description": "Resize the selected layer",
+        "plan": {"api": 1, "steps": [{"field": "w", "value": 67.5}]}
+      }
+    }
+  ]
+}

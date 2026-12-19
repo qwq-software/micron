@@ -1,0 +1,632 @@
+use super::*;
+#[test]
+#[ignore = "large catalog interaction"]
+fn large_catalog_interaction() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::LargeCatalogScene>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    let now = std::time::Instant::now();
+    app.first_render()?;
+    eprintln!("open {:?}", now.elapsed());
+    let mounted = |app: &Headless, prefix: &str| {
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .filter_map(|n| n.test_id)
+            .filter(|id| id.starts_with(prefix))
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>()
+    };
+    let initial = mounted(&app, "layer-");
+    eprintln!(
+        "sidebar {} canvas {}",
+        initial.len(),
+        mounted(&app, "object-").len()
+    );
+    assert!(!initial.is_empty() && initial.len() < 128);
+    assert!(mounted(&app, "object-").len() < 1000);
+    app.wheel("id:Layer viewport", point(px(0.), px(960.)))?;
+    let scrolled = mounted(&app, "layer-");
+    assert!(scrolled.iter().any(|id| !initial.contains(id)));
+    let canvas = app.screen().id("id:canvas")?;
+    for val in ["210", "240"] {
+        let start = std::time::Instant::now();
+        app.clear("id:Width")?;
+        eprintln!("clear {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        app.type_text("id:Width", val)?;
+        eprintln!("type {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        app.submit("id:Width")?;
+        eprintln!("width {:?}", start.elapsed());
+        assert_eq!(app.screen().input_text("id:Width")?, Some(val));
+        assert_eq!(canvas, app.screen().id("id:canvas")?);
+    }
+    let start = std::time::Instant::now();
+    app.press_key("ctrl+z")?;
+    eprintln!("undo {:?}", start.elapsed());
+    assert_eq!(app.screen().input_text("id:Width")?, Some("210"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "large catalog continuous drag"]
+fn continuous_catalog_drag() -> Result<(), String> {
+    use nsh_testing::{TouchAction, TouchPointer};
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::LargeCatalogScene>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    let target = "id:object-6";
+    let presented = presentation(&mut app, 6);
+    let x = |app: &Headless| presented(app, target).origin.x.0;
+    let start = x(&app);
+    let canvas = app.screen().id("id:canvas")?;
+    let tick = |app: &mut Headless, action| app.touch(&[TouchPointer::new(1, vec![action])]);
+    tick(
+        &mut app,
+        TouchAction::Down {
+            target: target.into(),
+            position: Some(point(px(8.), px(8.))),
+        },
+    )?;
+    let t = std::time::Instant::now();
+    tick(&mut app, TouchAction::Pause { duration: None })?;
+    eprintln!("pause {:?}", t.elapsed());
+    let mut times = vec![];
+    for i in 1..=32 {
+        let t = std::time::Instant::now();
+        tick(
+            &mut app,
+            TouchAction::Move {
+                position: point(px(8. + i as f32 * 4.), px(8. + i as f32)),
+            },
+        )?;
+        times.push(t.elapsed());
+    }
+
+    let first = times.remove(0);
+    times.sort();
+    eprintln!(
+        "drag first {first:?} median {:?} p95 {:?}",
+        times[15], times[29]
+    );
+    let preview = x(&app);
+    assert!((preview - start - 128.).abs() < 10., "{start} -> {preview}");
+    let t = std::time::Instant::now();
+    tick(&mut app, TouchAction::Up)?;
+    eprintln!("drop {:?}", t.elapsed());
+    assert_eq!(canvas, app.screen().id("id:canvas")?);
+    assert_eq!(preview, x(&app));
+    app.press_key("ctrl+z")?;
+    assert_eq!(x(&app), start);
+    Ok(())
+}
+
+#[test]
+#[ignore = "mixed-script rich text layout"]
+fn rich_article_resize() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::RichArticleScene>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    let mut times = vec![];
+    for width in ["320", "240", "300", "220", "280"] {
+        app.clear("id:Width")?;
+        app.type_text("id:Width", width)?;
+        let t = std::time::Instant::now();
+        app.submit("id:Width")?;
+        times.push(t.elapsed());
+        assert_eq!(app.screen().input_text("id:Width")?, Some(width));
+        assert!(app.screen().layout("id:object-0")?.is_some());
+    }
+    times.sort();
+    eprintln!("rich resize median {:?}", times[2]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn motion_presets_edit_and_undo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:layer-1")?;
+    app.press("id:tool-false-2")?;
+    assert_eq!(app.screen().count("id:Duration seconds")?, 0);
+    app.press("id:Transform origin")?;
+    app.press("id:Origin 0 100")?;
+    assert_eq!(app.screen().input_text("id:Origin Y")?, Some("100%"));
+    app.press_key("Escape")?;
+    app.clear("id:Current time")?;
+    app.type_text("id:Current time", "00:00:250")?;
+    app.submit("id:Current time")?;
+    app.press("id:Add animation")?;
+    app.press("id:Add Scale")?;
+    app.wait_for("id:Apply animation")?;
+    assert_eq!(app.screen().input_text("id:Animation Delay")?, Some("250"));
+    app.press("id:Browse animations")?;
+    app.press("id:Animations Libraries")?;
+    app.press("id:Animations Custom")?;
+    app.press("id:Animation view")?;
+    app.press("id:Animation filter")?;
+    app.press("id:Filter Cycle")?;
+    assert_eq!(app.screen().count("id:Preset Position")?, 0);
+    app.wait_for("id:Preset Pulse")?;
+    app.press("id:Preset Pulse")?;
+    app.wait_for("id:Animation 2")?;
+    app.wait_for("id:Animation 4")?;
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().count("id:Animation 2")?, 0);
+    assert_eq!(app.screen().count("id:Animation 4")?, 0);
+    app.press("id:Animation presets")?;
+    app.press("id:Transform origin")?;
+    app.wait_for("id:Origin X")?;
+    app.wait_for("id:Animation browser")?;
+    app.press("id:Transform origin")?;
+    app.type_text("id:Search animations", "pos")?;
+    assert_eq!(app.screen().count("id:Preset Scale")?, 0);
+    app.press("id:Preset Position")?;
+    app.press("id:Animation Direction")?;
+    app.press("id:Animation option Right")?;
+    app.clear("id:Animation Distance")?;
+    app.type_text("id:Animation Distance", "150")?;
+    app.press("id:Apply animation")?;
+    app.press("id:Animation 1")?;
+    assert_eq!(
+        app.screen().input_text("id:Animation Distance")?,
+        Some("150")
+    );
+    app.press("id:Close animations")?;
+    app.press("id:Preview track 1")?;
+    app.press("id:Preview track 1")?;
+    app.press("id:Remove animation")?;
+    assert_eq!(app.screen().count("id:Animation 1")?, 0);
+    app.press_key("mod+z")?;
+    app.wait_for("id:Animation 1")?;
+    app.press("id:layer-2")?;
+    app.press("id:Animation presets")?;
+    app.press("id:Animations Libraries")?;
+    app.press("id:Reuse animation 1 1")?;
+    assert_eq!(
+        app.screen().input_text("id:Animation Distance")?,
+        Some("150")
+    );
+    app.press("id:Apply animation")?;
+    app.wait_for("id:Animation 1")?;
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().count("id:Animation 1")?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn prototype_agent_only_for_frames_preserves_draft() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("r")?;
+    app.press_at("id:canvas", point(px(140.), px(180.)))?;
+    app.press_key("alt+mod+g")?;
+    app.press("id:Prototype")?;
+    for _ in 0..2 {
+        app.press("id:Prototype with Agent")?;
+        app.wait_for("id:chat")?;
+        assert_eq!(app.screen().count("id:Floating agent")?, 0);
+        assert_eq!(
+            app.screen().input_text("id:chat")?,
+            Some("Make this screen a wired prototype")
+        );
+        assert_eq!(app.screen().count("id:Prompt selection")?, 1);
+    }
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let card = bounds("id:Find and add missing interactions");
+    let composer = bounds("id:Agent composer");
+    assert_eq!(bounds("id:Prototype with Agent").size.height.0, 24.);
+    assert_eq!(card.size.height.0, 42.);
+    assert_eq!(card.size.width, composer.size.width);
+    assert_eq!(bounds("id:Prompt selection").size.height.0, 20.);
+    assert_eq!(composer.size.height.0, 162.);
+    assert_eq!(bounds("id:Send AI").size.width.0, 24.);
+    app.press("id:Remove prompt context")?;
+    assert_eq!(app.screen().count("id:Prompt selection")?, 0);
+    app.press("id:Attach selection")?;
+    app.press("id:Find and add missing interactions")?;
+    assert_eq!(
+        app.screen().input_text("id:chat")?,
+        Some("Find and add missing interactions")
+    );
+    app.clear("id:chat")?;
+    app.type_text("id:chat", "Connect checkout to confirmation")?;
+    app.press("id:Chat history")?;
+    app.wait_for("id:Back to chat")?;
+    let recent = app.screen().layout("id:Back to chat")?.unwrap().bounds;
+    let title = app
+        .screen()
+        .layout("Connect checkout to confirmation")?
+        .unwrap()
+        .bounds;
+    assert_eq!(recent.size.height.0, 48.);
+    assert_eq!(title.origin.x.0 - recent.origin.x.0, 50.);
+    app.press("id:Prototype with Agent")?;
+    app.wait_for("id:chat")?;
+    assert_eq!(
+        app.screen().input_text("id:chat")?,
+        Some("Connect checkout to confirmation")
+    );
+    app.press("id:Design")?;
+    assert_eq!(
+        app.screen().count("id:Find and add missing interactions")?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn prototype_preferences_and_command_selection() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("r")?;
+    app.press_at("id:canvas", point(px(140.), px(180.)))?;
+    app.press("id:Prototype")?;
+    app.wait_for("id:Prototype position")?;
+    assert_eq!(app.screen().count("id:Prototype with Agent")?, 0);
+    app.press("id:Prototype position")?;
+    assert!(app.shows("Sticky (stop at top edge)"));
+    app.press("id:Prototype position-2")?;
+    assert!(app.shows("Sticky"));
+    app.press_key("mod+z")?;
+    assert!(app.shows("Scroll with parent"));
+    app.press("id:Prototype position")?;
+    app.press("id:Prototype position-1")?;
+    assert!(app.shows("Fixed"));
+    app.press("id:Add interaction")?;
+    app.press("id:trigger-Hover")?;
+    app.press("id:Prototype transition")?;
+    app.press("id:Prototype transition-1")?;
+    for val in ["0", "10001", "425"] {
+        app.clear("id:Transition duration")?;
+        app.type_text("id:Transition duration", val)?;
+        if val == "425" {
+            let field = app.screen().id("id:Transition duration")?;
+            app.fast_forward(std::time::Duration::from_secs(4))?;
+            assert_eq!(field, app.screen().id("id:Transition duration")?);
+        }
+        app.submit("id:Transition duration")?;
+        assert_eq!(app.shows("Enter 1–10000 ms"), val != "425");
+    }
+    app.press("id:Prototype transition")?;
+    app.press("id:Prototype transition-1")?;
+    assert_eq!(
+        app.screen().input_text("id:Transition duration")?,
+        Some("425")
+    );
+    app.press("id:Prototype action")?;
+    app.press("id:Prototype action-1")?;
+    assert_eq!(app.screen().count("id:Transition duration")?, 0);
+    app.press("id:Prototype action")?;
+    app.press("id:Prototype action-0")?;
+    assert_eq!(
+        app.screen().input_text("id:Transition duration")?,
+        Some("425")
+    );
+    app.press("Remove interaction")?;
+    app.press("id:Design")?;
+    app.press_key("mod+k")?;
+    app.wait_for("id:actions-query")?;
+    assert_eq!(app.screen().count("id:tool-palette")?, 0);
+    app.wait_for("id:Command selection")?;
+    app.press_key("escape")?;
+    app.wait_for("id:tool-palette")?;
+    app.press_key("mod+k")?;
+    app.press("id:Clear command selection")?;
+    assert_eq!(app.screen().count("id:Command selection")?, 0);
+    app.press_key("escape")?;
+    app.wait_for("id:tool-palette")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn marquee_preview_and_three_snap_lines() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for x in [100., 270.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(210.)))?;
+    }
+    let pos = presentation(&mut app, 4);
+    let dx = pos(&app, "id:object-5").origin.x.0 - pos(&app, "id:object-4").origin.x.0;
+    assert_eq!(
+        pos(&app, "id:object-4").origin.x.0 - pos(&app, "id:canvas").origin.x.0,
+        100.
+    );
+    let reference = pos(&app, "id:object-4");
+    app.drag_and_hold(
+        "id:resize-5--1-0",
+        point(px(reference.size.width.0 - dx + 2.), px(0.)),
+        Default::default(),
+    )?;
+    let guide = pos(&app, "id:Snap vertical");
+    assert_eq!(guide.size.width.0, 1.);
+    assert_eq!(guide.size.height, reference.size.height);
+    assert_eq!(guide.origin.y, reference.origin.y);
+    app.drop_held()?;
+    assert_eq!(app.screen().count("id:Snap vertical")?, 0);
+    app.press_key("mod+z")?;
+    app.drag_and_hold(
+        "id:object-4",
+        point(px(dx - 2.), px(2.)),
+        Default::default(),
+    )?;
+    assert_eq!(pos(&app, "id:object-4"), pos(&app, "id:object-5"));
+    assert_eq!(app.screen().count("id:Snap horizontal")?, 3);
+    assert_eq!(app.screen().count("id:Snap vertical")?, 3);
+    app.drop_held()?;
+    assert_eq!(app.screen().count("id:Snap vertical")?, 0);
+    app.press_key("mod+z")?;
+    let canvas = app.screen().layout("id:canvas")?.unwrap().bounds.size;
+    app.drag_and_hold(
+        "id:canvas",
+        point(
+            px(40. - canvas.width.0 / 2.),
+            px(120. - canvas.height.0 / 2.),
+        ),
+        Default::default(),
+    )?;
+    assert_eq!(app.screen().count("id:Layer outline")?, 2);
+    assert_eq!(app.screen().count("id:Selection size")?, 1);
+    let preview = pos(&app, "id:Selection bounds");
+    for id in [4, 5] {
+        let ring = pos(&app, &format!("id:smart-center-{id}"));
+        let layer = pos(&app, &format!("id:object-{id}"));
+        assert_eq!(ring.size.width.0, 12.);
+        assert!((ring.origin.x.0 + 6. - layer.origin.x.0 - layer.size.width.0 / 2.).abs() < 1.);
+    }
+    app.drop_held()?;
+    assert_eq!(app.screen().count("id:Layer outline")?, 2);
+    app.wait_for("id:resize-selection-1-1")?;
+    assert_eq!(preview, pos(&app, "id:Selection bounds"));
+    assert_eq!(app.screen().count("id:Selection size")?, 1);
+    let before = pos(&app, "id:object-5");
+    app.drag_and_hold(
+        "id:resize-selection-1-1",
+        point(px(56.), px(36.)),
+        Default::default(),
+    )?;
+    assert!(pos(&app, "id:object-5").size.width > before.size.width);
+    app.press_key("escape")?;
+    app.drop_held()?;
+    assert_eq!(pos(&app, "id:object-5"), before);
+    app.drag(
+        "id:resize-selection-1-1",
+        point(px(80.), px(20.)),
+        Default::default(),
+    )?;
+    assert!(pos(&app, "id:object-5").size.width > before.size.width);
+    app.press_key("mod+z")?;
+    assert_eq!(pos(&app, "id:object-5"), before);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn equal_spacing_shows_both_gaps_and_respects_bypass() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(1440.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for x in [80., 240., 460.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(180.)))?;
+    }
+    let drag = |app: &mut Headless| {
+        app.drag_and_hold("id:object-6", point(px(-57.), px(0.)), Default::default())
+    };
+    drag(&mut app)?;
+    assert_eq!(app.screen().count("id:Equal spacing")?, 2);
+    app.drop_held()?;
+    assert_eq!(app.screen().count("id:Equal spacing")?, 0);
+    app.press_key("ctrl+z")?;
+    app.hold_keys("ctrl", true)?;
+    drag(&mut app)?;
+    assert_eq!(app.screen().count("id:Equal spacing")?, 0);
+    app.drop_held()?;
+    app.hold_keys("ctrl", false)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn grid_gutter_drag_matches_row_gap_and_undoes() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(1440.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    let rect = |app: &Headless, id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let draw = |app: &mut Headless, x, y| -> Result<(), String> {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(y)))?;
+        Ok(())
+    };
+    draw(&mut app, 80., 100.)?;
+    let tile = rect(&app, "id:object-4");
+    let step = tile.size.height.0 + 24.;
+    draw(&mut app, 80., 100. + step)?;
+    draw(&mut app, 460., 100.)?;
+    app.drag(
+        "id:resize-6-1-1",
+        point(px(0.), px(step)),
+        Default::default(),
+    )?;
+    let before = rect(&app, "id:object-6");
+    let target = tile.origin.x.0 + tile.size.width.0 + 24.;
+    let movement = point(px(target + 3. - before.origin.x.0), px(1.));
+    app.drag_and_hold("id:object-6", movement, Default::default())?;
+    assert_eq!(app.screen().count("id:Equal spacing")?, 2);
+    assert_eq!(app.screen().count("id:Snap horizontal")?, 2);
+    app.drop_held()?;
+    assert_eq!(rect(&app, "id:object-6").origin.x.0, target);
+    assert_eq!(app.screen().count("id:Equal spacing")?, 0);
+    app.press_key("ctrl+z")?;
+    assert_eq!(rect(&app, "id:object-6"), before);
+    app.hold_keys("ctrl", true)?;
+    app.drag_and_hold("id:object-6", movement, Default::default())?;
+    assert_eq!(app.screen().count("id:Equal spacing")?, 0);
+    app.drop_held()?;
+    app.hold_keys("ctrl", false)?;
+    assert_eq!(rect(&app, "id:object-6").origin.x.0, target + 3.);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn continuous_shape_resize() -> Result<(), String> {
+    use nsh_testing::{TouchAction, TouchPointer};
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    let tick = |app: &mut Headless, action| app.touch(&[TouchPointer::new(1, vec![action])]);
+    for (k, name) in ["Rectangle", "Ellipse", "Polygon", "Star"]
+        .into_iter()
+        .enumerate()
+    {
+        app.press("id:tool-menu-2")?;
+        app.press(name)?;
+        app.drag("id:canvas", point(px(160.), px(120.)), Default::default())?;
+        let object = format!("id:object-{}", k + 4);
+        let width = |app: &Headless| {
+            app.screen()
+                .layout(&object)
+                .unwrap()
+                .unwrap()
+                .bounds
+                .size
+                .width
+                .0
+        };
+        let start = width(&app);
+        let canvas = app.screen().id("id:canvas")?;
+        tick(
+            &mut app,
+            TouchAction::Down {
+                target: format!("id:resize-{}-1-1", k + 4),
+                position: Some(point(px(6.), px(6.))),
+            },
+        )?;
+        tick(
+            &mut app,
+            TouchAction::Move {
+                position: point(px(7.), px(7.)),
+            },
+        )?;
+        assert_eq!(width(&app), start, "{name} changed on jitter");
+        let mut times = Vec::new();
+        for step in 1..=24 {
+            let dx = if step % 2 == 0 { step * 12 } else { -step * 3 };
+            let now = std::time::Instant::now();
+            tick(
+                &mut app,
+                TouchAction::Move {
+                    position: point(px(6. + dx as f32), px(6. + step as f32 * 5.)),
+                },
+            )?;
+            times.push(now.elapsed());
+            assert!(
+                (width(&app) - start - dx as f32).abs() < 6.,
+                "{name} step {step}, width {}",
+                width(&app)
+            );
+        }
+        times.sort();
+        eprintln!("{name} resize median {:?} p95 {:?}", times[12], times[22]);
+        let preview = width(&app);
+        tick(&mut app, TouchAction::Up)?;
+        assert_eq!(canvas, app.screen().id("id:canvas")?);
+        assert_eq!(width(&app), preview);
+        app.press_key("ctrl+z")?;
+        assert_eq!(width(&app), start);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn rotated_resize_uses_canvas_delta() -> Result<(), String> {
+    use nsh_testing::{TouchAction, TouchPointer};
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for (id, name) in [(4, "Rectangle"), (5, "Ellipse")] {
+        app.press("id:tool-menu-2")?;
+        app.press(name)?;
+        app.drag("id:canvas", point(px(160.), px(80.)), Default::default())?;
+        for _ in 0..3 {
+            app.press("id:Rotate 90")?;
+        }
+        // After 270°, the local left edge is on the bottom. Headless
+        // touch dispatch needs the handle ID and reports page-space deltas.
+        let object = format!("id:object-{id}");
+        let bounds = app.screen().layout(&object)?.unwrap().bounds;
+        app.touch(&[TouchPointer::new(
+            1,
+            vec![
+                TouchAction::Down {
+                    target: format!("id:resize-{id}--1-0"),
+                    position: Some(point(px(6.), px(6.))),
+                },
+                TouchAction::Move {
+                    position: point(px(6.), px(38.)),
+                },
+                TouchAction::Up,
+            ],
+        )])?;
+        let after = app.screen().layout(&object)?.unwrap().bounds;
+        assert_eq!(after.size.width.0, bounds.size.width.0 + 32., "{name}");
+        assert_eq!(after.size.height, bounds.size.height);
+        app.press_key("ctrl+z")?;
+        assert_eq!(
+            app.screen().layout(&object)?.unwrap().bounds.size,
+            bounds.size
+        );
+    }
+    Ok(())
+}

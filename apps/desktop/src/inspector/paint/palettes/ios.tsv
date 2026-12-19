@@ -1,0 +1,71 @@
+Accents	Red	FF383C
+Accents	Orange	FF8D28
+Accents	Yellow	FFCC00
+Accents	Green	34C759
+Accents	Mint	00C7BE
+Accents	Teal	00C3D0
+Accents	Cyan	00C0E8
+Accents	Blue	0088FF
+Accents	Indigo	6155F5
+Accents	Purple	CB30E0
+Accents	Pink	FF2D55
+Accents	Brown	AC7F5E
+Backgrounds	Primary	FFFFFF
+Backgrounds	Secondary	F2F2F7
+Grays	Gray	8E8E93
+Grays	Gray 2	AEAEB2
+Grays	Gray 3	C7C7CC
+Grays	Gray 4	D1D1D6
+Grays	Gray 5	E5E5EA
+Grays	Gray 6	F2F2F7
+Labels	Primary	000000
+Backgrounds	Tertiary	FFFFFF
+Backgrounds	Primary - Elevated	FFFFFF
+Backgrounds	Secondary - Elevated	F2F2F7
+Backgrounds	Tertiary - Elevated	FFFFFF
+Grouped Backgrounds	Primary	F2F2F7
+Grouped Backgrounds	Secondary	FFFFFF
+Grouped Backgrounds	Tertiary	F2F2F7
+Labels	Secondary	3C3C4399
+Labels	Tertiary	3C3C434D
+Labels	Quaternary	3C3C432E
+Fills	Primary	78788033
+Fills	Secondary	78788029
+Fills	Tertiary	7676801F
+Fills	Quaternary	74748014
+Separators	Default	3C3C434A
+Separators	Opaque	C6C6C8
+Dark / Accents	Red	FF4245
+Dark / Accents	Orange	FF9230
+Dark / Accents	Yellow	FFD600
+Dark / Accents	Green	30D158
+Dark / Accents	Mint	63E6E2
+Dark / Accents	Teal	00D2E0
+Dark / Accents	Cyan	3CD3FE
+Dark / Accents	Blue	0091FF
+Dark / Accents	Indigo	6D7CFF
+Dark / Accents	Purple	DB34F2
+Dark / Accents	Pink	FF375F
+Dark / Accents	Brown	B78A66
+Dark / Backgrounds	Primary	000000
+Dark / Backgrounds	Secondary	1C1C1E
+Dark / Backgrounds	Tertiary	2C2C2E
+Dark / Backgrounds	Primary - Elevated	1C1C1E
+Dark / Backgrounds	Secondary - Elevated	2C2C2E
+Dark / Backgrounds	Tertiary - Elevated	3A3A3C
+Dark / Labels	Primary	FFFFFF
+Dark / Labels	Secondary	EBEBF599
+Dark / Labels	Tertiary	EBEBF54D
+Dark / Labels	Quaternary	EBEBF52E
+Dark / Grays	Gray	8E8E93
+Dark / Grays	Gray 2	636366
+Dark / Grays	Gray 3	48484A
+Dark / Grays	Gray 4	3A3A3C
+Dark / Grays	Gray 5	2C2C2E
+Dark / Grays	Gray 6	1C1C1E
+Dark / Fills	Primary	7878805C
+Dark / Fills	Secondary	78788052
+Dark / Fills	Tertiary	7676803D
+Dark / Fills	Quaternary	7474802E
+Dark / Separators	Default	54545899
+Dark / Separators	Opaque	38383A

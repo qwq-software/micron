@@ -1,0 +1,362 @@
+Dark / Background	Default / Default	1E1E1E
+Dark / Background	Default / Default Hover	383838
+Dark / Background	Default / Secondary	2C2C2C
+Dark / Background	Default / Secondary Hover	1E1E1E
+Dark / Background	Default / Tertiary	444444
+Dark / Background	Default / Tertiary Hover	383838
+Dark / Background	Neutral / Default	B2B2B2
+Dark / Background	Neutral / Hover	949494
+Dark / Background	Neutral / Secondary	303030
+Dark / Background	Neutral / Secondary Hover	242424
+Dark / Background	Neutral / Tertiary	303030
+Dark / Background	Neutral / Tertiary Hover	242424
+Dark / Background	Brand / Default	F5F5F5
+Dark / Background	Brand / Hover	D9D9D9
+Dark / Background	Brand / Secondary	444444
+Dark / Background	Brand / Secondary Hover	757575
+Dark / Background	Brand / Tertiary	444444
+Dark / Background	Brand / Tertiary Hover	2C2C2C
+Dark / Background	Positive / Default	008043
+Dark / Background	Positive / Hover	02542D
+Dark / Background	Positive / Secondary	02542D
+Dark / Background	Positive / Secondary Hover	024023
+Dark / Background	Positive / Tertiary	024023
+Dark / Background	Positive / Tertiary Hover	062D1B
+Dark / Background	Warning / Default	E8B931
+Dark / Background	Warning / Hover	E5A000
+Dark / Background	Warning / Secondary	682D03
+Dark / Background	Warning / Secondary Hover	522504
+Dark / Background	Warning / Tertiary	522504
+Dark / Background	Warning / Tertiary Hover	401B01
+Dark / Background	Danger / Default	C00F0C
+Dark / Background	Danger / Hover	900B09
+Dark / Background	Danger / Secondary	690807
+Dark / Background	Danger / Secondary Hover	4D0B0A
+Dark / Background	Danger / Tertiary	4D0B0A
+Dark / Background	Danger / Tertiary Hover	300603
+Dark / Background	Disabled / Default	383838
+Dark / Background	Utilities / Scrim	000000CC
+Dark / Background	Utilities / Blanket	000000B2
+Dark / Background	Utilities / Overlay	00000080
+Dark / Background	Utilities / Measurement	8A226F
+Dark / Border	Default / Default	444444
+Dark / Border	Default / Secondary	757575
+Dark / Border	Default / Tertiary	B3B3B3
+Dark / Border	Neutral / Default	F3F3F3
+Dark / Border	Neutral / Secondary	949494
+Dark / Border	Neutral / Tertiary	767676
+Dark / Border	Brand / Default	F5F5F5
+Dark / Border	Brand / Secondary	D9D9D9
+Dark / Border	Brand / Tertiary	B3B3B3
+Dark / Border	Positive / Default	CFF7D3
+Dark / Border	Positive / Secondary	85E0A3
+Dark / Border	Positive / Tertiary	009951
+Dark / Border	Warning / Default	FFF1C2
+Dark / Border	Warning / Secondary	E8B931
+Dark / Border	Warning / Tertiary	BF6A02
+Dark / Border	Danger / Default	FDD3D0
+Dark / Border	Danger / Secondary	F4776A
+Dark / Border	Danger / Tertiary	EC221F
+Dark / Border	Disabled / Default	444444
+Dark / Border	Utilities / Measurement	D732A8
+Dark / Border	Utilities / Swatch	FFFFFF3D
+Dark / Icon	Default / Default	FFFFFF
+Dark / Icon	Default / Secondary	FFFFFFB2
+Dark / Icon	Default / Tertiary	FFFFFF66
+Dark / Icon	Neutral / Default	E3E3E3
+Dark / Icon	Neutral / Secondary	CDCDCD
+Dark / Icon	Neutral / Tertiary	B2B2B2
+Dark / Icon	Neutral / On Neutral	242424
+Dark / Icon	Neutral / On Neutral Secondary	F3F3F3
+Dark / Icon	Neutral / On Neutral Tertiary	F3F3F3
+Dark / Icon	Brand / Default	F5F5F5
+Dark / Icon	Brand / Secondary	D9D9D9
+Dark / Icon	Brand / Tertiary	B3B3B3
+Dark / Icon	Brand / On Brand	1E1E1E
+Dark / Icon	Brand / On Brand Secondary	F5F5F5
+Dark / Icon	Brand / On Brand Tertiary	F5F5F5
+Dark / Icon	Positive / Default	CFF7D3
+Dark / Icon	Positive / Secondary	85E0A3
+Dark / Icon	Positive / Tertiary	009951
+Dark / Icon	Positive / On Positive	EBFFEE
+Dark / Icon	Positive / On Positive Secondary	EBFFEE
+Dark / Icon	Positive / On Positive Tertiary	EBFFEE
+Dark / Icon	Warning / Default	FFF1C2
+Dark / Icon	Warning / Secondary	E8B931
+Dark / Icon	Warning / Tertiary	BF6A02
+Dark / Icon	Warning / On Warning	401B01
+Dark / Icon	Warning / On Warning Secondary	FFFBEB
+Dark / Icon	Warning / On Warning Tertiary	FFFBEB
+Dark / Icon	Danger / Default	FDD3D0
+Dark / Icon	Danger / Secondary	F4776A
+Dark / Icon	Danger / Tertiary	EC221F
+Dark / Icon	Danger / On Danger	FEE9E7
+Dark / Icon	Danger / On Danger Secondary	FEE9E7
+Dark / Icon	Danger / On Danger Tertiary	FEE9E7
+Dark / Icon	Disabled / Default	757575
+Dark / Icon	Disabled / On Disabled	B3B3B3
+Dark / Icon	Utilities / Icon	F19EDC
+Dark / Icon	Utilities / Icon On Measurement	FAE1FA
+Dark / Text	Default / Default	FFFFFF
+Dark / Text	Default / Secondary	FFFFFFB2
+Dark / Text	Default / Tertiary	FFFFFF66
+Dark / Text	Neutral / Default	E3E3E3
+Dark / Text	Neutral / Secondary	CDCDCD
+Dark / Text	Neutral / Tertiary	B2B2B2
+Dark / Text	Neutral / On Neutral	242424
+Dark / Text	Neutral / On Neutral Secondary	F3F3F3
+Dark / Text	Neutral / On Neutral Tertiary	F3F3F3
+Dark / Text	Brand / Default	F5F5F5
+Dark / Text	Brand / Secondary	D9D9D9
+Dark / Text	Brand / Tertiary	B3B3B3
+Dark / Text	Brand / On Brand	1E1E1E
+Dark / Text	Brand / On Brand Secondary	F5F5F5
+Dark / Text	Brand / On Brand Tertiary	F5F5F5
+Dark / Text	Positive / Default	CFF7D3
+Dark / Text	Positive / Secondary	85E0A3
+Dark / Text	Positive / Tertiary	009951
+Dark / Text	Positive / On Positive	EBFFEE
+Dark / Text	Positive / On Positive Secondary	EBFFEE
+Dark / Text	Positive / On Positive Tertiary	EBFFEE
+Dark / Text	Warning / Default	FFF1C2
+Dark / Text	Warning / Secondary	E8B931
+Dark / Text	Warning / Tertiary	BF6A02
+Dark / Text	Warning / On Warning	401B01
+Dark / Text	Warning / On Warning Secondary	FFFBEB
+Dark / Text	Warning / On Warning Tertiary	FFFBEB
+Dark / Text	Danger / Default	FDD3D0
+Dark / Text	Danger / Secondary	F4776A
+Dark / Text	Danger / Tertiary	EC221F
+Dark / Text	Danger / On Danger	FEE9E7
+Dark / Text	Danger / On Danger Secondary	FEE9E7
+Dark / Text	Danger / On Danger Tertiary	FEE9E7
+Dark / Text	Disabled / Default	757575
+Dark / Text	Disabled / On Disabled	B3B3B3
+Dark / Text	Utilities / Text On Overlay	FFFFFF
+Dark / Text	Utilities / Text On Measurement	FAE1FA
+Light / Background	Default / Default	FFFFFF
+Light / Background	Default / Default Hover	F5F5F5
+Light / Background	Default / Secondary	F5F5F5
+Light / Background	Default / Secondary Hover	E6E6E6
+Light / Background	Default / Tertiary	D9D9D9
+Light / Background	Default / Tertiary Hover	B3B3B3
+Light / Background	Neutral / Default	5A5A5A
+Light / Background	Neutral / Hover	434343
+Light / Background	Neutral / Secondary	CDCDCD
+Light / Background	Neutral / Secondary Hover	B2B2B2
+Light / Background	Neutral / Tertiary	E3E3E3
+Light / Background	Neutral / Tertiary Hover	CDCDCD
+Light / Background	Brand / Default	2C2C2C
+Light / Background	Brand / Hover	1E1E1E
+Light / Background	Brand / Secondary	E6E6E6
+Light / Background	Brand / Secondary Hover	D9D9D9
+Light / Background	Brand / Tertiary	F5F5F5
+Light / Background	Brand / Tertiary Hover	E6E6E6
+Light / Background	Positive / Default	14AE5C
+Light / Background	Positive / Hover	009951
+Light / Background	Positive / Secondary	CFF7D3
+Light / Background	Positive / Secondary Hover	AFF4C6
+Light / Background	Positive / Tertiary	EBFFEE
+Light / Background	Positive / Tertiary Hover	CFF7D3
+Light / Background	Warning / Default	E8B931
+Light / Background	Warning / Hover	E5A000
+Light / Background	Warning / Secondary	FFF1C2
+Light / Background	Warning / Secondary Hover	FFE8A3
+Light / Background	Warning / Tertiary	FFFBEB
+Light / Background	Warning / Tertiary Hover	FFF1C2
+Light / Background	Danger / Default	EC221F
+Light / Background	Danger / Hover	C00F0C
+Light / Background	Danger / Secondary	FDD3D0
+Light / Background	Danger / Secondary Hover	FCB3AD
+Light / Background	Danger / Tertiary	FEE9E7
+Light / Background	Danger / Tertiary Hover	FDD3D0
+Light / Background	Disabled / Default	D9D9D9
+Light / Background	Utilities / Scrim	FFFFFFCC
+Light / Background	Utilities / Blanket	000000B2
+Light / Background	Utilities / Overlay	00000080
+Light / Background	Utilities / Measurement	FAE1FA
+Light / Border	Default / Default	D9D9D9
+Light / Border	Default / Secondary	757575
+Light / Border	Default / Tertiary	383838
+Light / Border	Neutral / Default	303030
+Light / Border	Neutral / Secondary	767676
+Light / Border	Neutral / Tertiary	B2B2B2
+Light / Border	Brand / Default	2C2C2C
+Light / Border	Brand / Secondary	444444
+Light / Border	Brand / Tertiary	757575
+Light / Border	Positive / Default	02542D
+Light / Border	Positive / Secondary	009951
+Light / Border	Positive / Tertiary	14AE5C
+Light / Border	Warning / Default	522504
+Light / Border	Warning / Secondary	975102
+Light / Border	Warning / Tertiary	BF6A02
+Light / Border	Danger / Default	900B09
+Light / Border	Danger / Secondary	C00F0C
+Light / Border	Danger / Tertiary	EC221F
+Light / Border	Disabled / Default	B3B3B3
+Light / Border	Utilities / Measurement	F19EDC
+Light / Border	Utilities / Swatch	0000003D
+Light / Icon	Default / Default	1E1E1E
+Light / Icon	Default / Secondary	757575
+Light / Icon	Default / Tertiary	B3B3B3
+Light / Icon	Neutral / Default	303030
+Light / Icon	Neutral / Secondary	5A5A5A
+Light / Icon	Neutral / Tertiary	767676
+Light / Icon	Neutral / On Neutral	F3F3F3
+Light / Icon	Neutral / On Neutral Secondary	303030
+Light / Icon	Neutral / On Neutral Tertiary	434343
+Light / Icon	Brand / Default	2C2C2C
+Light / Icon	Brand / Secondary	444444
+Light / Icon	Brand / Tertiary	757575
+Light / Icon	Brand / On Brand	F5F5F5
+Light / Icon	Brand / On Brand Secondary	1E1E1E
+Light / Icon	Brand / On Brand Tertiary	2C2C2C
+Light / Icon	Positive / Default	02542D
+Light / Icon	Positive / Secondary	009951
+Light / Icon	Positive / Tertiary	14AE5C
+Light / Icon	Positive / On Positive	EBFFEE
+Light / Icon	Positive / On Positive Secondary	02542D
+Light / Icon	Positive / On Positive Tertiary	024023
+Light / Icon	Warning / Default	522504
+Light / Icon	Warning / Secondary	975102
+Light / Icon	Warning / Tertiary	BF6A02
+Light / Icon	Warning / On Warning	401B01
+Light / Icon	Warning / On Warning Secondary	682D03
+Light / Icon	Warning / On Warning Tertiary	522504
+Light / Icon	Danger / Default	900B09
+Light / Icon	Danger / Secondary	C00F0C
+Light / Icon	Danger / Tertiary	EC221F
+Light / Icon	Danger / On Danger	FEE9E7
+Light / Icon	Danger / On Danger Secondary	900B09
+Light / Icon	Danger / On Danger Tertiary	900B09
+Light / Icon	Disabled / Default	B3B3B3
+Light / Icon	Disabled / On Disabled	B3B3B3
+Light / Icon	Utilities / Icon	D732A8
+Light / Icon	Utilities / Icon On Measurement	8A226F
+Light / Text	Default / Default	1E1E1E
+Light / Text	Default / Secondary	757575
+Light / Text	Default / Tertiary	B3B3B3
+Light / Text	Neutral / Default	303030
+Light / Text	Neutral / Secondary	5A5A5A
+Light / Text	Neutral / Tertiary	767676
+Light / Text	Neutral / On Neutral	F3F3F3
+Light / Text	Neutral / On Neutral Secondary	303030
+Light / Text	Neutral / On Neutral Tertiary	434343
+Light / Text	Brand / Default	2C2C2C
+Light / Text	Brand / Secondary	444444
+Light / Text	Brand / Tertiary	757575
+Light / Text	Brand / On Brand	F5F5F5
+Light / Text	Brand / On Brand Secondary	1E1E1E
+Light / Text	Brand / On Brand Tertiary	2C2C2C
+Light / Text	Positive / Default	02542D
+Light / Text	Positive / Secondary	009951
+Light / Text	Positive / Tertiary	14AE5C
+Light / Text	Positive / On Positive	EBFFEE
+Light / Text	Positive / On Positive Secondary	02542D
+Light / Text	Positive / On Positive Tertiary	02542D
+Light / Text	Warning / Default	522504
+Light / Text	Warning / Secondary	975102
+Light / Text	Warning / Tertiary	BF6A02
+Light / Text	Warning / On Warning	401B01
+Light / Text	Warning / On Warning Secondary	682D03
+Light / Text	Warning / On Warning Tertiary	522504
+Light / Text	Danger / Default	900B09
+Light / Text	Danger / Secondary	C00F0C
+Light / Text	Danger / Tertiary	EC221F
+Light / Text	Danger / On Danger	FEE9E7
+Light / Text	Danger / On Danger Secondary	900B09
+Light / Text	Danger / On Danger Tertiary	900B09
+Light / Text	Disabled / Default	B3B3B3
+Light / Text	Disabled / On Disabled	B3B3B3
+Light / Text	Utilities / Text On Overlay	0C0C0D
+Light / Text	Utilities / Text On Measurement	8A226F
+Primitives / Black	Black 100	0C0C0D0D
+Primitives / Black	Black 200	0C0C0D1A
+Primitives / Black	Black 300	0C0C0D33
+Primitives / Black	Black 400	0C0C0D66
+Primitives / Black	Black 500	0C0C0DB2
+Primitives / Black	Black 600	0C0C0DCC
+Primitives / Black	Black 700	0C0C0DD9
+Primitives / Black	Black 800	0C0C0DE5
+Primitives / Black	Black 900	0C0C0DF2
+Primitives / Black	Black 1000	0C0C0D
+Primitives / Brand	Brand 100	F5F5F5
+Primitives / Brand	Brand 200	E6E6E6
+Primitives / Brand	Brand 300	D9D9D9
+Primitives / Brand	Brand 400	B3B3B3
+Primitives / Brand	Brand 500	757575
+Primitives / Brand	Brand 600	444444
+Primitives / Brand	Brand 700	383838
+Primitives / Brand	Brand 800	2C2C2C
+Primitives / Brand	Brand 900	1E1E1E
+Primitives / Brand	Brand 1000	111111
+Primitives / Gray	Gray 100	F5F5F5
+Primitives / Gray	Gray 200	E6E6E6
+Primitives / Gray	Gray 300	D9D9D9
+Primitives / Gray	Gray 400	B3B3B3
+Primitives / Gray	Gray 500	757575
+Primitives / Gray	Gray 600	444444
+Primitives / Gray	Gray 700	383838
+Primitives / Gray	Gray 800	2C2C2C
+Primitives / Gray	Gray 900	1E1E1E
+Primitives / Gray	Gray 1000	111111
+Primitives / Green	Green 100	EBFFEE
+Primitives / Green	Green 200	CFF7D3
+Primitives / Green	Green 300	AFF4C6
+Primitives / Green	Green 400	85E0A3
+Primitives / Green	Green 500	14AE5C
+Primitives / Green	Green 600	009951
+Primitives / Green	Green 700	008043
+Primitives / Green	Green 800	02542D
+Primitives / Green	Green 900	024023
+Primitives / Green	Green 1000	062D1B
+Primitives / Pink	Pink 100	FCF1FD
+Primitives / Pink	Pink 200	FAE1FA
+Primitives / Pink	Pink 300	F5C0EF
+Primitives / Pink	Pink 400	F19EDC
+Primitives / Pink	Pink 500	EA3FB8
+Primitives / Pink	Pink 600	D732A8
+Primitives / Pink	Pink 700	BA2A92
+Primitives / Pink	Pink 800	8A226F
+Primitives / Pink	Pink 900	57184A
+Primitives / Pink	Pink 1000	3F1536
+Primitives / Red	Red 100	FEE9E7
+Primitives / Red	Red 200	FDD3D0
+Primitives / Red	Red 300	FCB3AD
+Primitives / Red	Red 400	F4776A
+Primitives / Red	Red 500	EC221F
+Primitives / Red	Red 600	C00F0C
+Primitives / Red	Red 700	900B09
+Primitives / Red	Red 800	690807
+Primitives / Red	Red 900	4D0B0A
+Primitives / Red	Red 1000	300603
+Primitives / Slate	Slate 100	F3F3F3
+Primitives / Slate	Slate 200	E3E3E3
+Primitives / Slate	Slate 300	CDCDCD
+Primitives / Slate	Slate 400	B2B2B2
+Primitives / Slate	Slate 500	949494
+Primitives / Slate	Slate 600	767676
+Primitives / Slate	Slate 700	5A5A5A
+Primitives / Slate	Slate 800	434343
+Primitives / Slate	Slate 900	303030
+Primitives / Slate	Slate 1000	242424
+Primitives / White	White 100	FFFFFF0D
+Primitives / White	White 200	FFFFFF1A
+Primitives / White	White 300	FFFFFF33
+Primitives / White	White 400	FFFFFF66
+Primitives / White	White 500	FFFFFFB2
+Primitives / White	White 600	FFFFFFCC
+Primitives / White	White 700	FFFFFFD9
+Primitives / White	White 800	FFFFFFE5
+Primitives / White	White 900	FFFFFFF2
+Primitives / White	White 1000	FFFFFF
+Primitives / Yellow	Yellow 100	FFFBEB
+Primitives / Yellow	Yellow 200	FFF1C2
+Primitives / Yellow	Yellow 300	FFE8A3
+Primitives / Yellow	Yellow 400	E8B931
+Primitives / Yellow	Yellow 500	E5A000
+Primitives / Yellow	Yellow 600	BF6A02
+Primitives / Yellow	Yellow 700	975102
+Primitives / Yellow	Yellow 800	682D03
+Primitives / Yellow	Yellow 900	522504
+Primitives / Yellow	Yellow 1000	401B01

@@ -1,0 +1,63 @@
+name: Release packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      MICRON_TEST_BIN_DIR: ${{ github.workspace }}/target/release
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth dbus-x11 fonts-dejavu-core
+      - run: rustup update stable --no-self-update
+      - if: runner.os != 'macOS'
+        run: cargo +stable build --locked --release -p micron
+      - if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" python3 tests/integration/editor-mcp.py
+        env:
+          GTK_A11Y: none
+          GSK_RENDERER: cairo
+      - if: runner.os == 'Windows'
+        run: python tests/integration/editor-mcp.py
+      - shell: bash
+        run: |
+          mkdir Micron
+          cp NOTICE.txt Micron/
+          cp README.md Micron/
+      - if: runner.os == 'Windows'
+        run: |
+          python scripts/package_windows.py
+          Copy-Item target/Micron-*-Windows-x64.exe .
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Third-party-notices
+          path: NOTICE.txt
+      - if: runner.os == 'Linux'
+        run: |
+          cp target/release/micron Micron/
+          version=$(python3 -c 'import json; print(json.load(open("apps/desktop/app.json"))["version"])')
+          tar czf "Micron-$version-Linux-x64.tar.gz" Micron
+      - if: runner.os == 'macOS'
+        run: |
+          rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          bash scripts/package-macos.sh universal
+          cp target/Micron-*-macOS-Universal.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Micron-${{ runner.os }}-${{ runner.arch }}
+          path: Micron-*.*
+          if-no-files-found: error

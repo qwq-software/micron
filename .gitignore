@@ -1,0 +1,23 @@
+# Rust and desktop test output
+target/
+.nsh/
+__pycache__/
+*.py[cod]
+
+# Local credentials and runtime data
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.micron
+*.pending
+*.previous
+*.p12
+*.pfx
+*.key
+*.pem
+
+# OS metadata
+.DS_Store
+Thumbs.db
+node_modules/

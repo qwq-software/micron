@@ -1,0 +1,22 @@
+{
+  "id": "app.micron.editor",
+  "name": "Micron",
+  "version": "0.1.0",
+  "rust": ".",
+  "root": "App",
+  "capabilities": {
+    "picker": true,
+    "clipboard": true,
+    "network": {
+      "hosts": [
+        "*"
+      ]
+    },
+    "openUrl": {
+      "schemes": [
+        "https"
+      ]
+    },
+    "application": true
+  }
+}

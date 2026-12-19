@@ -1,0 +1,19 @@
+[package]
+name = "micron-ui-tests"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+micron = { path = "../../apps/desktop" }
+micron-document.workspace = true
+micron-catalog.workspace = true
+nsh-core.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+nsh-engine = { version = "0.9.0", default-features = false }
+nsh-testing = { version = "0.9.0", default-features = false }

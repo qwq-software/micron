@@ -1,0 +1,21 @@
+name: Universal macOS client
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['apps/desktop/nsh.json', '.github/workflows/macos.yml', 'scripts/package-macos.sh']
+permissions:
+  contents: read
+jobs:
+  universal:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+      - run: bash scripts/package-macos.sh universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Micron-macOS-Universal
+          path: target/Micron-*-macOS-Universal.zip
+          if-no-files-found: error

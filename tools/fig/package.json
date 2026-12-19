@@ -1,0 +1,12 @@
+{
+  "name": "micron-fig",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "cargo build --locked -p micron --example interchange && node --test"
+  },
+  "dependencies": {
+    "openfig-core": "0.4.1",
+    "quickjs-emscripten": "0.32.0"
+  }
+}

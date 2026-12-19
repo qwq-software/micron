@@ -1,0 +1,187 @@
+Dark	Background	141218
+Dark	Error	F2B8B5
+Dark	Error Container	8C1D18
+Dark	Inverse On Surface	322F35
+Dark	Inverse Primary	6750A4
+Dark	Inverse Surface	E6E0E9
+Dark	On Background	E6E0E9
+Dark	On Error	601410
+Dark	On Error Container	F9DEDC
+Dark	On Primary	381E72
+Dark	On Primary Container	EADDFF
+Dark	On Primary Fixed	21005D
+Dark	On Primary Fixed Variant	4F378B
+Dark	On Secondary	332D41
+Dark	On Secondary Container	E8DEF8
+Dark	On Secondary Fixed	1D192B
+Dark	On Surface	E6E0E9
+Dark	On Surface Variant	CAC4D0
+Dark	On Tertiary	492532
+Dark	On Tertiary Container	FFD8E4
+Dark	On Tertiary Fixed	31111D
+Dark	On Tertiary Fixed Variant	633B48
+Dark	Outline	938F99
+Dark	Outline Variant	49454F
+Dark	Primary	D0BCFF
+Dark	Primary Container	4F378B
+Dark	Primary Fixed	EADDFF
+Dark	Primary Fixed Dim	D0BCFF
+Dark	Scrim	000000
+Dark	Secondary	CCC2DC
+Dark	Secondary Container	4A4458
+Dark	Secondary Fixed	E8DEF8
+Dark	Secondary Fixed Dim	CCC2DC
+Dark	Shadow	000000
+Dark	Surface	141218
+Dark	Surface Bright	3B383E
+Dark	Surface Container	211F26
+Dark	Surface Container High	2B2930
+Dark	Surface Container Highest	36343B
+Dark	Surface Container Low	1D1B20
+Dark	Surface Container Lowest	0F0D13
+Dark	Surface Dim	141218
+Dark	Surface Tint	D0BCFF
+Dark	Surface Variant	49454F
+Dark	Tertiary	EFB8C8
+Dark	Tertiary Container	633B48
+Dark	Tertiary Fixed	FFD8E4
+Dark	Tertiary Fixed Dim	EFB8C8
+Light	Background	FEF7FF
+Light	Error	B3261E
+Light	Error Container	F9DEDC
+Light	Inverse On Surface	F5EFF7
+Light	Inverse Primary	D0BCFF
+Light	Inverse Surface	322F35
+Light	On Background	1D1B20
+Light	On Error	FFFFFF
+Light	On Error Container	410E0B
+Light	On Primary	FFFFFF
+Light	On Primary Container	21005D
+Light	On Primary Fixed	21005D
+Light	On Primary Fixed Variant	4F378B
+Light	On Secondary	FFFFFF
+Light	On Secondary Container	1D192B
+Light	On Secondary Fixed	1D192B
+Light	On Surface	1D1B20
+Light	On Surface Variant	49454F
+Light	On Tertiary	FFFFFF
+Light	On Tertiary Container	31111D
+Light	On Tertiary Fixed	31111D
+Light	On Tertiary Fixed Variant	633B48
+Light	Outline	79747E
+Light	Outline Variant	CAC4D0
+Light	Primary	6750A4
+Light	Primary Container	EADDFF
+Light	Primary Fixed	EADDFF
+Light	Primary Fixed Dim	D0BCFF
+Light	Scrim	000000
+Light	Secondary	625B71
+Light	Secondary Container	E8DEF8
+Light	Secondary Fixed	E8DEF8
+Light	Secondary Fixed Dim	CCC2DC
+Light	Shadow	000000
+Light	Surface	FEF7FF
+Light	Surface Bright	FEF7FF
+Light	Surface Container	F3EDF7
+Light	Surface Container High	ECE6F0
+Light	Surface Container Highest	E6E0E9
+Light	Surface Container Low	F7F2FA
+Light	Surface Container Lowest	FFFFFF
+Light	Surface Dim	DED8E1
+Light	Surface Tint	6750A4
+Light	Surface Variant	E7E0EC
+Light	Tertiary	7D5260
+Light	Tertiary Container	FFD8E4
+Light	Tertiary Fixed	FFD8E4
+Light	Tertiary Fixed Dim	EFB8C8
+Schemes / Black	Black	000000
+Schemes / Error	Error0	000000
+Schemes / Error	Error10	410E0B
+Schemes / Error	Error20	601410
+Schemes / Error	Error30	8C1D18
+Schemes / Error	Error40	B3261E
+Schemes / Error	Error50	DC362E
+Schemes / Error	Error60	E46962
+Schemes / Error	Error70	EC928E
+Schemes / Error	Error80	F2B8B5
+Schemes / Error	Error90	F9DEDC
+Schemes / Error	Error95	FCEEEE
+Schemes / Error	Error99	FFFBF9
+Schemes / Error	Error100	FFFFFF
+Schemes / Neutral	Neutral0	000000
+Schemes / Neutral	Neutral4	0F0D13
+Schemes / Neutral	Neutral6	141218
+Schemes / Neutral	Neutral10	1D1B20
+Schemes / Neutral	Neutral12	211F26
+Schemes / Neutral	Neutral17	2B2930
+Schemes / Neutral	Neutral20	322F35
+Schemes / Neutral	Neutral22	36343B
+Schemes / Neutral	Neutral24	3B383E
+Schemes / Neutral	Neutral30	48464C
+Schemes / Neutral	Neutral40	605D64
+Schemes / Neutral	Neutral50	79767D
+Schemes / Neutral	Neutral60	938F96
+Schemes / Neutral	Neutral70	AEA9B1
+Schemes / Neutral	Neutral80	CAC5CD
+Schemes / Neutral	Neutral87	DED8E1
+Schemes / Neutral	Neutral90	E6E0E9
+Schemes / Neutral	Neutral92	ECE6F0
+Schemes / Neutral	Neutral94	F3EDF7
+Schemes / Neutral	Neutral95	F5EFF7
+Schemes / Neutral	Neutral96	F7F2FA
+Schemes / Neutral	Neutral98	FEF7FF
+Schemes / Neutral	Neutral99	FFFBFF
+Schemes / Neutral	Neutral100	FFFFFF
+Schemes / Neutral Variant	Neutral Variant0	000000
+Schemes / Neutral Variant	Neutral Variant10	1D1A22
+Schemes / Neutral Variant	Neutral Variant20	322F37
+Schemes / Neutral Variant	Neutral Variant30	49454F
+Schemes / Neutral Variant	Neutral Variant40	605D66
+Schemes / Neutral Variant	Neutral Variant50	79747E
+Schemes / Neutral Variant	Neutral Variant60	938F99
+Schemes / Neutral Variant	Neutral Variant70	AEA9B4
+Schemes / Neutral Variant	Neutral Variant80	CAC4D0
+Schemes / Neutral Variant	Neutral Variant90	E7E0EC
+Schemes / Neutral Variant	Neutral Variant95	F5EEFA
+Schemes / Neutral Variant	Neutral Variant99	FFFBFE
+Schemes / Neutral Variant	Neutral Variant100	FFFFFF
+Schemes / Primary	Primary0	000000
+Schemes / Primary	Primary10	21005D
+Schemes / Primary	Primary20	381E72
+Schemes / Primary	Primary30	4F378B
+Schemes / Primary	Primary40	6750A4
+Schemes / Primary	Primary50	7F67BE
+Schemes / Primary	Primary60	9A82DB
+Schemes / Primary	Primary70	B69DF8
+Schemes / Primary	Primary80	D0BCFF
+Schemes / Primary	Primary90	EADDFF
+Schemes / Primary	Primary95	F6EDFF
+Schemes / Primary	Primary99	FFFBFE
+Schemes / Primary	Primary100	FFFFFF
+Schemes / Secondary	Secondary0	000000
+Schemes / Secondary	Secondary10	1D192B
+Schemes / Secondary	Secondary20	332D41
+Schemes / Secondary	Secondary30	4A4458
+Schemes / Secondary	Secondary40	625B71
+Schemes / Secondary	Secondary50	7A7289
+Schemes / Secondary	Secondary60	958DA5
+Schemes / Secondary	Secondary70	B0A7C0
+Schemes / Secondary	Secondary80	CCC2DC
+Schemes / Secondary	Secondary90	E8DEF8
+Schemes / Secondary	Secondary95	F6EDFF
+Schemes / Secondary	Secondary99	FFFBFE
+Schemes / Secondary	Secondary100	FFFFFF
+Schemes / Tertiary	Tertiary0	000000
+Schemes / Tertiary	Tertiary10	31111D
+Schemes / Tertiary	Tertiary20	492532
+Schemes / Tertiary	Tertiary30	633B48
+Schemes / Tertiary	Tertiary40	7D5260
+Schemes / Tertiary	Tertiary50	986977
+Schemes / Tertiary	Tertiary60	B58392
+Schemes / Tertiary	Tertiary70	D29DAC
+Schemes / Tertiary	Tertiary80	EFB8C8
+Schemes / Tertiary	Tertiary90	FFD8E4
+Schemes / Tertiary	Tertiary95	FFECF1
+Schemes / Tertiary	Tertiary99	FFFBFA
+Schemes / Tertiary	Tertiary100	FFFFFF
+Schemes / White	White	FFFFFF
