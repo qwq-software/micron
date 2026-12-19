@@ -354,7 +354,7 @@ fn apply(ed: Editor, v: &Variable) {
         if v.property() == "Fill" {
             l.style.gradient = 0;
             l.style.bitmap = None;
-            l.style.stops.clear();
+            l.style.clear_stops();
         }
         v.write(l, modes.get(&i).map(String::as_str));
         l.bindings.insert(v.property().into(), v.id);

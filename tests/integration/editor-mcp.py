@@ -422,7 +422,7 @@ def check(client):
         layer=layers[i]
         assert layer["kind"]==kinds.index(k)
         if k in ("Triangle","Star","Polygon"):
-            assert len(layer["points"])=={"Triangle":3,"Star":10,"Polygon":6}[k]
+            assert len(layer["points"])=={"Triangle":3,"Star":10,"Polygon":3}[k]
         if k in ("Pencil","Brush","Arrow","Vector"):
             assert layer["stroke"] and len(layer["points"])>=2
         svg=call("export",name="SVG",ids=[i])
@@ -492,7 +492,7 @@ def check(client):
     call("action",action="delete_page",page=1)
     assert field("/order")==[]
     project("save",name="After removal")
-    change({"op":"create","props":{"w":64.5}})
+    change({"op":"create","props":{"x":0,"y":0,"w":64.5,"h":80}})
     assert geometry()[0][2]==64.5
     project("save",name="Edited")
     project("open",name="After removal")

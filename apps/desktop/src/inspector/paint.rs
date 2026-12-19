@@ -152,7 +152,7 @@ fn set_type(ed: Editor, i: usize, name: &str) {
                     l.style.bitmap = None;
                     l.style.image_mode = 0;
                     if gradient == 0 {
-                        l.style.stops.clear()
+                        l.style.clear_stops()
                     } else {
                         l.bindings.remove("Fill");
                     }
@@ -436,7 +436,7 @@ fn apply_layer(l: &mut Layer, mode: &str, c: u32, a: i32) {
         _ => {
             if mode == "Fill paint" && l.style.bitmap.take().is_some() {
                 l.style.gradient = 0;
-                l.style.stops.clear();
+                l.style.clear_stops();
                 l.style.image_mode = 0;
             }
             if l.fill != c {

@@ -23,6 +23,7 @@ fn apply(source: &Layer, target: &mut Layer) {
         style.gradient,
         style.gradient_angle,
         style.stops,
+        style.stop_alpha,
         style.end_color,
         style.bitmap,
         style.image_mode,

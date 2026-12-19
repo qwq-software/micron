@@ -306,6 +306,9 @@ pub struct Style {
     pub max_lines: usize,
     pub decoration: usize,
     pub stops: Vec<(u8, u32)>,
+    /// Opacity percentages in endpoint, interior, endpoint order. Empty means opaque.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stop_alpha: Vec<u8>,
     pub gradient_angle: i32,
     pub paints: Vec<Paint>,
 
@@ -1176,6 +1179,9 @@ pub fn validate(doc: &Document) -> Result<(), &'static str> {
                 && l.style.max_lines <= 10000
                 && l.style.decoration < 3
                 && l.style.stops.len() <= 32
+                && (l.style.stop_alpha.is_empty()
+                    || (l.style.stop_alpha.len() == l.style.stops.len() + 2
+                        && l.style.stop_alpha.iter().all(|&a| a <= 100)))
                 && l.style
                     .stops
                     .iter()
@@ -1408,6 +1414,32 @@ impl Effect {
 }
 
 impl Style {
+    pub fn gradient_stops(&self, fill: u32) -> Vec<(u8, u32, u8)> {
+        let mut stops: Vec<_> = std::iter::once((0, fill))
+            .chain(self.stops.iter().copied())
+            .chain([(100, self.end_color)])
+            .enumerate()
+            .map(|(i, (p, c))| (p, c, self.stop_alpha.get(i).copied().unwrap_or(100)))
+            .collect();
+        stops.sort_by_key(|s| s.0);
+        stops
+    }
+
+    pub fn clear_stops(&mut self) {
+        self.stops.clear();
+        self.stop_alpha.clear();
+    }
+
+    pub fn sort_stops(&mut self) {
+        let sorted = self.gradient_stops(0);
+        for (i, &(p, c, a)) in sorted[1..sorted.len() - 1].iter().enumerate() {
+            self.stops[i] = (p, c);
+            if let Some(alpha) = self.stop_alpha.get_mut(i + 1) {
+                *alpha = a;
+            }
+        }
+    }
+
     pub const MAX_WIDTH_POINTS: usize = 128;
 
     /// Used for both saved documents and intermediate editor transactions.

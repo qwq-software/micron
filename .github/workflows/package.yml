@@ -2,7 +2,8 @@ name: Release packages
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['apps/desktop/**', 'crates/**', 'Cargo.*', '.github/workflows/package.yml']
 permissions:
   contents: read
 jobs:

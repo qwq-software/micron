@@ -25,6 +25,7 @@ macro_rules! component_fields {
             style.decoration,
             style.paints,
             style.stops,
+            style.stop_alpha,
             style.gradient_angle,
             style.image_mode,
             style.crop_zoom,

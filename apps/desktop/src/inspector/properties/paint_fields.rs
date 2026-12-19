@@ -537,7 +537,7 @@ pub(super) fn color(
                     if l.style.bitmap.take().is_some() {
                         l.style.image_mode = 0;
                         l.style.gradient = 0;
-                        l.style.stops.clear();
+                        l.style.clear_stops();
                     }
                     l.fill = value;
                     l.filled = true

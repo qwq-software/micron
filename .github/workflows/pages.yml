@@ -1,9 +1,8 @@
 name: Micron Pages
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['index.html', 'assets/**', 'apps/desktop/icons/Micron.png', '.github/workflows/pages.yml']
+  release:
+    types: [published]
 permissions:
   contents: read
   pages: write

@@ -34,6 +34,7 @@ fn same_fill(l: &Layer, r: &Layer) -> bool {
                 && a.gradient == b.gradient
                 && (a.gradient == 0
                     || (a.stops == b.stops
+                        && a.stop_alpha == b.stop_alpha
                         && a.end_color == b.end_color
                         && a.gradient_angle == b.gradient_angle))
                 && a.bitmap == b.bitmap

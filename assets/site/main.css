@@ -1,13 +1,13 @@
 *{box-sizing:border-box}
 :root{--ink:#18191b;--muted:#60646d;--rule:#e4e5e9;--accent:#3857ef;scroll-behavior:smooth}
-body{margin:0 auto;padding:0 5%;max-width:1290px;color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.015em}
+body{margin:0 auto;padding:0 5%;max-width:1290px;color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.005em}
 button,a{color:inherit;font:inherit;text-decoration:none;cursor:pointer}
 button{border:0;background:none;padding:0}
 a:hover,button:hover{color:var(--accent)}
 header,footer,nav,.brand,.actions,figcaption{display:flex;align-items:center;gap:26px}
 header,footer{height:80px;font-size:14px;font-weight:500}
 header{border-bottom:1px solid var(--rule)}
-.brand{margin-right:auto;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.05em}
+.brand{margin-right:auto;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.03em}
 .button{display:inline-flex;align-items:center;justify-content:center;background:var(--ink);color:white;border-radius:10px;padding:13px 22px;font-weight:550}
 .button:hover,.sample:hover{background:var(--accent);color:white}
 .small{padding:9px 16px}
@@ -17,8 +17,8 @@ header{border-bottom:1px solid var(--rule)}
 .release{display:inline-flex;align-items:center;gap:9px;font-size:13px;font-weight:500;color:#51545c;border:1px solid var(--rule);border-radius:25px;padding:5px 13px}
 .release:before{content:"";width:7px;height:7px;border-radius:50%;background:#17bd98}
 h1,h2,p,figure{margin:0}
-h1{font-size:clamp(48px,7.5vw,100px);line-height:1.02;letter-spacing:-.074em;font-weight:600;margin:26px 0 24px}
-em{font:italic 1.07em/.98 Georgia,serif;letter-spacing:-.065em;color:var(--accent)}
+h1{font-size:clamp(48px,7.5vw,100px);line-height:1.02;letter-spacing:-.045em;word-spacing:.045em;font-weight:600;margin:26px 0 24px}
+em{font:italic 1.07em/.98 Georgia,serif;letter-spacing:-.042em;color:var(--accent)}
 :lang(zh-CN) h1{line-height:1.14;letter-spacing:-.045em}
 :lang(zh-CN) em{font:inherit}
 p{font-size:19px;color:var(--muted);max-width:570px;margin:0 auto}
@@ -27,7 +27,7 @@ figure img{display:block;width:100%;height:auto;border-radius:19px}
 figcaption,footer{justify-content:space-between;color:var(--muted)}
 figcaption{font-size:13px;margin-top:12px}
 #workflow,#download{padding:100px 0}
-h2{font-size:clamp(35px,4.7vw,62px);line-height:1.1;letter-spacing:-.055em;font-weight:550;margin-bottom:22px}
+h2{font-size:clamp(35px,4.7vw,62px);line-height:1.1;letter-spacing:-.035em;font-weight:550;margin-bottom:22px}
 .split{display:grid;grid-template-columns:2fr 3fr;gap:6%;margin-top:48px}
 .steps button{display:block;width:100%;text-align:left;padding:19px 0;border-top:1px solid var(--rule);color:var(--muted)}
 b{display:block;margin-bottom:7px;font-size:21px;font-weight:550;color:var(--ink)}

@@ -173,6 +173,7 @@ pub(super) fn update(doc: &Document) -> Result<Option<Output>> {
             a.style.gradient = b.style.gradient;
             a.style.gradient_angle = b.style.gradient_angle;
             a.style.stops.clone_from(&b.style.stops);
+            a.style.stop_alpha.clone_from(&b.style.stop_alpha);
             a.style.end_color = b.style.end_color;
         }
         if a != b {

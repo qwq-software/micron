@@ -46,6 +46,20 @@ fn bitmap_survives_raster_export() {
 }
 
 #[test]
+fn gradient_fade_survives_rasterization() {
+    let mut l = Layer::new("Fade", 0);
+    l.w = 100;
+    l.h = 20;
+    l.style.gradient = 1;
+    l.style.stop_alpha = vec![0, 100];
+    l.style.alpha = 60;
+    let pixels = image::load_from_memory(&encode(&[l], 1, "PNG", None).unwrap())
+        .unwrap()
+        .to_rgba8();
+    assert!(pixels.get_pixel(0, 10)[3] < 4);
+    assert!((149..=155).contains(&pixels.get_pixel(99, 10)[3]));
+}
+#[test]
 fn gradient_pixels_and_svg_stops() {
     let mut l = Layer::new("Gradient", 0);
     l.w = 100;

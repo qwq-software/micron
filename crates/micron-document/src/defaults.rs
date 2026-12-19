@@ -16,6 +16,7 @@ impl Default for Style {
             max_lines: 0,
             decoration: 0,
             stops: vec![],
+            stop_alpha: vec![],
             gradient_angle: 0,
             paints: vec![],
             bitmap: None,

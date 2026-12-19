@@ -261,19 +261,22 @@ pub(super) fn render(
                     format!(r#"cx="{cx}" cy="{cy}" r="{}""#, cx.hypot(cy)),
                 )
             };
+            let stops = l
+                .style
+                .gradient_stops(l.fill)
+                .into_iter()
+                .map(|(p, c, a)| {
+                    let opacity = if a == 100 {
+                        String::new()
+                    } else {
+                        format!(r#" stop-opacity="{}""#, f32::from(a) / 100.)
+                    };
+                    format!(r##"<stop offset="{p}%" stop-color="#{c:06X}"{opacity}/>"##)
+                })
+                .collect::<String>();
             out += &format!(
-                r##"<defs><{tag} id="g{id}" gradientUnits="userSpaceOnUse" {attrs} gradientTransform="rotate({} {cx} {cy})"><stop offset="0" stop-color="#{:06X}"/>{}<stop offset="1" stop-color="#{:06X}"/></{tag}></defs>"##,
-                l.style.gradient_angle,
-                l.fill,
-                {
-                    let mut stops = l.style.stops.clone();
-                    stops.sort_by_key(|p| p.0);
-                    stops
-                        .iter()
-                        .map(|(p, c)| format!(r##"<stop offset="{p}%" stop-color="#{c:06X}"/>"##))
-                        .collect::<String>()
-                },
-                l.style.end_color
+                r##"<defs><{tag} id="g{id}" gradientUnits="userSpaceOnUse" {attrs} gradientTransform="rotate({} {cx} {cy})">{stops}</{tag}></defs>"##,
+                l.style.gradient_angle
             );
             format!("url(#g{id})")
         } else if l.filled {

@@ -504,6 +504,19 @@ mod tests {
         assert!(out.style.paints == l.style.paints);
     }
     #[test]
+    fn gradient_stop_opacity_is_independent_of_paint_opacity() {
+        for kind in [1, 2] {
+            let mut l = Layer::new("Fade", 0);
+            l.style.gradient = kind;
+            l.style.stops = vec![(25, 0x0000ff)];
+            l.style.stop_alpha = vec![0, 45, 100];
+            l.style.alpha = 70;
+            let out = reopen(l);
+            assert_eq!(out.style.stop_alpha, [0, 45, 100]);
+            assert_eq!(out.style.alpha, 70);
+        }
+    }
+    #[test]
     fn transformed_gradient_and_effects() {
         let mut l = Layer::new("Gradient", 0);
         l.angle = 35;

@@ -108,11 +108,9 @@ fn insert_gradient_stop(l: &mut Layer) {
     if l.style.stops.len() >= 32 {
         return;
     }
-    let mut ramp = vec![(0, l.fill)];
-    ramp.extend_from_slice(&l.style.stops);
-    ramp.push((100, l.style.end_color));
-    ramp.sort_by_key(|p| p.0);
-    let Some(&[(a, left), (b, right)]) = ramp.windows(2).rev().max_by_key(|p| p[1].0 - p[0].0)
+    let ramp = l.style.gradient_stops(l.fill);
+    let Some(&[(a, left, la), (b, right, ra)]) =
+        ramp.windows(2).rev().max_by_key(|p| p[1].0 - p[0].0)
     else {
         return;
     };
@@ -128,8 +126,14 @@ fn insert_gradient_stop(l: &mut Layer) {
         let y = (right >> shift) & 255u32;
         color |= ((x * (width - t) + y * t + width / 2) / width) << shift;
     }
+    if !l.style.stop_alpha.is_empty() {
+        let alpha = (u32::from(la) * (width - t) + u32::from(ra) * t + width / 2) / width;
+        l.style
+            .stop_alpha
+            .insert(l.style.stops.len() + 1, alpha as u8);
+    }
     l.style.stops.push((pos, color));
-    l.style.stops.sort_by_key(|p| p.0);
+    l.style.sort_stops();
 }
 
 #[test]
@@ -380,13 +384,16 @@ pub(super) fn paints(ed: Editor, i: usize, kind: usize) -> View {
                             move |l, v| {
                                 if let Some(stop) = l.style.stops.get_mut(n) {
                                     stop.0 = v.clamp(0, 100) as u8;
-                                    l.style.stops.sort_by_key(|s| s.0);
+                                    l.style.sort_stops();
                                 }
                             },
                         ))
                         .child(action("Remove stop", glyph!("minus"), move || {
                             ed.edit(i, |l| {
                                 l.style.stops.remove(n);
+                                if !l.style.stop_alpha.is_empty() {
+                                    l.style.stop_alpha.remove(n + 1);
+                                }
                             })
                         })),
                 )

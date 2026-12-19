@@ -865,13 +865,18 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
                 ),
                 _ => "radial-gradient(circle".to_owned(),
             };
-            css += &format!("background: {kind}, {}", css_color(l.fill, s.alpha));
-            let mut stops = s.stops.clone();
-            stops.sort_by_key(|p| p.0);
-            for (pct, color) in stops {
-                css += &format!(", {} {pct}%", css_color(color, s.alpha));
+            css += &format!("background: {kind}");
+            let ramp = s.gradient_stops(l.fill);
+            for (i, &(pct, color, alpha)) in ramp.iter().enumerate() {
+                css += &format!(
+                    ", {}",
+                    css_color(color, (s.alpha * i32::from(alpha) + 50) / 100)
+                );
+                if i > 0 && i + 1 < ramp.len() {
+                    css += &format!(" {pct}%");
+                }
             }
-            css += &format!(", {});\n", css_color(s.end_color, s.alpha));
+            css += ");\n";
         }
     }
     if l.kind == 4 && l.filled && s.gradient != 0 && s.bitmap.is_none() {

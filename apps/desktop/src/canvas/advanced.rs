@@ -44,6 +44,7 @@ pub fn styled(l: &Layer) -> bool {
         || !s.paints.is_empty()
         || (l.filled && s.gradient == 2)
         || !s.stops.is_empty()
+        || !s.stop_alpha.is_empty()
         || s.gradient_angle != 0
         || s.text_align != [1, 1]
         || s.decoration != 0

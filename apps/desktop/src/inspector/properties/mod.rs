@@ -234,7 +234,7 @@ fn remove_base(l: &mut Layer, kind: usize) {
         l.bindings.remove("Fill");
         l.style.gradient = 0;
         l.style.bitmap = None;
-        l.style.stops.clear();
+        l.style.clear_stops();
         if let Some(p) = &next {
             l.fill = p.color;
             l.style.alpha = p.alpha;

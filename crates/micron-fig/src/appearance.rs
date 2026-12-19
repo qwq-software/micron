@@ -135,15 +135,13 @@ impl Images {
                 2 => "GRADIENT_RADIAL",
                 _ => return Err(UNSUPPORTED),
             };
-            let mut stops = s.stops.clone();
-            stops.sort_by_key(|p| p.0);
-            let stops = std::iter::once((0, l.fill))
-                .chain(stops)
-                .chain([(100, s.end_color)])
-                .map(|(p, c)| {
+            let stops = s
+                .gradient_stops(l.fill)
+                .into_iter()
+                .map(|(p, c, a)| {
                     obj([
                         ("position", Float(p as f32 / 100.)),
-                        ("color", rgba(c, 100)),
+                        ("color", rgba(c, i32::from(a))),
                     ])
                 })
                 .collect();
@@ -387,9 +385,20 @@ impl<'a> Assets<'a> {
                         .iter()
                         .any(|v| num(field(v, "color"), "a", 1.) != alpha)
                     {
-                        return Err(UNSUPPORTED);
+                        s.stop_alpha = stops
+                            .iter()
+                            .map(|v| {
+                                let a = num(field(v, "color"), "a", 1.);
+                                if !(0.0..=1.0).contains(&a) {
+                                    return Err(INVALID);
+                                }
+                                Ok((a * 100.).round() as u8)
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        s.alpha = (opacity * 100.).round() as i32;
+                    } else {
+                        s.alpha = (opacity * alpha * 100.).round() as i32;
                     }
-                    s.alpha = (opacity * alpha * 100.).round() as i32;
                     l.fill = color(field(first, "color"))?;
                     s.end_color = color(field(last, "color"))?;
                     s.gradient = if kind == "GRADIENT_LINEAR" { 1 } else { 2 };

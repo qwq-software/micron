@@ -169,7 +169,7 @@ pub(crate) fn insert(
                         if let Some(mode) = mode.or_else(|| bitmap.video.is_some().then_some(0)) {
                             l.style.image_mode = mode;
                             l.style.gradient = 0;
-                            l.style.stops.clear();
+                            l.style.clear_stops();
                             l.bindings.remove("Fill");
                         }
                         l.style.bitmap = Some(bitmap);

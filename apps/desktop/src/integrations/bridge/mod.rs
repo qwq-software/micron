@@ -593,11 +593,23 @@ pub(crate) fn execute(ed: Editor, q: &V) -> ResultV {
                     ed.ids()
                 };
                 let all = roots.is_empty();
+                // An explicit slice ID clips the page just like a selected slice.
+                let slice = match roots.as_slice() {
+                    [i] if snapshot.layers[*i].kind == document::SLICE_KIND => {
+                        let l = &snapshot.layers[*i];
+                        Some((l.x, l.y, l.x + l.w, l.y + l.h))
+                    }
+                    _ => None,
+                };
                 let mask = tree::subtree_mask(&snapshot.layers, roots);
                 let live = ed
                     .page_ids()
                     .into_iter()
-                    .filter(|&i| (overlap || all || mask[i] == Some(true)) && ed.visible(i))
+                    .filter(|&i| {
+                        snapshot.layers[i].kind != document::SLICE_KIND
+                            && (slice.is_some() || overlap || all || mask[i] == Some(true))
+                            && ed.visible(i)
+                    })
                     .collect::<Vec<_>>();
                 let bg = ed.background();
                 let mut layers = export::compact_selection(ed, &live);
@@ -610,7 +622,9 @@ pub(crate) fn execute(ed: Editor, q: &V) -> ResultV {
                         l.style.keys.clear();
                     }
                 }
-                let bounds = if overlap && !all {
+                let bounds = if slice.is_some() {
+                    slice
+                } else if overlap && !all {
                     Some(
                         export::selected_bounds(&layers, |index| mask[live[index]] == Some(true))
                             .ok_or("No visible layers")?,
