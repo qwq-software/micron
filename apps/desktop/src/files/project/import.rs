@@ -203,12 +203,32 @@ fn start(ed: Editor, source: Source, insert: bool) {
     // A canceled decode can finish after a second drop has reopened the same popup.
     let generation = ed.import_generation.get() + 1;
     ed.import_generation.set(generation);
+    ed.import_phase.set("Loading…");
+    ed.import_pulse.set(0.);
     ed.popup.set(OPENING);
     ed.spawn(async move {
-        let job = std::thread::spawn(move || source.read());
+        let started = std::time::Instant::now();
         let current = || ed.popup.get() == OPENING && ed.import_generation.get() == generation;
-        while !job.is_finished() && current() {
-            timer(std::time::Duration::from_millis(32)).await;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = std::thread::spawn(move || {
+            let (mut doc, missed, mut original) = source.read()?;
+            if !insert {
+                archive::prepare(&mut doc);
+                if original.is_none() {
+                    tx.send("Saving…").map_err(|_| UNREADABLE)?;
+                    original =
+                        Some(archive::encode(&doc).map_err(|_| "Could not save local draft")?);
+                }
+            }
+            Ok((doc, missed, original))
+        });
+        while current() && !job.is_finished() {
+            if let Ok(phase) = rx.try_recv() {
+                ed.import_phase.set(phase);
+            }
+            let angle = started.elapsed().as_secs_f32() * std::f32::consts::TAU / 1.6;
+            ed.import_pulse.set(0.5 - 0.5 * angle.cos());
+            timer(std::time::Duration::from_millis(16)).await;
         }
         if !current() {
             return;
@@ -231,7 +251,16 @@ fn start(ed: Editor, source: Source, insert: bool) {
                     }
                 }
             }
-            Ok(doc) => finish(ed, home, doc),
+            Ok(doc) => {
+                if started.elapsed().as_millis() > 250 {
+                    ed.import_phase.set("Rendering canvas…");
+                    timer(std::time::Duration::from_millis(32)).await;
+                }
+                // Publish only after the final cancellation check, including during encoding.
+                if current() {
+                    finish(ed, home, doc);
+                }
+            }
             Err(reason) => ed.popup.set(reason),
         }
     });
@@ -295,8 +324,7 @@ impl Source {
     }
 }
 
-fn finish(ed: Editor, home: bool, (mut doc, missed, original): Imported) {
-    archive::prepare(&mut doc);
+fn finish(ed: Editor, home: bool, (doc, missed, original): Imported) {
     if !home && !workspace::stash(ed) {
         return;
     }

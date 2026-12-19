@@ -3,40 +3,57 @@
 use super::*;
 type DigestKey = [u8; 32];
 type Member = (DigestKey, Vec<u8>);
-static MEMBERS: LazyLock<Mutex<HashMap<String, Member>>> = LazyLock::new(Mutex::default);
+type CachedJson = (DigestKey, Arc<Vec<u8>>);
+static MEMBERS: LazyLock<Mutex<HashMap<String, CachedJson>>> = LazyLock::new(Mutex::default);
 pub(super) fn json(out: &mut Writer, path: &str, bytes: &[u8]) -> io::Result<()> {
     let opts = SimpleFileOptions::default()
         .last_modified_time(zip::DateTime::default())
         .compression_method(CompressionMethod::Deflated)
         .compression_level(Some(1));
-    if bytes.len() < 1024 || bytes.len() > 16 * 1024 * 1024 {
+    if bytes.len() < 1024 {
         out.start_file(
             path,
-            if bytes.len() < 1024 {
-                SimpleFileOptions::default()
-                    .last_modified_time(zip::DateTime::default())
-                    .compression_method(CompressionMethod::Stored)
-            } else {
-                opts
-            },
+            SimpleFileOptions::default()
+                .last_modified_time(zip::DateTime::default())
+                .compression_method(CompressionMethod::Stored),
         )?;
         return out.write_all(bytes);
     }
     let key: DigestKey = digest(bytes);
-    let mut map = MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
-    if map.get(path).is_none_or(|(k, _)| *k != key) {
+    // Cache by exact input digest even for large, mostly unchanged pages.
+    // Never hold the shared cache lock while compressing or copying a member.
+    let cached = MEMBERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+        .filter(|(k, _)| *k == key)
+        .map(|(_, data)| data.clone());
+    let member = if let Some(data) = cached {
+        data
+    } else {
         let mut one = Writer::new(Cursor::new(Vec::new()));
         one.start_file(path, opts)?;
         one.write_all(bytes)?;
-        let member = one.finish()?.into_inner();
-        if map.len() >= 512
-            || map.values().map(|(_, v)| v.len()).sum::<usize>() + member.len() > 32 * 1024 * 1024
-        {
-            map.clear()
+        let data = Arc::new(one.finish()?.into_inner());
+        const LIMIT: usize = 32 * 1024 * 1024;
+        if data.len() <= LIMIT {
+            let mut map = MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
+            map.remove(path);
+            // Component-heavy designs can churn through hundreds of small
+            // members between two saves. Retain expensive page members first.
+            if map.len() >= 512 {
+                map.retain(|name, _| name.starts_with("pages/"));
+            }
+            if map.len() >= 512
+                || map.values().map(|(_, v)| v.len()).sum::<usize>() + data.len() > LIMIT
+            {
+                map.clear()
+            }
+            map.insert(path.into(), (key, data.clone()));
         }
-        map.insert(path.into(), (key, member));
-    }
-    let mut cached = ZipArchive::new(Cursor::new(&map[path].1))?;
+        data
+    };
+    let mut cached = ZipArchive::new(Cursor::new(member.as_slice()))?;
     out.raw_copy_file(cached.by_index_raw(0)?)?;
     Ok(())
 }

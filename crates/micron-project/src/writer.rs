@@ -153,7 +153,7 @@ impl Encoder {
         for (i, page) in pages.iter().enumerate() {
             entry(
                 &manifest.pages[i].path,
-                &serde_json::to_vec(&page)?,
+                &page_bytes(page)?,
                 true,
                 i == doc.page,
             )?;
@@ -198,4 +198,68 @@ impl Encoder {
         }
         Ok(bytes)
     }
+}
+
+// Keep the ZIP v2 page representation byte-identical. Only large node arrays
+// need workers. Collect in paint order regardless of which chunk finishes first.
+fn page_bytes(page: &Page) -> io::Result<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if page.nodes.len() >= 4096 {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4)
+            .min(page.nodes.len() / 2048);
+        if workers > 1 {
+            return parallel_page(page, workers);
+        }
+    }
+    Ok(serde_json::to_vec(page)?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parallel_page(page: &Page, workers: usize) -> io::Result<Vec<u8>> {
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for nodes in page.nodes.chunks(page.nodes.len().div_ceil(workers)) {
+            jobs.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || serde_json::to_vec(nodes))?,
+            );
+        }
+        let mut bytes = br#"{"background":"#.to_vec();
+        serde_json::to_writer(&mut bytes, &page.background)?;
+        bytes.extend_from_slice(br#","nodes":["#);
+        for (i, job) in jobs.into_iter().enumerate() {
+            let chunk = job.join().map_err(|_| invalid())??;
+            if i > 0 {
+                bytes.push(b',');
+            }
+            bytes.extend_from_slice(&chunk[1..chunk.len() - 1]);
+        }
+        bytes.extend_from_slice(b"]}");
+        Ok(bytes)
+    })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn parallel_nodes_match_serial_page_bytes() {
+    let page = Page {
+        background: Document::blank().backgrounds.remove(0),
+        nodes: (0..11)
+            .map(|i| Node {
+                id: format!("node_{i}"),
+                parent: None,
+                source: None,
+                master_part: None,
+                image_ref: None,
+                component: None,
+                properties: Some(Layer::new("文本", 0)),
+            })
+            .collect(),
+    };
+    let data = parallel_page(&page, 4).unwrap();
+    assert_eq!(data, serde_json::to_vec(&page).unwrap());
+    let read = reader::parallel_read(&data, 4).unwrap();
+    assert_eq!(serde_json::to_vec(&read).unwrap(), data);
 }

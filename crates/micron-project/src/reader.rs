@@ -153,6 +153,15 @@ struct StyleProbe {
     bitmap: Option<()>,
 }
 fn page_from_bytes(bytes: &[u8]) -> Result<Page, &'static str> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if bytes.len() >= 8 * 1024 * 1024 {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4);
+        if workers > 1 {
+            return parallel_read(bytes, workers);
+        }
+    }
     let probe: PageProbe = serde_json::from_slice(bytes).map_err(|_| BAD)?;
     if probe.nodes.len() > document::MAX_LAYERS
         || probe.nodes.iter().any(|n| {
@@ -164,6 +173,53 @@ fn page_from_bytes(bytes: &[u8]) -> Result<Page, &'static str> {
         return Err(BAD);
     }
     serde_json::from_slice(bytes).map_err(|_| BAD)
+}
+// Borrow node boundaries from the JSON parser. Keep the bitmap guard on
+// every node before constructing its Layer, including in worker threads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn parallel_read(bytes: &[u8], workers: usize) -> Result<Page, &'static str> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct BorrowedPage<'a> {
+        background: document::Background,
+        #[serde(borrow)]
+        nodes: Vec<&'a serde_json::value::RawValue>,
+    }
+    let page: BorrowedPage<'_> = serde_json::from_slice(bytes).map_err(|_| BAD)?;
+    if page.nodes.len() > document::MAX_LAYERS {
+        return Err(BAD);
+    }
+    let mut nodes = Vec::with_capacity(page.nodes.len());
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for chunk in page.nodes.chunks(page.nodes.len().div_ceil(workers).max(1)) {
+            jobs.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        chunk
+                            .iter()
+                            .map(|raw| {
+                                let probe: NodeProbe =
+                                    serde_json::from_str(raw.get()).map_err(|_| BAD)?;
+                                if probe.properties.is_some_and(|l| l.style.bitmap.is_some()) {
+                                    return Err(BAD);
+                                }
+                                serde_json::from_str::<Node>(raw.get()).map_err(|_| BAD)
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .map_err(|_| BAD)?,
+            );
+        }
+        for job in jobs {
+            nodes.extend(job.join().map_err(|_| BAD)??);
+        }
+        Ok::<_, &'static str>(())
+    })?;
+    Ok(Page {
+        background: page.background,
+        nodes,
+    })
 }
 pub(super) fn snapshot<R: Read + Seek>(reader: &mut Reader<R>) -> Result<Document, &'static str> {
     let m = reader.manifest()?;

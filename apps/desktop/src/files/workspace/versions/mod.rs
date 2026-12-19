@@ -240,6 +240,10 @@ impl State {
             viewing: signal(None),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn accept_draft(self, doc: Document) {
+        self.draft.set(Some(Arc::new(doc)));
+    }
     pub(crate) fn draft_saved(self, ed: Editor) {
         self.draft.set(Some(Arc::new(history::snapshot(ed))));
     }

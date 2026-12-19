@@ -6,6 +6,7 @@ use super::*;
 struct SceneBox {
     id: usize,
     bounds: commands::Bounds,
+    coverage: [f32; 4],
     visible: bool,
     animated: bool,
 }
@@ -23,7 +24,11 @@ fn scene_boxes(layers: &[Layer], order: &[usize]) -> Vec<SceneBox> {
             let visible = visible && l.visible;
             let animated = animated || !l.style.keys.is_empty();
             inherited[id] = (visible, animated);
+            let r = (l.w as f32).hypot(l.h as f32) * 0.5 + 64.;
+            let x = l.x as f32 + l.w as f32 * 0.5;
+            let y = l.y as f32 + l.h as f32 * 0.5;
             Some(SceneBox {
+                coverage: [x - r, y - r, x + r, y + r],
                 id,
                 bounds: commands::Bounds {
                     x: l.x,
@@ -79,6 +84,70 @@ fn scene_ignores_paint_but_inherits_animation_and_visibility() {
     assert!(scene[1].animated && !scene[2].animated);
 }
 
+// Index consecutive paint runs so a camera change can skip distant groups
+// without re-sorting layers or walking all of their ancestor chains.
+const RUN: usize = 64;
+fn runs(scene: &[SceneBox]) -> Vec<[f32; 4]> {
+    scene
+        .chunks(RUN)
+        .map(|chunk| {
+            chunk.iter().fold(chunk[0].coverage, |a, v| {
+                let b = v.coverage;
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
+        })
+        .collect()
+}
+fn in_view(
+    scene: &[SceneBox],
+    index: &[[f32; 4]],
+    viewport: [f32; 4],
+    mask: &[Option<bool>],
+    sampling: bool,
+    hidden: bool,
+) -> Vec<usize> {
+    let overlaps = |b: [f32; 4]| {
+        b[0] < viewport[2] && b[2] > viewport[0] && b[1] < viewport[3] && b[3] > viewport[1]
+    };
+    let mut ids = Vec::new();
+    for (chunk, bounds) in scene.chunks(RUN).zip(index) {
+        if !sampling && mask.is_empty() && !overlaps(*bounds) {
+            continue;
+        }
+        for v in chunk {
+            if sampling && v.animated
+                || mask.get(v.id) == Some(&Some(true))
+                || (hidden || v.visible) && overlaps(v.coverage)
+            {
+                ids.push(v.id);
+            }
+        }
+    }
+    ids
+}
+
+#[test]
+fn culling_preserves_paint_order_hidden_mode_and_edit_pins() {
+    let mut layers = vec![Layer::new("shape", 0); RUN + 2];
+    for l in &mut layers[..RUN] {
+        l.x = 5000;
+    }
+    layers[RUN].visible = false;
+    let scene = scene_boxes(&layers, &(0..layers.len()).collect::<Vec<_>>());
+    let index = runs(&scene);
+    let vp = [0., 0., 300., 300.];
+    assert_eq!(in_view(&scene, &index, vp, &[], false, false), [RUN + 1]);
+    assert_eq!(
+        in_view(&scene, &index, vp, &[Some(true)], false, true),
+        [0, RUN, RUN + 1]
+    );
+}
+
 pub fn canvas(ed: Editor) -> View {
     // Overscan by at least half a tile so ordinary panning only moves the scene.
     let tile = computed(move || {
@@ -90,6 +159,7 @@ pub fn canvas(ed: Editor) -> View {
         ed.stacking
             .with(|ids| ed.layers.with(|ls| scene_boxes(ls, ids)))
     });
+    let index = computed(move || scene.with(|boxes| runs(boxes)));
     let extent = computed(move || scene.with(|boxes| scene_extent(boxes, ed.reveal_hidden())));
     // Keep selection and text-edit pins independent of camera changes. A tile
     // transition must not allocate a document-sized subtree mask.
@@ -133,21 +203,10 @@ pub fn canvas(ed: Editor) -> View {
         let (cx, cy) = (tx as f32 * 256. / z, ty as f32 * 256. / z);
         let w = (ed.canvas_width() * 0.5 + 256.) / z;
         let h = (ed.canvas_height() * 0.5 + 256.) / z;
+        let viewport = [cx - w, cy - h, cx + w, cy + h];
         scene.with(|boxes| {
-            pins.with(|mask| {
-                boxes
-                    .iter()
-                    .filter(|v| {
-                        if sampling && v.animated || mask.get(v.id) == Some(&Some(true)) {
-                            return true;
-                        }
-                        let l = v.bounds;
-                        let r = (l.w as f32).hypot(l.h as f32) * 0.5 + 64.;
-                        (l.x as f32 + l.w as f32 * 0.5 - cx).abs() < w + r
-                            && (l.y as f32 + l.h as f32 * 0.5 - cy).abs() < h + r
-                    })
-                    .map(|v| v.id)
-                    .collect()
+            index.with(|runs| {
+                pins.with(|mask| in_view(boxes, runs, viewport, mask, sampling, ed.reveal_hidden()))
             })
         })
     });

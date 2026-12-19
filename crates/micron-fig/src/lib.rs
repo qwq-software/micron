@@ -299,6 +299,7 @@ fn project(file: &figfile::FigFile) -> Result<(Document, HashMap<Id, usize>)> {
     let mut children: HashMap<Id, Vec<&V>> = HashMap::new();
     let mut ids = HashSet::with_capacity(nodes.len());
     let mut root = None;
+    let mut pending = Vec::new();
     for n in nodes {
         if str_at(n, "phase") == "REMOVED" {
             continue;
@@ -307,7 +308,11 @@ fn project(file: &figfile::FigFile) -> Result<(Document, HashMap<Id, usize>)> {
         if !ids.insert(id) {
             return Err(INVALID);
         }
-        if str_at(n, "type") == "DOCUMENT" {
+        let kind = str_at(n, "type");
+        if kind == "CANVAS" && flag(n, "internalOnly", false) {
+            pending.push(n);
+        }
+        if kind == "DOCUMENT" {
             if root.replace(id).is_some() {
                 return Err(INVALID);
             }
@@ -319,15 +324,15 @@ fn project(file: &figfile::FigFile) -> Result<(Document, HashMap<Id, usize>)> {
         }
     }
     for list in children.values_mut() {
-        list.sort_by_key(|n| str_at(field(n, "parentIndex"), "position"))
+        if list.len() > 32 {
+            list.sort_by_cached_key(|n| str_at(field(n, "parentIndex"), "position"))
+        } else {
+            list.sort_by_key(|n| str_at(field(n, "parentIndex"), "position"))
+        }
     }
     // Library masters can live on an internal page. Materialize their
     // descendants at each reference without exposing the library as a page.
     let mut hidden = HashSet::new();
-    let mut pending = nodes
-        .iter()
-        .filter(|n| str_at(n, "type") == "CANVAS" && flag(n, "internalOnly", false))
-        .collect::<Vec<_>>();
     while let Some(n) = pending.pop() {
         let id = guid(n)?;
         if hidden.insert(id)
@@ -336,7 +341,8 @@ fn project(file: &figfile::FigFile) -> Result<(Document, HashMap<Id, usize>)> {
             pending.extend(list)
         }
     }
-    let mut indices = HashMap::new();
+    let mut indices = HashMap::with_capacity(ids.len());
+    drop(ids);
     let mut links = vec![];
     let mut instances = vec![];
     let mut assets = appearance::Assets::new(&file.images);

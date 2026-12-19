@@ -81,6 +81,8 @@ pub struct Editor {
     pub page_target: Signal<usize>,
 
     pub import_generation: Signal<u64>,
+    pub import_phase: Signal<&'static str>,
+    pub import_pulse: Signal<f32>,
     pub workspace_path: Signal<Option<std::path::PathBuf>>,
     pub recovery: Signal<Option<std::path::PathBuf>>,
     pub open_layers: Signal<Vec<usize>>,
@@ -242,6 +244,8 @@ impl Editor {
             page_target: signal(0),
 
             import_generation: signal(0),
+            import_phase: signal("Loading…"),
+            import_pulse: signal(0.),
             workspace_path: signal(None),
             recovery: signal(None),
             open_layers: signal(vec![]),

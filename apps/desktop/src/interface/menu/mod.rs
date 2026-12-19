@@ -162,6 +162,58 @@ pub fn toast(ed: Editor) -> AnyElement {
             )
     })
 }
+fn import_progress(ed: Editor) -> View {
+    let width = (window().width.0 - 56.).clamp(100., 244.);
+    center()
+        .absolute()
+        .size_full()
+        .bg(rgb(0).opacity(0.10))
+        .child(
+            view()
+                .test_id("import-progress")
+                .w(px(width + 32.))
+                .p(px(16.))
+                .rounded(px(12.))
+                .bg(rgb(tone(PAPER)))
+                .shadow_md()
+                .child(bold("Opening project…").text_size(px(13.)))
+                .child(
+                    view()
+                        .mt(px(14.))
+                        .mb(px(8.))
+                        .h(px(3.))
+                        .rounded(px(2.))
+                        .bg(rgb(tone(LINE)))
+                        .child(
+                            view()
+                                .w(px(width * 0.32))
+                                .h(px(3.))
+                                .rounded(px(2.))
+                                .bg(rgb(BLUE))
+                                .translate_x(move || px(width * 0.68 * ed.import_pulse.get())),
+                        ),
+                )
+                .child(
+                    row()
+                        .child(
+                            text(move || tr(ed.import_phase.get()).to_owned())
+                                .text_size(px(11.))
+                                .text_color(rgb(tone(MUTED))),
+                        )
+                        .child(spacer())
+                        .child(
+                            button()
+                                .h(px(24.))
+                                .px(px(8.))
+                                .rounded(px(6.))
+                                .bg(rgb(tone(LINE)))
+                                .on_press(move || ed.dismiss_popup())
+                                .child(label("Cancel")),
+                        ),
+                ),
+        )
+}
+
 pub fn overlay(ed: Editor) -> AnyElement {
     dynamic(move || {
         let menu = ed.popup.get();
@@ -177,6 +229,9 @@ pub fn overlay(ed: Editor) -> AnyElement {
         // The initial project browser is the page itself, not a dismissible overlay.
         if matches!(menu, "Dev status" | "Handoff list") {
             return delivery::dialog(ed, menu == "Handoff list");
+        }
+        if menu == "Opening project…" {
+            return import_progress(ed);
         }
         if menu == "Sheet editor" {
             return editor::sheets::expanded(ed);
@@ -540,7 +595,6 @@ pub fn overlay(ed: Editor) -> AnyElement {
                 .w(px((size.width.0 - 24.).clamp(218., 380.)))
                 .child(extensions::dialog(ed)),
             "Share" => options::share(ed),
-            "Opening project…" => panel.child(item("Cancel", close)),
             _ => panel.child(item("OK", close)),
         };
         view()

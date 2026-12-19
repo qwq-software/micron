@@ -134,7 +134,13 @@ pub(crate) fn update_draft(
     append: Option<(&workspace::versions::Store, archive::history::Entry)>,
 ) -> io::Result<()> {
     let _guard = DRAFT_WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = archive::encode(doc)?;
+    commit_draft(path, archive::encode(doc)?, append)
+}
+fn commit_draft(
+    path: &Path,
+    mut data: Vec<u8>,
+    append: Option<(&workspace::versions::Store, archive::history::Entry)>,
+) -> io::Result<()> {
     match verified_bytes(path) {
         Ok(old) => {
             let store = append.as_ref().map(|x| x.0);
@@ -313,20 +319,86 @@ fn editing_in_progress(ed: Editor) -> bool {
         || ed.draft.with(Option::is_some)
         || !ed.path.with(Vec::is_empty)
 }
-fn flush_draft(ed: Editor) {
-    if !ed.project_open.get()
+fn skip_draft(ed: Editor) -> bool {
+    !ed.project_open.get()
         || ed.popup.get() == "Projects"
         || editing_in_progress(ed)
         || ed.ui.versions.busy.get()
         || !ed.ui.versions.draft_changed(ed)
-    {
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn autosave(ed: Editor, pending: Signal<bool>) {
+    if pending.get() || skip_draft(ed) {
+        return;
+    }
+    // A compacted snapshot can renumber deleted slots. Keep the live baseline
+    // in editor order and compact only the worker copy in that case.
+    let Some(path) = ed
+        .workspace_path
+        .get()
+        .filter(|_| ed.order.with(Vec::len) >= 2048)
+    else {
+        workspace::stash(ed);
+        return;
+    };
+    let epoch = ed.epoch.get();
+    let doc = local_snapshot(ed);
+    let baseline = if ed.layers.with(Vec::len) != doc.layers.len() {
+        Some(history::snapshot(ed))
+    } else {
+        None
+    };
+    pending.set(true);
+    ed.spawn(async move {
+        let job = std::thread::spawn(move || {
+            let bytes = archive::encode(&doc);
+            (baseline.unwrap_or(doc), bytes)
+        });
+        while !job.is_finished() {
+            timer(std::time::Duration::from_millis(32)).await;
+        }
+        pending.set(false);
+        if ed.epoch.get() != epoch
+            || ed.workspace_path.get().as_ref() != Some(&path)
+            || skip_draft(ed)
+        {
+            return;
+        }
+        let Ok((snapshot, bytes)) = job.join() else {
+            ed.notify("Could not save local draft");
+            return;
+        };
+        if history::differs(ed, &snapshot) {
+            return;
+        }
+        let result = bytes.and_then(|data| {
+            let _guard = DRAFT_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+            commit_draft(&path, data, None)
+        });
+        match result {
+            Ok(()) => ed.ui.versions.accept_draft(snapshot),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                workspace::stash(ed);
+            }
+            Err(_) => ed.notify("Could not save local draft"),
+        }
+    });
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn flush_draft(ed: Editor) {
+    if skip_draft(ed) {
         return;
     }
     // Only a successful atomic write advances the draft baseline. Failed writes retry.
     workspace::stash(ed);
 }
 pub fn watch_recovery(ed: Editor) {
-    let _autosave = set_interval(std::time::Duration::from_secs(3), move || flush_draft(ed));
+    #[cfg(not(target_arch = "wasm32"))]
+    let pending = signal(false);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _autosave = set_interval(std::time::Duration::from_secs(3), move || {
+        autosave(ed, pending)
+    });
     #[cfg(not(target_arch = "wasm32"))]
     {
         let win = ui::element::desktop::current_window();
