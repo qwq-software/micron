@@ -53,52 +53,30 @@ pub(super) fn layout(ed: Editor, i: usize) -> View {
                         row()
                             .gap(px(8.))
                             .child(
-                                row()
-                                    .w(move || px(ed.column() * 2. + 8.))
-                                    .h(px(24.))
-                                    .rounded(px(5.))
-                                    .bg(rgb(tone(GRAY)))
+                                segmented()
+                                    .w(move || px(ed.column() * 2. + theme::GAP))
                                     .children(
                                         [
-                                            glyph!("flow-free"),
-                                            glyph!("flow-vertical"),
-                                            glyph!("flow-horizontal"),
-                                            glyph!("layout-grid"),
+                                            ("Free", glyph!("flow-free")),
+                                            ("Vertical", glyph!("flow-vertical")),
+                                            ("Horizontal", glyph!("flow-horizontal")),
+                                            ("Grid", glyph!("layout-grid")),
                                         ]
                                         .into_iter()
                                         .enumerate()
                                         .map(
-                                            move |(n, path)| {
-                                                button()
-                                                    .flex_1()
-                                                    .h(px(24.))
-                                                    .test_id(
-                                                        ["Free", "Vertical", "Horizontal", "Grid"]
-                                                            [n],
-                                                    )
-                                                    .tooltip(tip([
-                                                        "Free",
-                                                        "Vertical",
-                                                        "Horizontal",
-                                                        "Grid",
-                                                    ][n]))
+                                            move |(n, (name, path))| {
+                                                let selected = move || ed.get(i).flow == n;
+                                                segment(selected)
+                                                    .test_id(name)
+                                                    .tooltip(tip(name))
                                                     .on_press(move || ed.layout(n, ed.get(i).gap))
                                                     .child(dynamic(move || {
-                                                        let active = ed.get(i).flow == n;
-                                                        center()
-                                                            .w_full()
-                                                            .h(px(24.))
-                                                            .rounded(px(5.))
-                                                            .when(active, |v| {
-                                                                v.bg(rgb(tone(PAPER)))
-                                                                    .border_1()
-                                                                    .border_color(rgb(tone(LINE)))
-                                                            })
-                                                            .child(icon(
-                                                                path,
-                                                                16.,
-                                                                if active { INK } else { MUTED },
-                                                            ))
+                                                        icon(
+                                                            path,
+                                                            16.,
+                                                            if selected() { INK } else { MUTED },
+                                                        )
                                                     }))
                                             },
                                         ),
@@ -250,11 +228,8 @@ fn number_size(ed: Editor, i: usize, width: bool) -> View {
 // mixed sizing (including Fill in a parent auto layout).
 fn text_resizing(ed: Editor, i: usize) -> View {
     use crate::layout::Size::{Fixed, Hug};
-    row()
-        .w(move || px(ed.column() * 2. + 8.))
-        .h(px(24.))
-        .rounded(px(5.))
-        .bg(rgb(tone(GRAY)))
+    segmented()
+        .w(move || px(ed.column() * 2. + theme::GAP))
         .children(
             [
                 ("Auto width", [Hug, Hug], glyph!("text-auto-width")),
@@ -264,20 +239,9 @@ fn text_resizing(ed: Editor, i: usize) -> View {
             .map(move |(id, sizing, svg)| {
                 let selected =
                     computed(move || position::shared(ed, i, |l| l.style.sizing) == Some(sizing));
-                button()
-                    .flex_1()
-                    .h(px(24.))
-                    .rounded(px(5.))
+                segment(move || selected.get())
                     .test_id(id)
                     .tooltip(text::hint(id))
-                    .style_when(
-                        move || selected.get(),
-                        |v| {
-                            v.bg(rgb(tone(PAPER)))
-                                .border_1()
-                                .border_color(rgb(tone(LINE)))
-                        },
-                    )
                     .on_press(move || {
                         if !selected.get() {
                             ed.mutate(|l| {

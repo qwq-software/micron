@@ -5,7 +5,9 @@ pub(super) fn dropdown(
     menu: &'static str,
     get: fn(&Layer) -> &'static str,
 ) -> View {
-    outline()
+    feedback(outline())
+        .hover(|v| v.bg(rgb(tone(theme::HOVER))))
+        .focus_within(|v| v.border_color(rgb(theme::focus())))
         .when(menu == "Font family" && ed.motion.mode.get() != 0, |v| {
             v.bg(rgb(tone(GRAY)))
                 .border_color(rgb(tone(GRAY)))
@@ -15,7 +17,7 @@ pub(super) fn dropdown(
         .w(move || {
             px(if menu == "Font family" && ed.motion.mode.get() == 0 {
                 ed.column() * 2. + 8.
-            } else if menu == "Font family" {
+            } else if matches!(menu, "Font family" | "Canvas stacking") {
                 ed.right_width() - 32.
             } else if menu == "Stroke position" {
                 ed.column() - 12.
@@ -38,11 +40,11 @@ pub(super) fn dropdown(
                     tr(get(&l)).to_owned()
                 }
             })
+            .flex_1()
             .number_of_lines(1)
             .text_size(px(11.))
             .text_color(rgb(tone(INK))),
         )
-        .child(spacer())
         .child(down())
 }
 
@@ -98,7 +100,8 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
     let alignment = ui::element::element_ref();
     let focused = signal(false);
     view()
-        .gap(px(6.))
+        .gap(px(8.))
+        .pr(px(8.))
         .child(
             row()
                 .items_start()
@@ -110,8 +113,8 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                         .child(caption("Alignment"))
                         .child(
                             view()
-                                .bg(rgb(tone(GRAY)))
-                                .rounded(px(5.))
+                                .bg(rgb(tone(theme::FIELD)))
+                                .rounded(px(theme::RADIUS))
                                 .element_ref(&alignment)
                                 .focus(|s| s.border_1().border_color(rgb(BLUE)))
                                 .focusable(true)
@@ -149,7 +152,8 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                                                         .rounded(px(1.))
                                                         .w(px(2.))
                                                         .h(px(2.))
-                                                        .bg(rgb(0xb3b3b3));
+                                                        .bg(rgb(tone(MUTED)))
+                                                        .opacity(0.55);
                                                 }
                                                 let vertical = ed.get(i).flow == 1;
                                                 view()
@@ -205,43 +209,84 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                         )),
                 ),
         )
-        .child(
-            row()
-                .gap(px(8.))
-                .child(when(
-                    move || {
-                        ed.get(i).flow == 3 || (ed.get(i).style.wrap && !ed.get(i).style.container)
-                    },
-                    move || {
-                        view().gap(px(5.)).child(caption("Grid")).child(number(
-                            ed,
-                            i,
-                            "Columns",
-                            "×",
-                            |l| l.style.columns,
-                            |l, n| l.style.columns = n.clamp(1, 128),
-                        ))
-                    },
+        .child(when(
+            move || ed.get(i).flow == 3 || (ed.get(i).style.wrap && !ed.get(i).style.container),
+            move || {
+                view().gap(px(5.)).child(caption("Columns")).child(number(
+                    ed,
+                    i,
+                    "Columns",
+                    glyph!("grid-columns"),
+                    |l| l.style.columns,
+                    |l, n| l.style.columns = n.clamp(1, 128),
                 ))
-                .child(when(
-                    move || ed.get(i).style.container && !separate(),
-                    move || {
-                        view().gap(px(5.)).child(caption("Padding")).child(number(
-                            ed,
-                            i,
-                            "Padding",
-                            "P",
-                            |l| l.style.padding,
-                            |l, n| l.set_padding_edges([n; 4]),
-                        ))
-                    },
-                )),
-        )
+            },
+        ))
+        .child(when(
+            move || ed.get(i).flow == 3,
+            move || grid_tracks(ed, i),
+        ))
         .child(when(
             move || ed.get(i).style.container,
             move || {
                 view()
                     .gap(px(4.))
+                    .child(
+                        inspector_fold(
+                            "Individual padding",
+                            separate,
+                            heading_text(text(move || {
+                                tr(if separate() {
+                                    "Individual padding"
+                                } else {
+                                    "Padding"
+                                })
+                            })),
+                        )
+                        .tooltip(tip("Individual padding"))
+                        .test_id("Individual padding")
+                        .h(px(theme::CONTROL))
+                        .on_press(move || expanded.set(Some(!separate()))),
+                    )
+                    .child(when(separate, move || {
+                        view()
+                            .gap(px(5.))
+                            .children([[0, 1], [2, 3]].map(move |pair| {
+                                row().gap(px(8.)).children(pair.map(move |a| {
+                                    view().flex_1().child(number(
+                                        ed,
+                                        i,
+                                        [
+                                            "Padding top",
+                                            "Padding right",
+                                            "Padding bottom",
+                                            "Padding left",
+                                        ][a],
+                                        ["Top", "Right", "Bottom", "Left"][a],
+                                        move |l| l.style.padding_edges()[a],
+                                        move |l, n| {
+                                            let mut edges = l.style.padding_edges();
+                                            edges[a] = n;
+                                            l.set_padding_edges(edges);
+                                        },
+                                    ))
+                                }))
+                            }))
+                    }))
+                    .child(when(
+                        move || !separate(),
+                        move || {
+                            number(
+                                ed,
+                                i,
+                                "Padding",
+                                glyph!("padding-all"),
+                                |l| l.style.padding,
+                                |l, n| l.set_padding_edges([n; 4]),
+                            )
+                        },
+                    ))
+                    .child(divider())
                     .child(when(
                         move || matches!(ed.get(i).flow, 1 | 2),
                         move || {
@@ -285,37 +330,6 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                         } else {
                             "Last on top"
                         }
-                    }))
-                    .child(
-                        inspector_fold("Individual padding", separate, label("Individual padding"))
-                            .test_id("Individual padding")
-                            .h(px(theme::CONTROL))
-                            .on_press(move || expanded.set(Some(!separate()))),
-                    )
-                    .child(when(separate, move || {
-                        view()
-                            .gap(px(5.))
-                            .children([[0, 1], [2, 3]].map(move |pair| {
-                                row().gap(px(8.)).children(pair.map(move |a| {
-                                    number(
-                                        ed,
-                                        i,
-                                        [
-                                            "Padding top",
-                                            "Padding right",
-                                            "Padding bottom",
-                                            "Padding left",
-                                        ][a],
-                                        ["Top", "Right", "Bottom", "Left"][a],
-                                        move |l| l.style.padding_edges()[a],
-                                        move |l, n| {
-                                            let mut edges = l.style.padding_edges();
-                                            edges[a] = n;
-                                            l.set_padding_edges(edges);
-                                        },
-                                    )
-                                }))
-                            }))
                     }))
             },
         ))

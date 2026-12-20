@@ -76,23 +76,33 @@ fn option(
     active: impl Fn() -> bool + Copy + 'static,
     run: impl Fn() + 'static,
 ) -> View {
-    row()
+    feedback(row())
         .test_id(name)
         .tooltip(tip(name))
         .h(px(theme::CONTROL))
-        .gap(px(8.))
+        .gap(px(7.))
+        .mx(px(-4.))
+        .px(px(4.))
+        .rounded(px(theme::RADIUS))
+        .hover(|v| v.bg(rgb(tone(theme::HOVER))))
         .on_press(run)
         .child(
             outline()
-                .w(px(16.))
-                .h(px(16.))
-                .rounded(px(3.))
+                .w(px(14.))
+                .h(px(14.))
+                .rounded(px(4.))
                 .justify_center()
-                .bg(rgb(tone(GRAY)))
-                .hover(|s| s.bg(rgb(tone(theme::FIELD_HOVER))))
-                .child(when(active, || icon(glyph!("check"), 14., INK))),
+                .border_color(move || rgb(if active() { theme::PRIMARY } else { tone(LINE) }))
+                .bg(move || {
+                    rgb(if active() {
+                        theme::PRIMARY
+                    } else {
+                        tone(theme::FIELD)
+                    })
+                })
+                .child(when(active, || icon(glyph!("check"), 12., PAPER))),
         )
-        .child(label(name))
+        .child(label(name).number_of_lines(1).flex_1())
 }
 
 fn toggle(

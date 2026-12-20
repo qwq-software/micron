@@ -12,21 +12,15 @@ pub(super) fn advanced_panel(ed: Editor, i: usize) -> View {
         .enumerate()
         .skip(if ed.motion.mode.get() != 1 { 2 } else { 0 })
         {
-            controls = controls.child(row().gap(px(3.)).children(
-                items.into_iter().enumerate().map(move |(n, name)| {
-                    button()
-                        .flex_1()
-                        .h(px(24.))
-                        .bg(move || {
-                            let s = ed.get(i).style.clone();
-                            rgb(tone(
-                                if [s.text_align[0], s.text_align[1], s.decoration][a] == n {
-                                    SELECT
-                                } else {
-                                    GRAY
-                                },
-                            ))
-                        })
+            controls = controls.child(segmented().children(items.into_iter().enumerate().map(
+                move |(n, name)| {
+                    let active = move || {
+                        let layer = ed.get(i);
+                        let s = &layer.style;
+                        [s.text_align[0], s.text_align[1], s.decoration][a] == n
+                    };
+                    segment(active)
+                        .tooltip(tip(name))
                         .on_press(move || {
                             ed.edit(i, |l| {
                                 if a == 2 {
@@ -36,9 +30,13 @@ pub(super) fn advanced_panel(ed: Editor, i: usize) -> View {
                                 }
                             })
                         })
-                        .child(label(name))
-                }),
-            ))
+                        .child(
+                            label(name)
+                                .number_of_lines(1)
+                                .text_color(move || rgb(tone(if active() { INK } else { MUTED }))),
+                        )
+                },
+            )))
         }
         panel = panel.child(
             controls
@@ -54,10 +52,6 @@ pub(super) fn advanced_panel(ed: Editor, i: usize) -> View {
                 )),
         )
     }
-    panel = panel.child(when(
-        move || ed.get(i).flow == 3,
-        move || grid_tracks(ed, i),
-    ));
     if ed.get(i).parent.is_some_and(|j| ed.get(j).flow == 3) {
         panel = panel.child(
             block().child(title("Grid span")).child(

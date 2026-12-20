@@ -1183,6 +1183,33 @@ fn alignment_keys_stay_inside_the_focused_layout_box() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires isolated seeded UI environment"]
+fn grid_track_controls() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for x in [130., 300.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+    }
+    app.press_key("mod+a")?;
+    app.press_key("shift+a")?;
+    app.press("id:Grid")?;
+    app.type_text("id:Column tracks", "80px Auto 2fr")?;
+    app.press_key("enter")?;
+    assert_eq!(app.screen().input_text("id:Columns")?, Some("3"));
+    assert_eq!(
+        app.screen().input_text("id:Column tracks")?,
+        Some("80px 1fr 2fr")
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
 fn responsive_presets_and_flow_drag() -> Result<(), String> {
     use nsh_testing::{TouchAction, TouchPointer};
     let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
@@ -1201,6 +1228,26 @@ fn responsive_presets_and_flow_drag() -> Result<(), String> {
     let width = app.screen().input_text("id:Width")?.unwrap().to_owned();
     let heading = app.screen().layout("id:Responsive layout")?.unwrap().bounds;
     assert_eq!(heading.size.height.0, 24.);
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    for axis in ["Width", "Height"] {
+        let input = bounds(&format!("id:{axis}"));
+        let mode = bounds(&format!("id:{axis} sizing"));
+        assert!(input.size.width.0 >= 40., "{axis} {input:?}");
+        assert!(input.origin.x.0 + input.size.width.0 <= mode.origin.x.0 + 1.);
+    }
+    for id in ["id:Individual padding", "id:Canvas stacking"] {
+        let b = bounds(id);
+        assert!((b.origin.x.0 - heading.origin.x.0).abs() <= 1.);
+        assert!(
+            (b.size.width.0 - heading.size.width.0).abs() <= 1.,
+            "{id} {b:?} vs {heading:?}"
+        );
+    }
+    app.press("id:Individual padding")?;
+    app.wait_for("id:Padding top")?;
+    app.wait_for("id:Padding right")?;
+    app.press("id:Individual padding")?;
+    app.wait_for("id:Padding")?;
     let caret = app
         .screen()
         .layout("id:fold-Responsive layout")?

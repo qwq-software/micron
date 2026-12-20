@@ -48,7 +48,6 @@ fn constraint_symbol(axis: usize, rule: Option<usize>) -> Svg {
 fn menu_trigger(ed: Editor, id: &'static str) -> View {
     button()
         .test_id(id)
-        .tooltip(tip(id))
         .h(px(theme::CONTROL))
         .on_press(move |e: &PressEvent| {
             ed.cursor.set((0., e.page_position.y.0));
@@ -57,18 +56,36 @@ fn menu_trigger(ed: Editor, id: &'static str) -> View {
 }
 
 pub(super) fn sizing_button(ed: Editor, i: usize, a: usize) -> View {
-    menu_trigger(ed, ["Width sizing", "Height sizing"][a])
-        .bg(rgb(tone(theme::FIELD)))
+    let id = ["Width sizing", "Height sizing"][a];
+    let mode = computed(move || shared(ed, i, |l| l.style.sizing[a]));
+    menu_trigger(ed, id)
+        .w(px(20.))
+        .h(px(20.))
+        .flex_shrink_0()
+        .rounded(px(4.))
+        .bg(move || {
+            rgb(tone(if ed.popup.get() == id {
+                SELECT
+            } else {
+                theme::FIELD
+            }))
+        })
+        .hover(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
         .child(dynamic(move || {
-            let name = match shared(ed, i, |l| l.style.sizing[a]) {
+            let (path, hint) = match mode.get() {
                 Some(layout::Size::Fixed) => {
-                    return row().child(icon(glyph!("chevron-down"), 14., INK));
+                    (glyph!("chevron-down"), ["Fixed width", "Fixed height"][a])
                 }
-                Some(layout::Size::Hug) => "Hug",
-                Some(layout::Size::Fill) => "Fill",
-                None => "Mixed",
+                Some(layout::Size::Hug) => (glyph!("size-hug"), "Hug contents"),
+                Some(layout::Size::Fill) => (glyph!("size-fill"), "Fill container"),
+                None => (glyph!("minus"), "Mixed"),
             };
-            row().px(px(3.)).child(label(name))
+            let vertical =
+                a == 1 && matches!(mode.get(), Some(layout::Size::Hug | layout::Size::Fill));
+            center()
+                .size_full()
+                .tooltip(tip(hint))
+                .child(icon(path, 14., INK).rotate(deg(if vertical { 90. } else { 0. })))
         }))
 }
 
@@ -77,6 +94,7 @@ type Constraints = ui::element::Memo<[Option<usize>; 2]>;
 fn constraint_button(ed: Editor, a: usize, rules: Constraints) -> View {
     let id = ["Horizontal constraint", "Vertical constraint"][a];
     menu_trigger(ed, id)
+        .tooltip(tip(id))
         .w(move || px(ed.column()))
         .bg(rgb(tone(PAPER)))
         .border_1()

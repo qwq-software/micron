@@ -296,7 +296,16 @@ pub(super) fn decimal_field(
         field().flex_1().gap(px(3.)).px(px(5.))
     } else if matches!(
         id,
-        "Font size" | "Line height" | "Letter spacing" | "Paragraph spacing"
+        "Font size"
+            | "Line height"
+            | "Letter spacing"
+            | "Paragraph spacing"
+            | "Padding"
+            | "Columns"
+            | "Padding top"
+            | "Padding left"
+            | "Padding right"
+            | "Padding bottom"
     ) {
         field().w_full()
     } else if ed.motion.mode.get() == 1
@@ -342,7 +351,7 @@ pub(super) fn decimal_field(
         field().w(move || px(ed.column()))
     };
     if matches!(id, "Width" | "Height") {
-        v = v.gap(px(4.)).pr(px(2.))
+        v = v.gap(px(3.)).pl(px(6.)).pr(px(1.))
     }
     let tint = if theme::is_dark() { MUTED } else { 0x888888 };
     let mut handle = view().test_id(&format!("scrub-{id}")).tooltip(tip(id));
@@ -354,7 +363,12 @@ pub(super) fn decimal_field(
             "Trim start" | "Trim end" => 12.,
             _ => 14.,
         };
-        handle = handle.child(icon(symbol, side, tint))
+        let glyph = icon(symbol, side, tint);
+        handle = handle.child(if matches!(id, "Gap" | "Cross gap") {
+            glyph.rotate(move || deg(if ed.get(i).flow == 1 { 90. } else { 0. }))
+        } else {
+            glyph
+        });
     } else if symbol.is_empty() {
         handle = handle.child(icon(
             match id {

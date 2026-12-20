@@ -603,8 +603,19 @@ fn rotated_resize_uses_canvas_delta() -> Result<(), String> {
         app.press("id:tool-menu-2")?;
         app.press(name)?;
         app.drag("id:canvas", point(px(160.), px(80.)), Default::default())?;
-        for _ in 0..3 {
+        for turn in 1..=3 {
             app.press("id:Rotate 90")?;
+            let bounds = |name: &str| app.screen().layout(name).unwrap().unwrap().bounds;
+            let object = bounds(&format!("id:object-{id}"));
+            let action = bounds("id:selection-Actions…");
+            let size = bounds("id:Selection size");
+            let cx = object.origin.x.0 + object.size.width.0 / 2.;
+            let cy = object.origin.y.0 + object.size.height.0 / 2.;
+            let (w, h) = if turn == 2 { (160., 80.) } else { (80., 160.) };
+            assert!((size.origin.x.0 + size.size.width.0 / 2. - cx).abs() < 1.);
+            assert!((size.origin.y.0 - cy - h / 2. - 7.).abs() < 1.);
+            assert!((action.origin.x.0 + action.size.width.0 - cx - w / 2. - 3.).abs() < 1.);
+            assert!(action.origin.y.0 + action.size.height.0 < cy - h / 2.);
         }
         // After 270°, the local left edge is on the bottom. Headless
         // touch dispatch needs the handle ID and reports page-space deltas.

@@ -116,76 +116,32 @@ pub(super) fn line_handles(ed: Editor, i: usize, color: u32) -> View {
                         .pointer_events(PointerEvents::None),
                 )
         }))
-        .child(when(
-            move || {
-                let (a, b, _) = segment.get();
-                ed.motion.mode.get() == 1
-                    && !ed.ui.prototype.get()
-                    && ed.others.with(Vec::is_empty)
-                    && ed.drag.get() == Drag::default()
-                    && ed.ui.resizing.with(Option::is_none)
-                    && (b.0 - a.0).hypot(b.1 - a.1) >= 80.
-            },
-            move || {
-                // Anchor the action just above the visually rightmost endpoint.
-                let anchor = move || {
-                    let (a, b, angle) = segment.get();
-                    let p = if a.0 > b.0 || (a.0 == b.0 && a.1 < b.1) {
-                        a
-                    } else {
-                        b
-                    };
-                    let (sin, cos) = angle.to_radians().sin_cos();
-                    (p.0 - 6. * cos + 15. * sin, p.1 - 6. * sin - 15. * cos)
-                };
-                button()
-                    .test_id("selection-Actions…")
-                    .tooltip(tip("Actions…"))
-                    .absolute()
-                    .w(px(18.))
-                    .h(px(18.))
-                    .left(move || px(anchor().0 - 9.))
-                    .top(move || px(anchor().1 - 9.))
-                    .on_press(move || ed.popup.set("Actions…"))
-                    .child(icon(glyph!("nav-agents"), 14., color))
-            },
-        ))
         .child(
-            center()
-                .test_id("Selection size")
-                .absolute()
-                .w(px(112.))
-                .h(px(18.))
-                .pointer_events(PointerEvents::None)
-                .left(move || {
-                    let (a, b, t) = segment.get();
-                    px((a.0 + b.0) * 0.5 - 56. - t.to_radians().sin() * 20.)
-                })
-                .top(move || {
-                    let (a, b, t) = segment.get();
-                    px((a.1 + b.1) * 0.5 - 9. + t.to_radians().cos() * 20.)
-                })
-                .rotate(move || deg(segment.get().2))
-                .child(
-                    text(move || {
-                        format!(
-                            "{} × 0",
-                            (micron_vector::shapes::length(&ed.display_layer(i))
-                                .unwrap_or_default()
-                                * 100.)
-                                .round()
-                                / 100.
-                        )
-                    })
-                    .number_of_lines(1)
-                    .bg(rgb(color))
-                    .text_color(rgb(PAPER))
-                    .rounded(px(3.))
-                    .px(px(4.))
-                    .font_family("Inter")
-                    .font_weight(FontWeight::MEDIUM)
-                    .py(px(1.))
-                    .text_size(px(11.)),
-                ),
+            screen_overlay(move || {
+                let (a, b, _) = segment.get();
+                [
+                    a.0.min(b.0),
+                    a.1.min(b.1),
+                    (a.0 - b.0).abs(),
+                    (a.1 - b.1).abs(),
+                ]
+            })
+            .child(when(
+                move || {
+                    let (a, b, _) = segment.get();
+                    ed.motion.mode.get() == 1
+                        && !ed.ui.prototype.get()
+                        && ed.others.with(Vec::is_empty)
+                        && ed.drag.get() == Drag::default()
+                        && ed.ui.resizing.with(Option::is_none)
+                        && (b.0 - a.0).hypot(b.1 - a.1) >= 80.
+                },
+                move || selection_actions(ed, color, false),
+            ))
+            .child(dimension_badge(color, move || {
+                let length =
+                    micron_vector::shapes::length(&ed.display_layer(i)).unwrap_or_default();
+                format!("{} × 0", (length * 100.).round() / 100.)
+            })),
         )
 }

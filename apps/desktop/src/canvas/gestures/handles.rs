@@ -115,6 +115,43 @@ pub(super) fn selection_actions(ed: Editor, color: u32, frame: bool) -> View {
         })
 }
 
+// Selection labels live in screen axes. Only the grips and guides use the layer transform.
+fn screen_bounds(w: f32, h: f32, angle: i32) -> [f32; 4] {
+    let (width, height) = match angle.rem_euclid(180) {
+        0 => (w, h),
+        90 => (h, w),
+        degrees => {
+            let (sin, cos) = (degrees as f32).to_radians().sin_cos();
+            (w * cos.abs() + h * sin.abs(), w * sin.abs() + h * cos.abs())
+        }
+    };
+    [(w - width) * 0.5, (h - height) * 0.5, width, height]
+}
+
+fn screen_overlay(bounds: impl Fn() -> [f32; 4] + 'static) -> View {
+    let rect = computed(bounds);
+    view()
+        .absolute()
+        .pointer_events(PointerEvents::BoxNone)
+        .left(move || px(rect.get()[0]))
+        .top(move || px(rect.get()[1]))
+        .w(move || px(rect.get()[2]))
+        .h(move || px(rect.get()[3]))
+}
+
+#[test]
+fn selection_overlay_tracks_rotated_extents() {
+    for a in [-180, 0, 180, 360] {
+        assert_eq!(screen_bounds(284., 117., a), [0., 0., 284., 117.]);
+    }
+    for a in [-90, 90, 270] {
+        assert_eq!(screen_bounds(284., 117., a), [83.5, -83.5, 117., 284.]);
+    }
+    let [x, y, w, h] = screen_bounds(100., 60., 45);
+    assert!((w - 80. * 2f32.sqrt()).abs() < 0.001 && (w - h).abs() < 0.001);
+    assert_eq!((x + w / 2., y + h / 2.), (50., 30.));
+}
+
 pub fn handles(ed: Editor, i: usize) -> View {
     let layer = ed.get(i);
     let color = selection_color(&layer);
@@ -551,55 +588,55 @@ pub fn handles(ed: Editor, i: usize) -> View {
                     .child(curve_handles(ed, i))
             },
         ))
+        .child(local().child(dynamic(move || constraint_guides(ed, i))))
         .child(
-            local()
-                .child(when(
-                    move || {
-                        ed.tool.get() == 0
-                            && ed.motion.mode.get() == 1
-                            && !ed.ui.prototype.get()
-                            && ed.others.with(Vec::is_empty)
-                            && ed.drag.get() == Drag::default()
-                            && ed.resize_preview.with(Option::is_none)
-                            && ed.layers.with(|ls| {
-                                ls.get(i).is_some_and(|l| {
-                                    l.kind != document::SLICE_KIND
-                                        && l.kind != 5
-                                        && l.style.sheet.is_none()
-                                        && l.w as f32 * ed.zoom_factor() >= 80.
-                                })
+            screen_overlay(move || {
+                let z = ed.zoom_factor();
+                let pose = motion::world_pose(ed, i);
+                let (w, h) = if ed.motion.sampling() {
+                    (pose.w as f32, pose.h as f32)
+                } else {
+                    (ed.display_axis(i, 2) as f32, ed.display_axis(i, 3) as f32)
+                };
+                screen_bounds(w * z, h * z, pose.angle)
+            })
+            .child(when(
+                move || {
+                    ed.tool.get() == 0
+                        && ed.motion.mode.get() == 1
+                        && !ed.ui.prototype.get()
+                        && ed.others.with(Vec::is_empty)
+                        && ed.drag.get() == Drag::default()
+                        && ed.resize_preview.with(Option::is_none)
+                        && ed.layers.with(|ls| {
+                            ls.get(i).is_some_and(|l| {
+                                l.kind != document::SLICE_KIND
+                                    && l.kind != 5
+                                    && l.style.sheet.is_none()
+                                    && l.w as f32 * ed.zoom_factor() >= 80.
                             })
-                    },
-                    move || {
-                        selection_actions(
-                            ed,
-                            color,
-                            layer.kind == 1
-                                && !layer.is_group
-                                && !layer.component
-                                && !layer.instance,
-                        )
-                    },
-                ))
-                .child(dynamic(move || constraint_guides(ed, i)))
-                .child(dimension_badge(color, move || {
-                    ed.layers.with(|ls| {
-                        ls.get(i)
-                            .map(|l| {
-                                micron_vector::shapes::length(l).map_or_else(
-                                    || {
-                                        format!(
-                                            "{} × {}",
-                                            ed.display_axis(i, 2),
-                                            ed.display_axis(i, 3)
-                                        )
-                                    },
-                                    |len| format!("{} × 0", (len * 100.).round() / 100.),
-                                )
-                            })
-                            .unwrap_or_default()
-                    })
-                })),
+                        })
+                },
+                move || {
+                    selection_actions(
+                        ed,
+                        color,
+                        layer.kind == 1 && !layer.is_group && !layer.component && !layer.instance,
+                    )
+                },
+            ))
+            .child(dimension_badge(color, move || {
+                ed.layers.with(|ls| {
+                    ls.get(i)
+                        .map(|l| {
+                            micron_vector::shapes::length(l).map_or_else(
+                                || format!("{} × {}", ed.display_axis(i, 2), ed.display_axis(i, 3)),
+                                |len| format!("{} × 0", (len * 100.).round() / 100.),
+                            )
+                        })
+                        .unwrap_or_default()
+                })
+            })),
         )
 }
 // Shape handles calculate absolute values from the press position. Publish

@@ -100,11 +100,14 @@ fn diagnostic(ed: Editor, ids: &[usize], ls: &[Layer], scope: &'static str) -> O
     )
 }
 
-fn thumbnail(ls: &[Layer]) -> View {
+fn thumbnail(ed: Editor, ls: &[Layer]) -> View {
     let f = &ls[0];
-    let height = (178. * f.h as f32 / f.w.max(1) as f32).clamp(40., 112.);
+    let aspect = f.h as f32 / f.w.max(1) as f32;
+    let width = move || (ed.right_width() - 32. - 24.).max(1.);
+    let height = move || (width() * aspect + 24.).clamp(64., 144.);
     let body = center()
-        .h(px(height))
+        .test_id("Responsive preview")
+        .h(move || px(height()))
         .rounded(px(6.))
         .border_1()
         .border_color(rgb(tone(LINE)))
@@ -113,11 +116,11 @@ fn thumbnail(ls: &[Layer]) -> View {
     let bounds = (f.x, f.y, f.x + f.w, f.y + f.h);
     match crate::export::document_in(ls, 1, None, Some(bounds)) {
         Ok((xml, w, h, _)) => {
-            let scale = (178. / w.max(1) as f32).min(height / h.max(1) as f32);
+            let scale = move || (width() / w.max(1) as f32).min((height() - 24.) / h.max(1) as f32);
             body.child(
                 svg(ImageSrc::svg_markup(&xml))
-                    .w(px(w as f32 * scale))
-                    .h(px(h as f32 * scale)),
+                    .w(move || px(w as f32 * scale()))
+                    .h(move || px(h as f32 * scale())),
             )
         }
         Err(_) => body.child(caption("Preview unavailable")),
@@ -222,7 +225,7 @@ pub(super) fn panel(ed: Editor, i: usize) -> View {
                                 )
                                 .child(icon(glyph!("chevron-right"), 10., MUTED));
                             let mut content =
-                                view().gap(px(8.)).child(picker).child(thumbnail(&ls));
+                                view().gap(px(8.)).child(picker).child(thumbnail(ed, &ls));
                             if let Some(warning) = diagnostic(ed, ids, &ls, "Preview") {
                                 content = content.child(warning);
                             }

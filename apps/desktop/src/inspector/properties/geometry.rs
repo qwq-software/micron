@@ -27,7 +27,7 @@ fn parse_tracks(s: &str) -> Option<Vec<i32>> {
         .collect()
 }
 pub(super) fn grid_tracks(ed: Editor, i: usize) -> View {
-    let mut v = block().gap(px(5.)).child(title("Grid tracks"));
+    let mut v = view().gap(px(5.));
     for (a, id) in ["Column tracks", "Row tracks"].into_iter().enumerate() {
         let invalid = signal(false);
         let value = move || {
@@ -46,31 +46,39 @@ pub(super) fn grid_tracks(ed: Editor, i: usize) -> View {
         v = v
             .child(caption(id))
             .child(
-                field().child(
-                    input()
-                        .test_id(id)
-                        .flex_1()
-                        .text_size(px(11.))
-                        .text_color(rgb(tone(INK)))
-                        .placeholder("80px 1fr 2fr")
-                        .value(value)
-                        .on_submit(move |s: &str| {
-                            let Some(ts) = parse_tracks(s) else {
-                                invalid.set(true);
-                                return;
-                            };
-                            invalid.set(false);
-                            ed.edit(i, |l| {
-                                let mut tracks = l.style.tracks.take().unwrap_or_default();
-                                if a == 0 && !ts.is_empty() {
-                                    l.style.columns = ts.len() as i32
-                                }
-                                tracks[a] = ts;
-                                l.style.tracks =
-                                    tracks.iter().any(|v| !v.is_empty()).then_some(tracks)
-                            })
-                        }),
-                ),
+                field()
+                    .child(
+                        icon(glyph!("grid-columns"), 14., MUTED).rotate(deg(if a == 1 {
+                            90.
+                        } else {
+                            0.
+                        })),
+                    )
+                    .child(
+                        input()
+                            .test_id(id)
+                            .flex_1()
+                            .text_size(px(11.))
+                            .text_color(rgb(tone(INK)))
+                            .placeholder("80px 1fr 2fr")
+                            .value(value)
+                            .on_submit(move |s: &str| {
+                                let Some(ts) = parse_tracks(s) else {
+                                    invalid.set(true);
+                                    return;
+                                };
+                                invalid.set(false);
+                                ed.edit(i, |l| {
+                                    let mut tracks = l.style.tracks.take().unwrap_or_default();
+                                    if a == 0 && !ts.is_empty() {
+                                        l.style.columns = ts.len() as i32
+                                    }
+                                    tracks[a] = ts;
+                                    l.style.tracks =
+                                        tracks.iter().any(|v| !v.is_empty()).then_some(tracks)
+                                })
+                            }),
+                    ),
             )
             .child(when(
                 move || invalid.get(),
