@@ -2637,12 +2637,11 @@ dependencies = [
 [[package]]
 name = "nsh-platform-linux"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7bb86716ab993e9cfe562cfe9b3fcf135b80d16f7a0d7db8304ed9dda071d9b6"
 dependencies = [
  "crossbeam-channel",
  "gtk4",
  "image",
+ "libloading",
  "log",
  "nsh-base",
  "nsh-core",

@@ -290,14 +290,30 @@ fn update_while_running() {
     fs::create_dir(&dir).unwrap();
     let exe = dir.join("running.exe");
     fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    use std::io::{BufRead, Read};
     let mut child = std::process::Command::new(&exe)
-        .args(["--exact", "updates::wait_for_parent", "--ignored"])
+        .args([
+            "--exact",
+            "platform::updates::wait_for_parent",
+            "--ignored",
+            "--nocapture",
+        ])
+        .stdout(std::process::Stdio::piped())
         .stdin(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    // Wait until the loader has released its startup handles and the helper is live.
+    let mut output = io::BufReader::new(child.stdout.take().unwrap());
+    assert!(
+        output
+            .by_ref()
+            .lines()
+            .any(|line| line.unwrap().ends_with("MICRON_READY"))
+    );
+    assert!(child.try_wait().unwrap().is_none());
     let result = replace(&exe, b"next");
     drop(child.stdin.take());
-    child.wait().unwrap();
+    assert!(child.wait().unwrap().success());
     if result.is_ok() {
         assert_eq!(fs::read(&exe).unwrap(), b"next");
     }
@@ -312,6 +328,8 @@ fn update_while_running() {
 #[test]
 #[ignore = "child of update_while_running"]
 fn wait_for_parent() {
+    println!("MICRON_READY");
+    io::stdout().flush().unwrap();
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).unwrap();
 }

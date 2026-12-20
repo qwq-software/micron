@@ -1,5 +1,9 @@
 Micron • Third-party notices
 
+The modified Native Shell Linux backend 0.9.0 (https://github.com/longbridge/nsh,
+Apache License 2.0) uses system HarfBuzz for Pango metrics. See
+vendor/nsh-platform-linux/LICENSE-APACHE.
+
 Micron uses a modified macOS backend from Native Shell 0.9.0
 (https://github.com/longbridge/nsh, Apache License 2.0). The canvas
 retains raster density during camera transforms. The Apache License

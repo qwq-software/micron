@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["vendor/svg2pdf", "vendor/nsh-platform-macos"]
+exclude = ["vendor/nsh-platform-linux", "vendor/svg2pdf", "vendor/nsh-platform-macos"]
 resolver = "3"
 members = ["apps/desktop", "crates/*", "tests/ui"]
 default-members = ["apps/desktop"]
@@ -39,7 +39,7 @@ serde_json = "1"
 ureq = "3"
 base64 = "0.22.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-platform-linux = { package = "nsh-platform-linux", version = "0.9.0", default-features = false, features = ["svg", "net", "webview"] }
+platform-linux = { package = "nsh-platform-linux", path = "vendor/nsh-platform-linux", default-features = false, features = ["svg", "net", "webview"] }
 platform-macos = { package = "nsh-platform-macos", path = "vendor/nsh-platform-macos", default-features = false, features = ["svg"] }
 platform-windows = { package = "nsh-platform-windows", version = "0.9.0", default-features = false, features = ["svg", "net", "webview"] }
 

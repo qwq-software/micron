@@ -25,6 +25,8 @@ DATA = {
 
 
 VENDOR_FILES = {
+    'vendor/nsh-platform-linux/Cargo.toml', 'vendor/nsh-platform-linux/LICENSE-APACHE',
+    'vendor/nsh-platform-linux/README.md',
     'vendor/nsh-platform-macos/Cargo.toml', 'vendor/nsh-platform-macos/LICENSE-APACHE',
     'vendor/nsh-platform-macos/README.md', 'vendor/nsh-platform-macos/src/lib.rs',
     'vendor/svg2pdf/Cargo.toml', 'vendor/svg2pdf/LICENSE-APACHE',
@@ -43,8 +45,8 @@ def sources():
         yield name, ROOT / name
     for name in sorted(VENDOR_FILES | {
             path.relative_to(ROOT).as_posix()
-            for crate in ('svg2pdf', 'nsh-platform-macos')
-            for path in (ROOT / 'vendor' / crate / 'src').rglob('*.rs') if not path.is_symlink()}):
+            for crate in ('svg2pdf', 'nsh-platform-macos', 'nsh-platform-linux')
+            for path in (ROOT / 'vendor' / crate / 'src').rglob('*') if path.suffix in {'.rs', '.py'} and not path.is_symlink()}):
         yield name, ROOT / name
     for directory, children, files in os.walk(ROOT):
         folder = Path(directory)
