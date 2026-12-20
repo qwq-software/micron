@@ -126,7 +126,7 @@ impl crate::document::Style {
         };
         let milli = (value * 1000.).round() as u32;
         self.weight = ((milli + 500) / 1000).max(1) as i32;
-        self.stroke_milli = (milli % 1000 != 0).then_some(milli);
+        self.stroke_milli = (!milli.is_multiple_of(1000)).then_some(milli);
     }
     /// Relative width along the path, shared by the preset picker and stroke tessellation.
     pub fn width_at(&self, fraction: f64) -> f64 {

@@ -522,12 +522,17 @@ struct Quad { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1
             }
             self.upload(frame, tile);
             let start = visible * STRIDE;
-            for (dst, bits) in rects[start..start + STRIDE].chunks_exact_mut(4).zip(
-                bounds
-                    .map(f32::to_bits)
-                    .into_iter()
-                    .chain([tile.slot as u32]),
-            ) {
+            for (dst, bits) in rects[start..start + STRIDE]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(
+                    bounds
+                        .map(f32::to_bits)
+                        .into_iter()
+                        .chain([tile.slot as u32]),
+                )
+            {
                 dst.copy_from_slice(&bits.to_ne_bytes());
             }
             visible += 1;

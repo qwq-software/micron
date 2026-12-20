@@ -1106,7 +1106,11 @@ fn inspector_device_tabs_without_size_limits() -> Result<(), String> {
     app.press_key("shift+a")?;
     assert_eq!(app.screen().count("id:Size limits")?, 0);
     app.press("id:Responsive layout")?;
-    for (device, previous) in [("Tablet", "Phone"), ("Desktop", "Tablet"), ("Phone", "Desktop")] {
+    for (device, previous) in [
+        ("Tablet", "Phone"),
+        ("Desktop", "Tablet"),
+        ("Phone", "Desktop"),
+    ] {
         app.press(&format!("id:responsive-{device}"))?;
         app.wait_for(&format!("id:preset-{device}"))?;
         assert_eq!(app.screen().count(&format!("id:preset-{previous}"))?, 0);

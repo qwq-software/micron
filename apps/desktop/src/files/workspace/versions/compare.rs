@@ -85,8 +85,10 @@ fn difference(a: &str, b: &str, w: u32, h: u32) -> Option<(usize, Vec<u8>)> {
     let mut n = 0;
     for (before, after) in old
         .data_mut()
-        .chunks_exact_mut(4)
-        .zip(new.data().chunks_exact(4))
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(new.data().as_chunks::<4>().0)
     {
         if before == after {
             let shade = 230 + (after[1] / 12);

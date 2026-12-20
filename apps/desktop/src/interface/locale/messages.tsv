@@ -1952,3 +1952,7 @@ Copy Vue	复制 Vue 代码	複製 Vue 程式碼	Vue をコピー	Vue kopieren	К
 Copy Tailwind	复制 Tailwind 属性	複製 Tailwind 屬性	Tailwind をコピー	Tailwind kopieren	Копировать Tailwind	Copier Tailwind
 Vue 3.5+ · Supply slot content and assets	Vue 3.5+ · 需补充插槽内容和资源	Vue 3.5+ · 需補充插槽內容與資源	Vue 3.5+ · スロットと素材を追加	Vue 3.5+ · Slots und Assets ergänzen	Vue 3.5+ · Добавьте слоты и ресурсы	Vue 3.5+ · Ajouter les slots et ressources
 Tailwind 4 · Other styles stay inline	Tailwind 4 · 其余样式保留为内联 CSS	Tailwind 4 · 其餘樣式保留為行內 CSS	Tailwind 4 · その他はインライン CSS	Tailwind 4 · Rest als Inline-CSS	Tailwind 4 · Остальное во встроенном CSS	Tailwind 4 · Autres styles en ligne
+CSS	CSS	CSS	CSS	CSS	CSS	CSS
+px	px	px	px	px	px	px
+Export failed	导出失败	匯出失敗	エクスポートに失敗しました	Export fehlgeschlagen	Ошибка экспорта	Échec de l’exportation
+Invalid value	无效的值	無效的值	無効な値	Ungültiger Wert	Недопустимое значение	Valeur non valide

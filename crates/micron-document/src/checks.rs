@@ -473,8 +473,8 @@ mod tests {
     #[test]
     fn thresholds_and_empty_container_checks() {
         let mut ls = vec![frame(); 10];
-        for i in 1..10 {
-            ls[i].parent = Some(i - 1);
+        for (i, layer) in ls.iter_mut().enumerate().skip(1) {
+            layer.parent = Some(i - 1);
         }
         ls[0].interaction = Some(Default::default());
         ls[0].w = 43;

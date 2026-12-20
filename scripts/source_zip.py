@@ -9,7 +9,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 NAME = 'micron'
 TOP = {'Cargo.toml', 'Cargo.lock', 'README.md', 'index.html', 'NOTICE.txt', '.gitignore', '.gitattributes'}
-FOLDERS = {'apps', 'crates', 'scripts', 'tests', 'tools'}
+FOLDERS = {'apps', 'crates', 'scripts', 'tests', 'tools', 'docs'}
 FOLDERS.add('.github')
 SITE = {'assets/site/main.css', 'assets/site/main.js', 'assets/readme/micron.png', 'assets/readme/editor.png'}
 EXCLUDE = {'.git', '.nsh', 'target', 'node_modules', '__pycache__', 'dist', 'build-output'}

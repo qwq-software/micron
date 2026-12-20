@@ -2,7 +2,9 @@
 //! positioned glyphs and unsupported span effects stay in the raster fallback.
 use super::*;
 
-fn attrs(s: &usvg::TextSpan) -> Option<((usize, Option<String>), i32, u32, i32, usize)> {
+type SpanAttributes = ((usize, Option<String>), i32, u32, i32, usize);
+
+fn attrs(s: &usvg::TextSpan) -> Option<SpanAttributes> {
     if !s.is_visible()
         || s.stroke().is_some()
         || s.text_length().is_some()

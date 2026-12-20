@@ -69,7 +69,12 @@ fn card(
     action: impl Fn() + 'static,
 ) -> View {
     // Rail, right border and horizontal padding are outside the card grid.
-    let width = move || cover_width(ed.left_width() - ed.rail_width() - 1. - 32., ed.catalog.grid.get());
+    let width = move || {
+        cover_width(
+            ed.left_width() - ed.rail_width() - 1. - 32.,
+            ed.catalog.grid.get(),
+        )
+    };
     let mut cover = center()
         .test_id("kit-cover")
         .h(move || px(width() * 9. / 16.))
@@ -349,7 +354,7 @@ pub fn assets(ed: Editor) -> View {
                     .child(
                         row()
                             .test_id(&id)
-                            .on_press(move || action())
+                            .on_press(action)
                             .when(large, |v| v.flex_col().justify_center())
                             .flex_1()
                             .h(px(if large { 94. } else { 40. }))

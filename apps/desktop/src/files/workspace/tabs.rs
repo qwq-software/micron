@@ -89,13 +89,12 @@ pub(super) fn enter(ed: Editor) -> bool {
             .iter()
             .chain(s.closed.iter())
             .find(|t| t.path == tab.path)
+            && old.page < ed.pages.with(Vec::len)
         {
-            if old.page < ed.pages.with(Vec::len) {
-                tab.page = old.page;
-                tab.camera = old.camera;
-                tab.zoom = old.zoom;
-                restored = true;
-            }
+            tab.page = old.page;
+            tab.camera = old.camera;
+            tab.zoom = old.zoom;
+            restored = true;
         }
         s.remember(tab.clone());
     });

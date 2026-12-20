@@ -342,7 +342,7 @@ fn motion_multi_track_spring_and_retime() {
                 .iter()
                 .all(|k| k.spring == Some([100, 4, 100]))
         );
-        let animated = pose_at(&[l.clone()], &l, 350);
+        let animated = pose_at(std::slice::from_ref(&l), &l, 350);
         assert!(animated.x > 100);
         assert_eq!(animated.opacity, 0);
         let bytes = serde_json::to_vec(&l).unwrap();

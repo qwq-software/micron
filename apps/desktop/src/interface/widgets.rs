@@ -223,6 +223,76 @@ pub(crate) fn tip(name: &'static str) -> View {
         )
 }
 
+pub(crate) fn inspector_choices<const N: usize>(
+    value: Signal<usize>,
+    names: [&'static str; N],
+    prefix: &'static str,
+) -> View {
+    row()
+        .rounded(px(6.))
+        .bg(rgb(tone(GRAY)))
+        .p(px(2.))
+        .children(names.into_iter().enumerate().map(move |(n, title)| {
+            button()
+                .flex_1()
+                .h(px(22.))
+                .rounded(px(4.))
+                .test_id(&format!("{prefix}{title}"))
+                .tooltip(tip(title))
+                .bg(move || rgb(tone(if value.get() == n { PAPER } else { GRAY })))
+                .on_press(move || value.set(n))
+                .child(
+                    label(title)
+                        .number_of_lines(1)
+                        .text_color(move || rgb(tone(if value.get() == n { INK } else { MUTED }))),
+                )
+        }))
+}
+
+pub(crate) fn check_color(rank: u8) -> u32 {
+    match rank {
+        1 => 0xd92d20,
+        2 => 0xe08a13,
+        _ => 0x2684ff,
+    }
+}
+
+pub(crate) fn result_pager(page: Signal<usize>, pages: usize) -> View {
+    if pages <= 1 {
+        return view();
+    }
+    let current = move || page.get().min(pages - 1);
+    let arrow = move |previous: bool| {
+        button()
+            .w(px(24.))
+            .h(px(24.))
+            .rounded(px(5.))
+            .hover(|s| s.bg(rgb(tone(GRAY))))
+            .tooltip(tip(if previous {
+                "Previous result"
+            } else {
+                "Next result"
+            }))
+            .on_press(move || page.set((current() + if previous { pages - 1 } else { 1 }) % pages))
+            .child(
+                icon(glyph!("chevron-right"), 14., INK).rotate(deg(if previous {
+                    180.
+                } else {
+                    0.
+                })),
+            )
+    };
+    row()
+        .gap(px(4.))
+        .child(arrow(true))
+        .child(
+            text(move || format!("{} / {pages}", current() + 1))
+                .text_size(px(11.))
+                .text_color(rgb(tone(MUTED))),
+        )
+        .child(arrow(false))
+}
+
 #[cfg(test)]
 mod inspector_icons {
     use resvg::{tiny_skia, usvg};
@@ -300,74 +370,4 @@ mod inspector_icons {
             }
         }
     }
-}
-
-pub(crate) fn inspector_choices<const N: usize>(
-    value: Signal<usize>,
-    names: [&'static str; N],
-    prefix: &'static str,
-) -> View {
-    row()
-        .rounded(px(6.))
-        .bg(rgb(tone(GRAY)))
-        .p(px(2.))
-        .children(names.into_iter().enumerate().map(move |(n, title)| {
-            button()
-                .flex_1()
-                .h(px(22.))
-                .rounded(px(4.))
-                .test_id(&format!("{prefix}{title}"))
-                .tooltip(tip(title))
-                .bg(move || rgb(tone(if value.get() == n { PAPER } else { GRAY })))
-                .on_press(move || value.set(n))
-                .child(
-                    label(title)
-                        .number_of_lines(1)
-                        .text_color(move || rgb(tone(if value.get() == n { INK } else { MUTED }))),
-                )
-        }))
-}
-
-pub(crate) fn check_color(rank: u8) -> u32 {
-    match rank {
-        1 => 0xd92d20,
-        2 => 0xe08a13,
-        _ => 0x2684ff,
-    }
-}
-
-pub(crate) fn result_pager(page: Signal<usize>, pages: usize) -> View {
-    if pages <= 1 {
-        return view();
-    }
-    let current = move || page.get().min(pages - 1);
-    let arrow = move |previous: bool| {
-        button()
-            .w(px(24.))
-            .h(px(24.))
-            .rounded(px(5.))
-            .hover(|s| s.bg(rgb(tone(GRAY))))
-            .tooltip(tip(if previous {
-                "Previous result"
-            } else {
-                "Next result"
-            }))
-            .on_press(move || page.set((current() + if previous { pages - 1 } else { 1 }) % pages))
-            .child(
-                icon(glyph!("chevron-right"), 14., INK).rotate(deg(if previous {
-                    180.
-                } else {
-                    0.
-                })),
-            )
-    };
-    row()
-        .gap(px(4.))
-        .child(arrow(true))
-        .child(
-            text(move || format!("{} / {pages}", current() + 1))
-                .text_size(px(11.))
-                .text_color(rgb(tone(MUTED))),
-        )
-        .child(arrow(false))
 }

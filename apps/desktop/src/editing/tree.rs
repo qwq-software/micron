@@ -1102,8 +1102,7 @@ fn insert_uses_wrapped_row_and_skips_absolute_items() {
     ls[0].style.wrap = true;
     ls[0].w = 110;
     ls[0].gap = 10;
-    for j in 1..=5 {
-        let l = &mut ls[j];
+    for (j, l) in ls.iter_mut().enumerate().take(6).skip(1) {
         l.w = 50;
         l.h = 30;
         l.x = ((j - 1) % 2) as i32 * 60;

@@ -224,7 +224,7 @@ pub(super) fn overlay(
     let previous = std::cell::RefCell::new(None);
     ui::element::effect(move || {
         let key = version.get();
-        let prior = previous.replace(Some(key.clone()));
+        let prior = previous.replace(Some(key));
         let safe = prior.is_some_and(|(project, _, serial, _)| {
             if project != key.0 {
                 return false;
@@ -623,7 +623,7 @@ fn clipped_tiles_match_whole_scene_across_pan_and_zoom() {
     for z in [0.5, 1., 2.] {
         let whole = draw([-128, 0, 192, 64], z);
         let stride = (320. * z) as usize * 4;
-        assert!(whole.chunks_exact(4).any(|p| p == [0, 119, 255, 255]));
+        assert!(whole.as_chunks::<4>().0.contains(&[0, 119, 255, 255]));
         for x in [-128, -64, 0, 64, 128] {
             let tile = draw([x, 0, x + 64, 64], z);
             let offset = ((x + 128) as f32 * z) as usize * 4;

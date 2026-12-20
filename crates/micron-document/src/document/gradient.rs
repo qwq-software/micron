@@ -106,13 +106,15 @@ impl Style {
 
 #[test]
 fn rotated_ellipse_keeps_the_same_highlight() {
-    let mut s = Style::default();
-    s.gradient = 2;
-    s.gradient_space = Some(GradientSpace {
-        matrix: [1., 0., 0.25, 0., 2., -0.1],
-        initial_angle: 0,
-    });
-    s.gradient_angle = 90;
+    let s = Style {
+        gradient: 2,
+        gradient_space: Some(GradientSpace {
+            matrix: [1., 0., 0.25, 0., 2., -0.1],
+            initial_angle: 0,
+        }),
+        gradient_angle: 90,
+        ..Default::default()
+    };
     let [a, b, c, d, x, y] = s.gradient_to_layer(200., 100.);
     for (value, expected) in [
         (x + 0.5 * (a + c), 50.),

@@ -237,7 +237,7 @@ impl Scene {
                     if let Some(tr) = children.iter().find(|s| s["ty"] == "tr") {
                         sub.push(tr)
                     }
-                    self.shapes(layer, children, &mut sub)?;
+                    self.shapes(layer, children, &sub)?;
                     continue;
                 }
                 Some("rc") => {}

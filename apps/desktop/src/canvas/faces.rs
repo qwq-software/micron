@@ -31,9 +31,9 @@ pub(crate) fn seed(l: &Layer, z: f32, x: f32, y: f32) -> [f64; 2] {
     let (w, h) = (l.exact(2), l.exact(3));
     let (dx, dy) = (x as f64 / z - w / 2., y as f64 / z - h / 2.);
     let (s, c) = (l.angle as f64).to_radians().sin_cos();
-    let seed = [
+
+    [
         0.5 + (c * dx + s * dy) / w * if l.flip_x { -1. } else { 1. },
         0.5 + (c * dy - s * dx) / h * if l.flip_y { -1. } else { 1. },
-    ];
-    seed
+    ]
 }

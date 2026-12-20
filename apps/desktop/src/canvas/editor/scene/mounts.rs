@@ -1073,8 +1073,10 @@ fn fast_motion_never_starves_and_resumes_at_full_budget() {
 
 #[test]
 fn small_edge_loads_do_not_replace_the_viewport() {
-    let mut s = Mounts::default();
-    s.onscreen = 3;
+    let mut s = Mounts {
+        onscreen: 3,
+        ..Default::default()
+    };
     assert!(!s.show_preview());
     s.onscreen = 128;
     assert!(s.show_preview());

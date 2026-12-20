@@ -160,7 +160,7 @@ fn release_document(mut doc: Document, roots: &[usize]) -> Result<Document, &'st
     doc.fig_source = None;
     doc.embedded_fonts.clear();
     let mut bg = document::Background::default();
-    if let Some(source) = doc.backgrounds.get(0) {
+    if let Some(source) = doc.backgrounds.first() {
         bg.archive_id = source.archive_id;
     }
     doc.backgrounds = vec![bg];

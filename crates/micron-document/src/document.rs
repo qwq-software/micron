@@ -2259,13 +2259,15 @@ fn layout_axes_and_legacy_text_defaults() {
 
 #[test]
 fn gradient_geometry_and_alpha_match_export_factors() {
-    let mut style = Style::default();
-    style.gradient = 1;
-    style.gradient_angle = 90;
-    style.alpha = 50;
-    style.stops = vec![(80, 0x223344), (20, 0x556677)];
-    style.stop_alpha = vec![0, 40, 100, 80];
-    style.end_color = 0x8899aa;
+    let mut style = Style {
+        gradient: 1,
+        gradient_angle: 90,
+        alpha: 50,
+        stops: vec![(80, 0x223344), (20, 0x556677)],
+        stop_alpha: vec![0, 40, 100, 80],
+        end_color: 0x8899aa,
+        ..Default::default()
+    };
     assert_eq!(
         style.gradient_rgba(0x112233).collect::<Vec<_>>(),
         [

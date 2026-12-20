@@ -37,7 +37,7 @@ fn unique_parts(ls: &[Layer]) -> BTreeMap<(usize, String), Option<usize>> {
             .filter(|s| !s.is_empty())
             .unwrap_or(&l.name);
         if !name.is_empty() {
-            keys.entry((l.kind as usize, name.to_owned()))
+            keys.entry((l.kind, name.to_owned()))
                 .and_modify(|v| *v = None)
                 .or_insert(Some(i));
         }

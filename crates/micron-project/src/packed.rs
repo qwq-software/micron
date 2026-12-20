@@ -17,7 +17,9 @@ pub fn encode(d: &Document) -> Vec<u8> {
     }
     w.into_bytes()
 }
-pub fn decode(bytes: &[u8]) -> Result<(Vec<String>, Vec<usize>, Vec<usize>), &'static str> {
+type NodeIndex = (Vec<String>, Vec<usize>, Vec<usize>);
+
+pub fn decode(bytes: &[u8]) -> Result<NodeIndex, &'static str> {
     let mut r = ByteReader::new(bytes);
     let n = r.read_var_uint().map_err(|_| BAD)? as usize;
     if n > document::MAX_LAYERS || n > r.remaining() {

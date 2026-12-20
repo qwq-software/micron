@@ -177,6 +177,8 @@ impl Report {
 }
 #[derive(Clone, Copy)]
 struct Disclosure {
+    category: Signal<usize>,
+    show_usage: Signal<bool>,
     scope: Signal<usize>,
     level: Signal<usize>,
     filters: Signal<bool>,
@@ -499,6 +501,8 @@ pub(super) fn panel(ed: Editor) -> View {
         });
         let category = signal(0usize);
         let disclosure = Disclosure {
+            category,
+            show_usage: signal(false),
             scope,
             level,
             filters: signal(false),
@@ -506,7 +510,7 @@ pub(super) fn panel(ed: Editor) -> View {
             expanded: signal(None),
         };
         let draft: review::Draft = signal(None);
-        let show_usage = signal(false);
+        let show_usage = disclosure.show_usage;
         let matches: matching::Draft = signal(None);
         // Retain the page backdrop for contrast when inspecting a subtree.
         let issues = computed(move || {
@@ -572,10 +576,10 @@ pub(super) fn panel(ed: Editor) -> View {
                 let mut marks = vec![0u8; ed.layers.with_untracked(|ls| ls.len())];
                 for issue in report.iter() {
                     let rank = severity(issue.rule) as u8;
-                    if let Some(slot) = marks.get_mut(issue.id) {
-                        if *slot == 0 || rank < *slot {
-                            *slot = rank;
-                        }
+                    if let Some(slot) = marks.get_mut(issue.id)
+                        && (*slot == 0 || rank < *slot)
+                    {
+                        *slot = rank;
                     }
                 }
                 if ed.ui.inspect.markers.with_untracked(|v| v != &marks) {
@@ -597,9 +601,7 @@ pub(super) fn panel(ed: Editor) -> View {
             if options.open.get() {
                 return options.settings();
             }
-            results(
-                ed, scoped, category, issues, draft, matches, show_usage, options, disclosure,
-            )
+            results(ed, scoped, issues, draft, matches, options, disclosure)
         }))
     }))
 }
@@ -607,14 +609,17 @@ pub(super) fn panel(ed: Editor) -> View {
 fn results(
     ed: Editor,
     scoped: ui::element::Memo<bool>,
-    category: Signal<usize>,
     issues: ui::element::Memo<std::rc::Rc<Report>>,
     draft: review::Draft,
     matches: matching::Draft,
-    show_usage: Signal<bool>,
     options: options::Options,
     disclosure: Disclosure,
 ) -> View {
+    let Disclosure {
+        category,
+        show_usage,
+        ..
+    } = disclosure;
     view()
         .child(
             row()
