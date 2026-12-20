@@ -504,14 +504,7 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
 fn child_controls(ed: Editor, roots: Vec<usize>) -> View {
     let expanded = signal(roots.len() > 1);
     view()
-        .child(
-            button()
-                .test_id("Child properties")
-                .h(px(24.))
-                .items_start()
-                .on_press(move || expanded.update(|v| *v = !*v))
-                .child(bold("Child properties")),
-        )
+        .child(inspector_heading("Child properties", expanded).test_id("Child properties"))
         .child(when(
             move || expanded.get(),
             move || {
@@ -563,29 +556,69 @@ pub fn properties(ed: Editor, i: usize) -> View {
             v.child(child_controls(ed, vec![i]))
         })
 }
+fn component_empty(message: &'static str) -> View {
+    center()
+        .gap(px(5.))
+        .py(px(12.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .bg(rgb(tone(GRAY)))
+        .child(icon(glyph!("components"), 16., MUTED))
+        .child(label(message).text_color(rgb(tone(MUTED))))
+}
+
+fn component_search(id: &'static str, query: Signal<String>) -> View {
+    crate::properties::field()
+        .child(icon(glyph!("search"), 14., MUTED))
+        .child(
+            input()
+                .test_id(id)
+                .flex_1()
+                .text_size(px(11.))
+                .text_color(rgb(tone(INK)))
+                .placeholder(tr("Search"))
+                .on_change(move |s: &str| query.set(s.trim().to_lowercase())),
+        )
+}
+
+fn component_row(ed: Editor, j: usize) -> View {
+    feedback(row())
+        .gap(px(6.))
+        .px(px(6.))
+        .rounded(px(theme::RADIUS))
+        .h(px(theme::CONTROL + 2.))
+        .hover(|v| v.bg(rgb(tone(theme::HOVER))))
+        .active(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
+        .child(icon(glyph!("components"), 14., PURPLE))
+        .child(
+            text(ed.get(j).name.clone())
+                .flex_1()
+                .number_of_lines(1)
+                .text_size(px(11.))
+                .text_color(rgb(tone(INK))),
+        )
+}
+
 pub(crate) fn preferred_editor(ed: Editor, i: usize) -> View {
     let open = signal(false);
+    let (header, caret) = inspector_fold_parts(move || open.get());
     view()
         .child(
-            button()
-                .h(px(28.))
-                .test_id("Preferred instances")
-                .flex_row()
+            header
                 .gap(px(6.))
+                .test_id("Preferred instances")
                 .on_press(move || open.update(|b| *b = !*b))
-                .child(bold("Preferred instances"))
-                .child(spacer())
+                .child(bold("Preferred instances").number_of_lines(1).flex_1())
                 .child(
                     text(move || ed.get(i).style.preferred_swaps.len().to_string())
                         .text_color(rgb(tone(MUTED)))
                         .text_size(px(11.)),
                 )
-                .child(down()),
+                .child(caret.test_id("Preferred caret")),
         )
         .child(when(
             move || open.get(),
             move || {
-                let selected = ed.get(i).style.preferred_swaps.clone();
                 let candidates = ed
                     .order
                     .get()
@@ -604,36 +637,40 @@ pub(crate) fn preferred_editor(ed: Editor, i: usize) -> View {
                     })
                     .collect::<Vec<_>>();
                 if candidates.is_empty() {
-                    return view()
-                        .child(label("No matching components").text_color(rgb(tone(MUTED))));
+                    return component_empty("No other components available")
+                        .test_id("Preferred empty");
                 }
-                view().child(
-                    scroll()
-                        .max_h(px(156.))
-                        .children(candidates.into_iter().map(move |j| {
-                            let l = ed.get(j);
-                            let on = selected.contains(&l.archive_id);
-                            row()
-                                .h(px(26.))
-                                .gap(px(6.))
-                                .px(px(6.))
-                                .rounded(px(4.))
-                                .hover(|s| s.bg(rgb(tone(GRAY))))
+                let filter = candidates.len() > 6;
+                let query = signal(String::new());
+                view()
+                    .gap(px(6.))
+                    .when(filter, |v| {
+                        v.child(component_search("Filter preferred", query))
+                    })
+                    .child(dynamic(move || {
+                        let q = query.get();
+                        let mut results = candidates
+                            .iter()
+                            .copied()
+                            .filter(|&j| q.is_empty() || ed.get(j).name.to_lowercase().contains(&q))
+                            .peekable();
+                        if results.peek().is_none() {
+                            return component_empty("No matching components");
+                        }
+                        view().child(scroll().max_h(px(156.)).children(results.map(move |j| {
+                            let checked = move || {
+                                let id = ed.get(j).archive_id;
+                                id != 0 && ed.get(i).style.preferred_swaps.contains(&id)
+                            };
+                            component_row(ed, j)
                                 .test_id(&format!("prefer-{j}"))
-                                .child(icon(
-                                    if on {
-                                        glyph!("check")
-                                    } else {
-                                        glyph!("components")
-                                    },
-                                    14.,
-                                    if on { PURPLE } else { MUTED },
-                                ))
-                                .child(text(l.name.clone()).number_of_lines(1).text_size(px(11.)))
+                                .bg(move || rgb(tone(if checked() { SELECT } else { PAPER })))
+                                .child(when(checked, move || icon(glyph!("check"), 14., INK)))
                                 .on_press(move || {
                                     if ed.get(i).locked
                                         || ed.ancestors_match(i, |_, p| p.locked)
-                                        || (!on && ed.get(i).style.preferred_swaps.len() >= 128)
+                                        || (!checked()
+                                            && ed.get(i).style.preferred_swaps.len() >= 128)
                                     {
                                         return;
                                     }
@@ -651,8 +688,8 @@ pub(crate) fn preferred_editor(ed: Editor, i: usize) -> View {
                                         }
                                     });
                                 })
-                        })),
-                )
+                        })))
+                    }))
             },
         ))
 }
@@ -683,7 +720,9 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                     .number_of_lines(1)
                     .flex_1(),
                 )
-                .child(down()),
+                .child(dynamic(move || {
+                    down().rotate(deg(if choices.get() { 180. } else { 0. }))
+                })),
         )
         .child(when(
             move || choices.get(),
@@ -732,7 +771,7 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                     .border_1()
                     .border_color(rgb(tone(LINE)));
                 if preferred.is_empty() && others.is_empty() {
-                    return list.child(label("No matching components"));
+                    return list.child(component_empty("No matching components"));
                 }
                 if !preferred.is_empty() {
                     list = list.child(
@@ -751,57 +790,31 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                 } else {
                     list = list.child(label("All components").text_color(rgb(tone(MUTED))));
                 }
-                list.child(
-                    crate::properties::field()
-                        .child(icon(glyph!("search"), 14., MUTED))
-                        .child(
-                            input()
-                                .test_id("Search instances")
-                                .flex_1()
-                                .text_size(px(11.))
-                                .text_color(rgb(tone(INK)))
-                                .placeholder(tr("Search"))
-                                .on_change(move |s: &str| query.set(s.trim().to_lowercase())),
-                        ),
-                )
-                .child(dynamic(move || {
-                    let q = query.get();
-                    let mut results = preferred
-                        .iter()
-                        .chain(others.iter().filter(|_| all.get()))
-                        .copied()
-                        .filter(|&j| q.is_empty() || ed.get(j).name.to_lowercase().contains(&q))
-                        .peekable();
-                    if results.peek().is_none() {
-                        return view()
-                            .child(label("No matching components").text_color(rgb(tone(MUTED))));
-                    }
-                    view().child(scroll().max_h(px(208.)).children(results.map(move |j| {
-                        row()
-                            .gap(px(6.))
-                            .px(px(6.))
-                            .rounded(px(4.))
-                            .hover(|s| s.bg(rgb(tone(GRAY))))
-                            .test_id(&format!("swap-instance-{j}"))
-                            .h(px(26.))
-                            .child(icon(glyph!("components"), 14., PURPLE))
-                            .on_press(move || {
-                                let next = variants::default_member(ed, j).unwrap_or(j);
-                                // Swapping can dispose the inspector that owns this menu.
-                                choices.set(false);
-                                if let Some(old) = ed.get(i).source {
-                                    variants::swap(ed, i, old, next)
-                                }
-                            })
-                            .child(
-                                text(ed.get(j).name.clone())
-                                    .flex_1()
-                                    .text_color(rgb(tone(INK)))
-                                    .number_of_lines(1)
-                                    .text_size(px(11.)),
-                            )
-                    })))
-                }))
+                list.child(component_search("Search instances", query))
+                    .child(dynamic(move || {
+                        let q = query.get();
+                        let mut results = preferred
+                            .iter()
+                            .chain(others.iter().filter(|_| all.get()))
+                            .copied()
+                            .filter(|&j| q.is_empty() || ed.get(j).name.to_lowercase().contains(&q))
+                            .peekable();
+                        if results.peek().is_none() {
+                            return component_empty("No matching components");
+                        }
+                        view().child(scroll().max_h(px(208.)).children(results.map(move |j| {
+                            component_row(ed, j)
+                                .test_id(&format!("swap-instance-{j}"))
+                                .on_press(move || {
+                                    let next = variants::default_member(ed, j).unwrap_or(j);
+                                    // Swapping can dispose the inspector that owns this menu.
+                                    choices.set(false);
+                                    if let Some(old) = ed.get(i).source {
+                                        variants::swap(ed, i, old, next)
+                                    }
+                                })
+                        })))
+                    }))
             },
         ))
 }

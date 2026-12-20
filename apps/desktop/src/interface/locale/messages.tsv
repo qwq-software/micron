@@ -1956,3 +1956,7 @@ CSS	CSS	CSS	CSS	CSS	CSS	CSS
 px	px	px	px	px	px	px
 Export failed	导出失败	匯出失敗	エクスポートに失敗しました	Export fehlgeschlagen	Ошибка экспорта	Échec de l’exportation
 Invalid value	无效的值	無效的值	無効な値	Ungültiger Wert	Недопустимое значение	Valeur non valide
+Italic	斜体	斜體	斜体	Kursiv	Курсив	Italique
+Inline code	行内代码	行內程式碼	インラインコード	Inline-Code	Встроенный код	Code en ligne
+Code block	代码块	程式碼區塊	コードブロック	Codeblock	Блок кода	Bloc de code
+No other components available	暂无其他可选组件	暫無其他可選元件	選択できる他のコンポーネントはありません	Keine weiteren Komponenten verfügbar	Нет других доступных компонентов	Aucun autre composant disponible

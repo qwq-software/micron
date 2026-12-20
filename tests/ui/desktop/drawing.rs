@@ -413,6 +413,44 @@ fn variant_axis_edits_and_boolean_swap_are_undoable() -> Result<(), String> {
     Ok(())
 }
 
+#[nsh_core::prelude::component]
+fn SoloComponent() -> impl nsh_core::prelude::IntoElement {
+    micron::desktop(Some(|| {
+        let (mut doc, catalog) = crate::scene();
+        let mut master = micron_document::document::Layer::new("Solo", 1);
+        master.component = true;
+        doc.layers = vec![master];
+        (doc, catalog)
+    }))
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn component_settings_empty_and_fold_alignment() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<SoloComponent>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:layer-0")?;
+    app.press("id:Component configuration")?;
+    app.press("id:Preferred instances")?;
+    app.wait_for("id:Preferred empty")?;
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let title = bounds("id:Preferred instances");
+    let caret = bounds("id:Preferred caret");
+    let empty = bounds("id:Preferred empty");
+    assert!(caret.origin.x.0 > title.origin.x.0 + title.size.width.0 - 24.);
+    assert!(empty.origin.y.0 >= title.origin.y.0 + title.size.height.0 - 1.);
+    assert!(empty.size.height.0 >= 40.);
+    assert!(
+        (bounds("id:Description B").origin.y.0 - bounds("id:Description S").origin.y.0).abs() < 1.
+    );
+    app.press("id:Preferred instances")?;
+    assert_eq!(app.screen().count("id:Preferred empty")?, 0);
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires isolated seeded UI environment"]
 fn manual_swap_choices_survive_selection_and_undo() -> Result<(), String> {
@@ -425,6 +463,10 @@ fn manual_swap_choices_survive_selection_and_undo() -> Result<(), String> {
     app.press("id:Component configuration")?;
     app.press("id:Preferred instances")?;
     app.press("id:prefer-6")?;
+    app.press("id:Preferred instances")?;
+    assert_eq!(app.screen().count("id:prefer-6")?, 0);
+    app.press("id:Preferred instances")?;
+    app.wait_for("id:prefer-6")?;
     app.press("id:Close settings")?;
     app.press("id:layer-2")?;
     app.press("id:Swap instance")?;

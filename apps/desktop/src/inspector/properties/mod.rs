@@ -1,3 +1,4 @@
+mod configuration;
 mod draw_stroke;
 mod image_controls;
 
@@ -1096,129 +1097,21 @@ pub fn popover(ed: Editor, menu: &'static str) -> View {
                             .child(view().w(px(6.)))
                     },
                 )
-                .child(bold(header))
+                .when(config, |v| {
+                    v.child(icon(glyph!("components"), 16., PURPLE))
+                        .child(view().w(px(6.)))
+                })
+                .child(bold(header).number_of_lines(1))
                 .child(spacer())
                 .child(action("Close settings", glyph!("x"), move || {
                     ed.popup.set("")
                 })),
         )
         .child(divider());
-    let body = view()
-        .p(px(if config { 16. } else { 14. }))
-        .gap(px(if config { 16. } else { 8. }));
     if config {
-        return panel.top(px(80.)).child(
-            body.children([false, true].into_iter().map(move |link| {
-                let id = if link { "Link" } else { "Description" };
-                let draft = signal(if link {
-                    untracked(|| ed.get(i).style.link.clone())
-                } else {
-                    untracked(|| ed.get(i).style.description.clone())
-                });
-                let save = move || {
-                    let val = draft.get();
-                    let style = ed.get(i).style.clone();
-                    if val != if link { style.link } else { style.description } {
-                        ed.edit(i, |l| {
-                            if link {
-                                l.style.link = val
-                            } else {
-                                l.style.description = val
-                            }
-                        });
-                    }
-                };
-                let selection = signal((0usize, 0usize));
-                view().gap(px(8.)).child(bold(id)).child(
-                    view()
-                        .rounded(px(5.))
-                        .border_1()
-                        .border_color(rgb(tone(if link { GRAY } else { LINE })))
-                        .overflow_hidden()
-                        .child(
-                            input()
-                                .multiline(!link)
-                                .on_selection_change(move |s: &ui::element::Selection| {
-                                    selection.set((s.start as usize, s.end as usize))
-                                })
-                                .text_color(rgb(tone(INK)))
-                                .test_id(id)
-                                .text_size(px(11.))
-                                .bg(rgb(tone(GRAY)))
-                                .rounded(px(5.))
-                                .p(px(8.))
-                                .h(px(if link { 24. } else { 112. }))
-                                .auto_focus(!link)
-                                .placeholder(tr(if link {
-                                    "Link to documentation"
-                                } else {
-                                    "How to use this component"
-                                }))
-                                .value(move || draft.get())
-                                .on_change(move |s: &str| draft.set(s.to_owned()))
-                                .on_submit(move |_: &str| save())
-                                .on_blur(save),
-                        )
-                        .when(!link, |v| {
-                            v.child(divider()).child(
-                                row().h(px(40.)).px(px(4.)).gap(px(2.)).children(
-                                    [
-                                        ("B", "**", "**"),
-                                        ("I", "*", "*"),
-                                        ("S", "~~", "~~"),
-                                        ("H₁", "# ", ""),
-                                        ("•", "- ", ""),
-                                        ("1.", "1. ", ""),
-                                        ("↗", "[", "](https://)"),
-                                        ("<>", "`", "`"),
-                                        ("{ }", "```\n", "\n```"),
-                                    ]
-                                    .into_iter()
-                                    .map(
-                                        move |(name, prefix, suffix)| {
-                                            button()
-                                                .test_id(&format!("Description {name}"))
-                                                .w(px(28.))
-                                                .h(px(28.))
-                                                .on_press(move || {
-                                                    let old = draft.get();
-                                                    let (a, b) = selection.get();
-                                                    let offset = |n: usize| {
-                                                        let mut unit = 0;
-                                                        for (idx, ch) in old.char_indices() {
-                                                            if unit >= n {
-                                                                return idx;
-                                                            }
-                                                            unit += ch.len_utf16();
-                                                        }
-                                                        old.len()
-                                                    };
-                                                    let (a, b) =
-                                                        (offset(a.min(b)), offset(a.max(b)));
-                                                    let val = format!(
-                                                        "{}{prefix}{}{suffix}{}",
-                                                        &old[..a],
-                                                        &old[a..b],
-                                                        &old[b..]
-                                                    );
-                                                    if val.len() <= 4096 {
-                                                        draft.set(val);
-                                                        save();
-                                                    }
-                                                })
-                                                .child(bold(name).text_size(px(13.)))
-                                        },
-                                    ),
-                                ),
-                            )
-                        }),
-                )
-            }))
-            .when(l.component && !l.instance, |v| {
-                v.child(structure::preferred_editor(ed, i))
-            }),
-        );
+        return panel.top(px(80.)).child(configuration::body(ed, i, &l));
     }
+    let body = view().p(px(14.)).gap(px(8.));
     let strip = if ed.motion.active() {
         ed.motion.strip.height()
     } else {
