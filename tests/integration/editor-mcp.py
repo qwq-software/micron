@@ -331,7 +331,7 @@ def check(client):
     original = disk.read_bytes()
     with zipfile.ZipFile(disk) as z:
         manifest = json.loads(z.read("manifest.json"))
-        assert manifest["format"] == "micron" and manifest["version"] == 2
+        assert manifest["format"] == "micron" and manifest["version"] == 3
         assert [p["name"] for p in manifest["pages"]] == doc["data"]["pages"]
         assert z.testzip() is None
     svg = call("export", name="SVG", ids=[0])
@@ -580,12 +580,16 @@ with tempfile.TemporaryDirectory() as d:
                 pipe.stdin.write(json.dumps(q).encode()+b"\n")
                 pipe.stdin.flush()
                 return json.loads(pipe.stdout.readline())
-            for _ in range(150):
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if editor.poll() is not None:
+                    raise RuntimeError(f"Editor exited during startup with code {editor.returncode}")
                 time.sleep(0.1)
-                if not client(dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name="editor_inspect",arguments={})))["result"]["isError"]:
+                response = client(dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name="editor_inspect",arguments={})))["result"]
+                if not response["isError"]:
                     break
             else:
-                raise RuntimeError("Local editor did not start")
+                raise RuntimeError(f"Editor did not become ready: {response['content'][0]['text'][:180]}")
             check(client)
     finally:
         editor.terminate()

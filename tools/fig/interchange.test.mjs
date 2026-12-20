@@ -221,7 +221,7 @@ test('Editable shapes, arrow network, prototype and timeline use native fields',
   assert.deepEqual(link.transitionNodeID, node('Target').guid)
   assert.ok(Math.abs(link.transitionDuration - .45) < 1e-6)
   const a = node(arrow.name)
-  assert.equal(a.type,'VECTOR')
+  assert.equal(a.type,'LINE')
   assert.equal(a.size.y,0)
   assert.ok(Math.abs(a.size.x - Math.hypot(484,241)) < .001)
   assert.deepEqual(a.vectorData.normalizedSize,{x:100,y:0})

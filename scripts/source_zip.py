@@ -15,7 +15,7 @@ SITE = {'assets/site/main.css', 'assets/site/main.js', 'assets/readme/micron.png
 EXCLUDE = {'.git', '.nsh', 'target', 'node_modules', '__pycache__', 'dist', 'build-output'}
 SUFFIXES = {
     '.rs', '.rc', '.m', '.swift', '.ts', '.tsx', '.py', '.sh', '.mjs', '.js',
-    '.toml', '.tsv', '.svg', '.ico', '.icns', '.ttf', '.png', '.yml', '.Dockerfile',
+    '.md', '.toml', '.tsv', '.svg', '.ico', '.icns', '.ttf', '.png', '.yml', '.Dockerfile',
 }
 DATA = {
     'apps/desktop/app.json', 'apps/desktop/nsh.json', 'apps/desktop/tests/fixtures/clip.mp4',
