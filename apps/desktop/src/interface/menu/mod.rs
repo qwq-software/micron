@@ -4,6 +4,7 @@ pub(crate) mod delivery;
 mod inspect;
 pub(crate) use choices::{choice_rows, choices};
 pub(crate) mod codegen;
+pub(crate) use inspect::code_preview;
 pub(crate) use inspect::handoff_preview;
 pub(crate) use inspect::{InspectState, InspectTab, copy_colors};
 pub(crate) mod rename;

@@ -469,17 +469,7 @@ pub(in crate::interface::menu) fn recommended(ed: Editor, i: usize, css: &str) -
             .child(
                 scroll()
                     .max_h(px(158.))
-                    .border_1()
-                    .border_color(rgb(tone(LINE)))
-                    .rounded(px(5.))
-                    .child(
-                        view().p(px(7.)).child(
-                            text(code)
-                                .font_family("JetBrains Mono")
-                                .text_size(px(11.))
-                                .text_color(rgb(tone(INK))),
-                        ),
-                    ),
+                    .child(super::syntax::code_preview(&code)),
             );
     }
     panel

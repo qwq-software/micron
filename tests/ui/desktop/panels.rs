@@ -1850,9 +1850,19 @@ fn component_playground_trial() -> Result<(), String> {
     app.press("id:trial-320")?;
     app.press("id:trial-Dark")?;
     app.press("id:trial-Disabled")?;
-    app.press("id:trial-Copy React")?;
-    app.press("id:trial-Copy Vue")?;
-    app.press("id:trial-Copy Tailwind")?;
+    for format in ["CSS", "HTML", "React", "Vue", "Tailwind"] {
+        app.press(&format!("id:trial-format-{format}"))?;
+        app.press(&format!("id:trial-Copy {format}"))?;
+    }
+    app.press("id:trial-1280")?;
+    app.wait_for("id:trial-Copy Tailwind")?;
+    let stage = app.screen().layout("id:Trial stage")?.unwrap().bounds;
+    let sample = app.screen().layout("id:Trial sample")?.unwrap().bounds;
+    let field = app.screen().layout("id:Trial width")?.unwrap().bounds;
+    assert!(sample.size.width.0 > 0. && sample.size.width.0 <= stage.size.width.0 - 30.);
+    assert!(field.origin.x.0 > stage.origin.x.0 + stage.size.width.0);
+    app.press("id:trial-Reset")?;
+    app.wait_for("id:trial-Copy Tailwind")?;
     app.press("id:Close playground")?;
     app.wait_for("id:asset-0")?;
     app.press("id:try-asset-0")?;

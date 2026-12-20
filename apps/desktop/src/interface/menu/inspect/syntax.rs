@@ -157,6 +157,25 @@ pub(super) fn block(lines: View, count: usize) -> View {
         )
 }
 
+/// Limit rendered spans for generated documents with embedded assets. Copy keeps the full source.
+pub(crate) fn code_preview(source: &str) -> View {
+    let mut rows = view().px(px(8.));
+    let mut count = 0;
+    for line in source.lines() {
+        count += 1;
+        if count > 80 {
+            rows = rows.child(rich(spans("…", false)));
+            break;
+        }
+        if let Some((end, _)) = line.char_indices().nth(400) {
+            rows = rows.child(rich(spans(&format!("{}…", &line[..end]), false)));
+        } else {
+            rows = rows.child(rich(spans(line, false)));
+        }
+    }
+    block(rows, count)
+}
+
 pub(super) fn json(source: &str) -> View {
     let lines = view()
         .px(px(8.))

@@ -3,6 +3,7 @@ use super::*;
 mod details;
 pub(crate) use details::preview as handoff_preview;
 mod syntax;
+pub(crate) use syntax::code_preview;
 pub(super) mod tokens;
 pub(super) use details::{header, interactions, recommended};
 

@@ -203,21 +203,25 @@ pub fn instance_controls(ed: Editor, i: usize) -> View {
     if ed.ids().len() != 1 || (!l.component && l.source.is_none()) {
         return controls;
     }
+    let source = l.source.unwrap_or(i);
     view()
+        .border_b_1()
+        .border_color(rgb(tone(LINE)))
+        .child(controls)
         .child(
-            outline()
+            feedback(outline())
                 .test_id("Component playground")
-                .h(px(theme::CONTROL))
+                .h(px(theme::CONTROL + 4.))
                 .mx(px(16.))
                 .my(px(8.))
+                .gap(px(6.))
                 .justify_center()
-                .hover(|v| v.bg(rgb(tone(GRAY))))
-                .on_press(move || {
-                    playground::open(ed, playground::Source::Local(l.source.unwrap_or(i)))
-                })
+                .hover(|v| v.bg(rgb(tone(theme::HOVER))))
+                .active(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
+                .on_press(move || playground::open(ed, playground::Source::Local(source)))
+                .child(icon(glyph!("player-play"), 14., PURPLE))
                 .child(label("Component playground")),
         )
-        .child(controls)
 }
 fn instance_details(ed: Editor, i: usize) -> View {
     let roots = ed.ids();
@@ -291,50 +295,49 @@ fn instance_details(ed: Editor, i: usize) -> View {
     };
     view()
         .px(px(16.))
-        .py(px(8.))
-        .gap(px(8.))
-        .child(bold("Instance"))
-        .child(structure::properties(ed, i))
-        .when(l.master_part.is_none(), |v| {
-            v.child(
-                button()
-                    .test_id("Select matching instances")
-                    .items_start()
-                    .h(px(24.))
-                    .on_press(move || ed.select_similar("Select all instances"))
-                    .child(label("Select matching instances").text_color(rgb(tone(PURPLE)))),
-            )
-        })
-        .child(
-            button()
-                .items_start()
-                .test_id("Go to component")
-                .on_press(move || {
-                    ed.switch(ed.get(source).page);
-                    ed.focus(source)
-                })
-                .child(
-                    text(ed.get(source).name.clone())
-                        .text_color(rgb(tone(PURPLE)))
-                        .number_of_lines(1)
-                        .text_size(px(11.)),
-                ),
-        )
+        .pt(px(8.))
+        .gap(px(6.))
         .child(
             row()
-                .gap(px(12.))
+                .gap(px(2.))
+                .child(bold("Instance").flex_1())
+                .when(l.master_part.is_none(), |v| {
+                    v.child(
+                        button()
+                            .test_id("Select matching instances")
+                            .tooltip(tip("Select matching instances"))
+                            .w(px(theme::CONTROL))
+                            .h(px(theme::CONTROL))
+                            .on_press(move || ed.select_similar("Select all instances"))
+                            .child(icon(glyph!("squares-selected"), 14., MUTED)),
+                    )
+                })
                 .child(
                     button()
-                        .on_press(move || run_instance(ed, i, "reset"))
-                        .child(label("Reset overrides")),
-                )
-                .child(
-                    button()
-                        .on_press(move || run_instance(ed, i, "detach"))
-                        .child(label("Detach")),
+                        .test_id("Go to component")
+                        .tooltip(tip("Main component"))
+                        .w(px(theme::CONTROL))
+                        .h(px(theme::CONTROL))
+                        .on_press(move || {
+                            ed.switch(ed.get(source).page);
+                            ed.focus(source)
+                        })
+                        .child(icon(glyph!("components"), 15., PURPLE)),
                 ),
         )
-        .child(divider())
+        .child(structure::properties(ed, i))
+        .child(row().gap(px(6.)).children(
+            [("Reset overrides", "reset"), ("Detach", "detach")].map(|(title, action)| {
+                button()
+                    .test_id(title)
+                    .tooltip(tip(title))
+                    .flex_1()
+                    .h(px(theme::CONTROL))
+                    .bg(rgb(tone(GRAY)))
+                    .on_press(move || run_instance(ed, i, action))
+                    .child(label(title).number_of_lines(1))
+            }),
+        ))
 }
 
 #[test]

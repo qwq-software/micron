@@ -223,6 +223,25 @@ pub(crate) fn tip(name: &'static str) -> View {
         )
 }
 
+pub(crate) fn segmented() -> View {
+    row()
+        .h(px(theme::CONTROL + 2.))
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(6.))
+        .bg(rgb(tone(GRAY)))
+}
+pub(crate) fn segment(active: impl Fn() -> bool + Copy + 'static) -> View {
+    feedback(row())
+        .h(px(theme::CONTROL - 2.))
+        .flex_1()
+        .justify_center()
+        .rounded(px(4.))
+        .bg(move || rgb(tone(if active() { PAPER } else { GRAY })))
+        .hover(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
+        .active(|v| v.bg(rgb(tone(theme::HOVER))))
+}
+
 pub(crate) fn inspector_choices<const N: usize>(
     value: Signal<usize>,
     names: [&'static str; N],

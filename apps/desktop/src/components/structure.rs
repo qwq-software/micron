@@ -369,9 +369,9 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
         )
     });
     let visible = ids.clone();
-    let mut body = view().child(
+    let mut body = view().gap(px(4.)).child(
         row()
-            .h(px(25.))
+            .h(px(theme::CONTROL))
             .child(
                 text(name)
                     .flex_1()
@@ -383,6 +383,7 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
                 v.child(
                     button()
                         .test_id(&format!("part-visible-{j}"))
+                        .tooltip(tip("Visibility"))
                         .w(px(24.))
                         .h(px(24.))
                         .on_press(move || {
@@ -405,12 +406,15 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
     );
     if spec.slot && part.kind == 1 && ids.len() == 1 {
         body = body.child(
-            button()
+            feedback(outline())
+                .justify_center()
+                .gap(px(6.))
                 .test_id(&format!("paste-slot-{j}"))
-                .h(px(26.))
-                .items_start()
+                .h(px(theme::CONTROL))
+                .hover(|v| v.bg(rgb(tone(theme::HOVER))))
+                .child(icon(glyph!("plus"), 14., MUTED))
                 .on_press(move || ed.paste_into_slot(j))
-                .child(label("Paste into slot").text_color(rgb(BLUE))),
+                .child(label("Paste into slot").number_of_lines(1)),
         );
         for k in ed
             .children_of(j)
@@ -434,47 +438,65 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
     if spec.fill {
         let fill = ids.clone();
         body = body.child(
-            input()
-                .test_id(&format!("part-fill-{j}"))
-                .text_size(px(12.))
-                .text_color(rgb(tone(INK)))
-                .placeholder(tr("Mixed"))
-                .value(move || {
-                    if mixed_fill {
-                        String::new()
-                    } else {
-                        format!("#{:06X}", ed.get(j).fill)
-                    }
+            crate::properties::field()
+                .when(!mixed_fill, |v| {
+                    v.child(
+                        view()
+                            .w(px(14.))
+                            .h(px(14.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(tone(LINE)))
+                            .bg(move || rgb(ed.get(j).fill)),
+                    )
                 })
-                .on_submit(move |s: &str| {
-                    let hex = s.trim().trim_start_matches('#');
-                    if hex.len() == 6
-                        && let Ok(value) = u32::from_str_radix(hex, 16)
-                    {
-                        edit_parts(ed, &fill, |l| {
-                            l.filled = true;
-                            l.fill = value;
+                .child(
+                    input()
+                        .flex_1()
+                        .test_id(&format!("part-fill-{j}"))
+                        .text_size(px(12.))
+                        .text_color(rgb(tone(INK)))
+                        .placeholder(tr("Mixed"))
+                        .value(move || {
+                            if mixed_fill {
+                                String::new()
+                            } else {
+                                format!("#{:06X}", ed.get(j).fill)
+                            }
                         })
-                    }
-                }),
+                        .on_submit(move |s: &str| {
+                            let hex = s.trim().trim_start_matches('#');
+                            if hex.len() == 6
+                                && let Ok(value) = u32::from_str_radix(hex, 16)
+                            {
+                                edit_parts(ed, &fill, |l| {
+                                    l.filled = true;
+                                    l.fill = value;
+                                })
+                            }
+                        }),
+                ),
         );
     }
     if spec.text && part.kind == 4 {
         let text_ids = ids.clone();
         body = body.child(
-            input()
-                .test_id(&format!("part-text-{j}"))
-                .placeholder(if mixed_text { tr("Mixed") } else { "" })
-                .value(move || {
-                    if mixed_text {
-                        String::new()
-                    } else {
-                        ed.get(j).content.clone()
-                    }
-                })
-                .text_size(px(12.))
-                .text_color(rgb(tone(INK)))
-                .on_submit(move |s: &str| edit_parts(ed, &text_ids, |l| l.content = s.into())),
+            crate::properties::field().child(
+                input()
+                    .flex_1()
+                    .test_id(&format!("part-text-{j}"))
+                    .placeholder(if mixed_text { tr("Mixed") } else { "" })
+                    .value(move || {
+                        if mixed_text {
+                            String::new()
+                        } else {
+                            ed.get(j).content.clone()
+                        }
+                    })
+                    .text_size(px(12.))
+                    .text_color(rgb(tone(INK)))
+                    .on_submit(move |s: &str| edit_parts(ed, &text_ids, |l| l.content = s.into())),
+            ),
         );
     }
     body.child(override_controls(ed, ids))
@@ -714,23 +736,13 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                 }
                 if !preferred.is_empty() {
                     list = list.child(
-                        row().gap(px(4.)).children(
+                        segmented().children(
                             [(false, "Preferred instances"), (true, "All components")]
                                 .into_iter()
                                 .map(move |(show_all, name)| {
-                                    button()
+                                    segment(move || all.get() == show_all)
                                         .test_id(name)
                                         .tooltip(tip(name))
-                                        .flex_1()
-                                        .h(px(26.))
-                                        .rounded(px(5.))
-                                        .bg(move || {
-                                            rgb(tone(if all.get() == show_all {
-                                                GRAY
-                                            } else {
-                                                PAPER
-                                            }))
-                                        })
                                         .on_press(move || all.set(show_all))
                                         .child(label(name).number_of_lines(1))
                                 }),
@@ -783,6 +795,8 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                             })
                             .child(
                                 text(ed.get(j).name.clone())
+                                    .flex_1()
+                                    .text_color(rgb(tone(INK)))
                                     .number_of_lines(1)
                                     .text_size(px(11.)),
                             )
@@ -899,13 +913,18 @@ fn override_controls(ed: Editor, ids: Vec<usize>) -> AnyElement {
                 .replace('_', " ");
             button()
                 .test_id(&format!("reset-{id}-{name}"))
-                .h(px(22.))
-                .items_start()
+                .h(px(theme::CONTROL))
+                .flex_row()
+                .gap(px(6.))
+                .px(px(6.))
                 .child(
-                    text(format!("{} {title}", tr("Reset")))
+                    text(title)
+                        .flex_1()
+                        .number_of_lines(1)
                         .text_size(px(11.))
-                        .text_color(rgb(tone(PURPLE))),
+                        .text_color(rgb(tone(MUTED))),
                 )
+                .child(label("Reset").text_color(rgb(tone(INK))))
                 .on_press(move || reset_property(ed, &targets, &name))
         }))
     })

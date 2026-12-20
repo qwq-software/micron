@@ -1,25 +1,6 @@
 mod draw_stroke;
 mod image_controls;
 
-fn segmented() -> View {
-    row()
-        .h(px(theme::CONTROL + 2.))
-        .p(px(2.))
-        .gap(px(2.))
-        .rounded(px(6.))
-        .bg(rgb(tone(GRAY)))
-}
-fn segment(active: impl Fn() -> bool + Copy + 'static) -> View {
-    feedback(row())
-        .h(px(theme::CONTROL - 2.))
-        .flex_1()
-        .justify_center()
-        .rounded(px(4.))
-        .bg(move || rgb(tone(if active() { PAPER } else { GRAY })))
-        .hover(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
-        .active(|v| v.bg(rgb(tone(theme::HOVER))))
-}
-
 mod styles;
 mod vector_tools;
 pub(crate) use styles::styles as style_picker;

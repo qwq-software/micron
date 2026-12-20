@@ -230,19 +230,34 @@ pub(crate) fn insert_kit(ed: Editor, mut ls: Vec<Layer>) -> bool {
 fn chip(title: &str, active: bool, f: impl Fn() + 'static) -> View {
     button()
         .test_id(&format!("trial-{title}"))
-        .h(px(26.))
-        .px(px(7.))
-        .rounded(px(5.))
+        .h(px(theme::CONTROL))
+        .px(px(6.))
         .bg(rgb(tone(if active { SELECT } else { GRAY })))
-        .hover(|v| v.bg(rgb(tone(SELECT))))
         .on_press(f)
         .child(
             text(locale::translate(title).to_owned())
                 .number_of_lines(1)
                 .text_size(px(11.))
-                .text_color(rgb(tone(if active { BLUE } else { INK }))),
+                .text_color(rgb(tone(INK))),
         )
 }
+
+fn choice(
+    title: &str,
+    selected: impl Fn() -> bool + Copy + 'static,
+    apply: impl Fn() + 'static,
+) -> View {
+    segment(selected)
+        .test_id(&format!("trial-{title}"))
+        .on_press(apply)
+        .child(
+            text(locale::translate(title).to_owned())
+                .text_size(px(11.))
+                .number_of_lines(1)
+                .text_color(move || rgb(tone(if selected() { INK } else { MUTED }))),
+        )
+}
+
 fn note(s: String) -> View {
     view().child(text(s).text_size(px(11.)).text_color(rgb(tone(MUTED))))
 }
@@ -270,9 +285,6 @@ fn state_slots(sandbox: Editor) -> Vec<(&'static str, usize)> {
 }
 
 fn state_matrix(sandbox: Editor, slots: Vec<(&'static str, usize)>, dark: bool) -> View {
-    if slots.is_empty() {
-        return view();
-    }
     let open = signal(false);
     view()
         .child(inspector_heading("Defined states", open))
@@ -296,7 +308,67 @@ fn state_matrix(sandbox: Editor, slots: Vec<(&'static str, usize)>, dark: bool) 
         }))
 }
 
-fn preview(host: Editor, sandbox: Editor, base: &[Layer], mut o: Options) -> View {
+const SIDEBAR: f32 = 248.;
+fn panel_width() -> f32 {
+    (window().width.0 - 32.).clamp(1., 860.)
+}
+
+fn usage(host: Editor, sandbox: Editor, format: Signal<usize>, css: String) -> AnyElement {
+    let [react, vue, tailwind] = menu::codegen::FORMATS;
+    dynamic(move || {
+        let bar = row().gap(px(8.)).child(
+            inspector_choices(
+                format,
+                ["CSS", "HTML", react, vue, tailwind],
+                "trial-format-",
+            )
+            .flex_1(),
+        );
+        let target = format.get();
+        let (title, code) = match target {
+            0 => ("Copy CSS", css.clone()),
+            1 => {
+                let Some(html) = sandbox
+                    .layers
+                    .with(|ls| export::encode(ls, 1, "HTML", None))
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                else {
+                    return view().gap(px(8.)).child(bar).child(label("Export failed"));
+                };
+                ("Copy HTML", html)
+            }
+            n => (
+                menu::codegen::COPY[n - 2],
+                menu::codegen::component(sandbox, 0, &css, n - 2),
+            ),
+        };
+        let block = menu::code_preview(&code);
+        view()
+            .gap(px(8.))
+            .child(
+                bar.child(
+                    button()
+                        .test_id(&format!("trial-{title}"))
+                        .tooltip(tip(title))
+                        .w(px(26.))
+                        .h(px(26.))
+                        .on_press(move || menu::copy_text(host, code.clone(), "Copied"))
+                        .child(icon(glyph!("copy"), 14., INK)),
+                ),
+            )
+            .child(block)
+    })
+}
+
+fn preview(
+    host: Editor,
+    sandbox: Editor,
+    base: &[Layer],
+    o: Options,
+    format: Signal<usize>,
+    width: f32,
+) -> View {
     let mut ls = base.to_vec();
     let prev = (0, ls[0].w as f64, ls[0].h as f64);
     for (n, l) in ls.iter_mut().enumerate() {
@@ -310,7 +382,8 @@ fn preview(host: Editor, sandbox: Editor, base: &[Layer], mut o: Options) -> Vie
     });
     layout::solve(&mut ls, &ids, [prev]);
     let l = ls[0].clone();
-    let scale = ((window().width.0 - 350.).max(96.) / l.w.max(1) as f32)
+    // Allow 16 points of padding on both sides of the stage and its contents.
+    let scale = ((width - 64.).max(1.) / l.w.max(1) as f32)
         .min(212. / l.h.max(1) as f32)
         .min(1.);
     let (w, h) = ((l.w as f32 * scale).max(1.), (l.h as f32 * scale).max(1.));
@@ -324,7 +397,11 @@ fn preview(host: Editor, sandbox: Editor, base: &[Layer], mut o: Options) -> Vie
         .iter()
         .find(|&&(name, _)| name == state)
         .map(|&(_, id)| id);
-    let mut surface = center().w(px(w)).h(px(h)).rounded(px(4.));
+    let mut surface = center()
+        .test_id("Trial sample")
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(4.));
     if o.state == 0
         && let Some(b) = l.style.behavior.clone()
     {
@@ -374,144 +451,97 @@ fn preview(host: Editor, sandbox: Editor, base: &[Layer], mut o: Options) -> Vie
             })
         })
     });
-    let behavior = l
-        .style
-        .behavior
-        .as_ref()
-        .map(|b| b.kind.label())
-        .unwrap_or("Static");
-    let demo = sandbox.layers.with(|ls| {
-        ls.iter()
-            .find(|l| l.kind == 4 && l.visible)
-            .map(|l| l.content.clone())
-            .unwrap_or_default()
-    });
-    let code = css.clone();
-    view()
+    let mut info = row()
         .gap(px(8.))
-        .child(stage)
-        .child(note(format!(
-            "{} × {} · {} · {}",
-            l.w,
-            l.h,
-            tr(behavior),
-            if o.state > 0 && slot.is_none() {
-                tr("Simulated")
-            } else {
-                tr(state)
-            }
-        )))
-        .child(state_matrix(sandbox, slots, o.dark))
-        .child(row().child(bold("Usage")).child(spacer()).child(chip(
-            "Copy HTML",
-            false,
-            move || {
-                let result = sandbox
-                    .layers
-                    .with(|ls| export::encode(ls, 1, "HTML", None));
-                if let Ok(data) = result
-                    && let Ok(html) = String::from_utf8(data)
-                {
-                    menu::copy_text(host, html, "Copied")
-                } else {
-                    host.notify("Export failed")
-                }
-            },
-        )))
+        .child(icon(glyph!("diamond"), 14., PURPLE))
         .child(
-            row()
-                .gap(px(4.))
-                .children(menu::codegen::FORMATS.into_iter().enumerate().map(
-                    move |(format, name)| {
-                        chip(name, false, move || {
-                            let spec = menu::handoff(sandbox, 0);
-                            menu::copy_text(
-                                host,
-                                menu::codegen::component(sandbox, 0, &spec.css, format),
-                                "Copied",
-                            )
-                        })
-                        .test_id(&format!("trial-{}", menu::codegen::COPY[format]))
-                        .tooltip(tip(menu::codegen::COPY[format]))
-                    },
-                )),
-        )
-        .child(note(format!(
-            "{}  ·  {}  ·  {}",
-            l.name,
-            o.mode
-                .take()
-                .or_else(|| l.variable_mode.clone())
-                .unwrap_or_else(|| tr("Default").into()),
-            demo
-        )))
-        .child(bold("Variables"))
-        .child(note(if tokens.is_empty() {
-            "—".into()
-        } else {
-            tokens.into_iter().collect::<Vec<_>>().join("\n")
-        }))
-        .child(
-            row()
-                .child(bold("CSS"))
-                .child(spacer())
-                .child(chip("Copy CSS", false, move || {
-                    menu::copy_text(host, code.clone(), "CSS copied")
-                })),
-        )
-        .child(note(css))
+            text(l.name.clone())
+                .text_size(px(12.))
+                .text_color(rgb(tone(INK)))
+                .number_of_lines(1)
+                .flex_1(),
+        );
+    if let Some(b) = &l.style.behavior {
+        info = info.child(note(tr(b.kind.label()).into()));
+    }
+    if o.state > 0 && slot.is_none() {
+        info = info.child(note(tr("Simulated").into()));
+    }
+    let mut panel = view()
+        .gap(px(12.))
+        .child(info.child(note(format!("{} × {}", l.w, l.h))))
+        .child(stage);
+    if !slots.is_empty() {
+        panel = panel.child(state_matrix(sandbox, slots, o.dark));
+    }
+    panel = panel
+        .child(divider())
+        .child(usage(host, sandbox, format, css));
+    if !tokens.is_empty() {
+        panel = panel
+            .child(divider())
+            .child(bold("Variables"))
+            .child(note(tokens.into_iter().collect::<Vec<_>>().join("\n")));
+    }
+    panel
 }
 
 fn controls(ed: Editor, ls: &[Layer], opts: Signal<Options>) -> View {
     let mut body = view().gap(px(8.)).child(bold("Size"));
     let mut sizes = row().gap(px(4.));
     for (axis, initial) in [ls[0].w, ls[0].h].into_iter().enumerate() {
-        sizes = sizes.child(label(["W", "H"][axis])).child(
-            input()
-                .test_id(["Trial width", "Trial height"][axis])
+        sizes = sizes.child(
+            crate::properties::field()
                 .flex_1()
-                .text_size(px(12.))
-                .text_color(rgb(tone(INK)))
-                .value(move || {
-                    opts.with(|o| [o.width, o.height][axis].unwrap_or(initial).to_string())
-                })
-                .on_change(move |s: &str| {
-                    let value = if s.is_empty() {
-                        None
-                    } else if let Ok(n @ 1..=8192) = s.parse::<i32>() {
-                        Some(n)
-                    } else {
-                        return;
-                    };
-                    opts.update(|o| {
-                        if axis == 0 {
-                            o.width = value
-                        } else {
-                            o.height = value
-                        }
-                    })
-                }),
+                .child(label(["W", "H"][axis]).text_color(rgb(tone(MUTED))))
+                .child(
+                    input()
+                        .test_id(["Trial width", "Trial height"][axis])
+                        .flex_1()
+                        .text_size(px(12.))
+                        .text_color(rgb(tone(INK)))
+                        .value(move || {
+                            opts.with(|o| [o.width, o.height][axis].unwrap_or(initial).to_string())
+                        })
+                        .on_change(move |s: &str| {
+                            let value = if s.is_empty() {
+                                None
+                            } else if let Ok(n @ 1..=8192) = s.parse::<i32>() {
+                                Some(n)
+                            } else {
+                                return;
+                            };
+                            opts.update(|o| {
+                                if axis == 0 {
+                                    o.width = value
+                                } else {
+                                    o.height = value
+                                }
+                            })
+                        }),
+                ),
         );
     }
+    let initial_width = ls[0].w;
     body = body
         .child(sizes)
-        .child(
-            row()
-                .gap(px(4.))
-                .children([160, 320, 768, 1280].map(move |n| {
-                    chip(&n.to_string(), false, move || {
-                        opts.update(|o| o.width = Some(n))
-                    })
-                })),
-        )
+        .child(segmented().children([160, 320, 768, 1280].map(move |n| {
+            choice(
+                &n.to_string(),
+                move || opts.with(|o| o.width.unwrap_or(initial_width) == n),
+                move || opts.update(|o| o.width = Some(n)),
+            )
+        })))
+        .child(divider())
         .child(bold("Preview background"))
         .child(
-            row()
-                .gap(px(5.))
-                .child(chip("Light", false, move || {
-                    opts.update(|o| o.dark = false)
-                }))
-                .child(chip("Dark", false, move || opts.update(|o| o.dark = true))),
+            segmented().children([("Light", false), ("Dark", true)].map(|(name, dark)| {
+                choice(
+                    name,
+                    move || opts.with(|o| o.dark == dark),
+                    move || opts.update(|o| o.dark = dark),
+                )
+            })),
         );
     if let Some(modes) = ed.vars.with(|v| v.first().and_then(|v| v.modes.clone())) {
         body = body.child(bold("Theme"));
@@ -527,27 +557,17 @@ fn controls(ed: Editor, ls: &[Layer], opts: Signal<Options>) -> View {
             }))
         }
     }
-    body = body
-        .child(bold("State"))
-        .child(dynamic(move || {
-            let state = opts.with(|o| o.state);
-            let mut v = view().gap(px(4.));
-            for group in [0, 1, 2, 3, 4].chunks(3) {
-                v = v.child(
-                    row().gap(px(4.)).children(
-                        group
-                            .iter()
-                            .map(|&i| {
-                                chip(STATES[i], i == state, move || opts.update(|o| o.state = i))
-                            })
-                            .collect::<Vec<_>>(),
-                    ),
-                )
-            }
-            v
-        }))
-        .child(divider())
-        .child(bold("Properties"));
+    body = body.child(divider()).child(bold("State"));
+    for group in [0..3, 3..5] {
+        body = body.child(segmented().children(group.map(move |i| {
+            choice(
+                STATES[i],
+                move || opts.with(|o| o.state == i),
+                move || opts.update(|o| o.state = i),
+            )
+        })));
+    }
+    let mut properties = false;
     let mut icons = BTreeMap::<Option<usize>, Vec<_>>::new();
     for (i, l) in ls.iter().enumerate() {
         let spec = l.style.exposure.clone().unwrap_or_default();
@@ -565,6 +585,13 @@ fn controls(ed: Editor, ls: &[Layer], opts: Signal<Options>) -> View {
         {
             continue;
         }
+        if !(editable || spec.fill || spec.slot || (i != 0 && spec.visible)) {
+            continue;
+        }
+        if !properties {
+            body = body.child(divider()).child(bold("Properties"));
+            properties = true;
+        }
         let mut title = row().gap(px(4.)).child(
             text(name.clone())
                 .flex_1()
@@ -574,12 +601,31 @@ fn controls(ed: Editor, ls: &[Layer], opts: Signal<Options>) -> View {
         );
         if i != 0 && spec.visible {
             let visible = l.visible;
-            title = title.child(chip("Visibility", false, move || {
-                opts.update(|o| {
-                    let v = o.visible.entry(i).or_insert(visible);
-                    *v = !*v;
-                })
-            }));
+            title = title.child(
+                button()
+                    .test_id(&format!("trial-visible-{i}"))
+                    .tooltip(tip("Visibility"))
+                    .w(px(theme::CONTROL))
+                    .h(px(theme::CONTROL))
+                    .child(dynamic(move || {
+                        let shown = opts.with(|o| o.visible.get(&i).copied().unwrap_or(visible));
+                        icon(
+                            if shown {
+                                glyph!("eye")
+                            } else {
+                                glyph!("eye-off")
+                            },
+                            14.,
+                            if shown { INK } else { MUTED },
+                        )
+                    }))
+                    .on_press(move || {
+                        opts.update(|o| {
+                            let v = o.visible.entry(i).or_insert(visible);
+                            *v = !*v;
+                        })
+                    }),
+            );
             if name.to_lowercase().contains("icon") || name.contains("图标") {
                 icons.entry(l.parent).or_default().push((i, name.clone()))
             }
@@ -588,24 +634,37 @@ fn controls(ed: Editor, ls: &[Layer], opts: Signal<Options>) -> View {
         if spec.fill {
             let color = untracked(|| opts.with(|o| o.fills.get(&i).copied().unwrap_or(l.fill)));
             body = body.child(
-                row().gap(px(8.)).child(label("Fill")).child(
-                    input()
-                        .test_id(&format!("trial-fill-{i}"))
-                        .flex_1()
-                        .text_size(px(12.))
-                        .text_color(rgb(tone(INK)))
-                        .default_value(format!("#{:06X}", color))
-                        .on_change(move |s: &str| {
-                            let hex = s.trim().trim_start_matches('#');
-                            if hex.len() == 6
-                                && let Ok(c) = u32::from_str_radix(hex, 16)
-                            {
-                                opts.update(|o| {
-                                    o.fills.insert(i, c);
-                                })
-                            }
-                        }),
-                ),
+                crate::properties::field()
+                    .child(
+                        view()
+                            .w(px(14.))
+                            .h(px(14.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(tone(LINE)))
+                            .bg(move || {
+                                rgb(opts.with(|o| o.fills.get(&i).copied().unwrap_or(color)))
+                            }),
+                    )
+                    .child(label("Fill").text_color(rgb(tone(MUTED))))
+                    .child(
+                        input()
+                            .test_id(&format!("trial-fill-{i}"))
+                            .flex_1()
+                            .text_size(px(12.))
+                            .text_color(rgb(tone(INK)))
+                            .default_value(format!("#{:06X}", color))
+                            .on_change(move |s: &str| {
+                                let hex = s.trim().trim_start_matches('#');
+                                if hex.len() == 6
+                                    && let Ok(c) = u32::from_str_radix(hex, 16)
+                                {
+                                    opts.update(|o| {
+                                        o.fills.insert(i, c);
+                                    })
+                                }
+                            }),
+                    ),
             )
         }
         if spec.slot {
@@ -615,23 +674,26 @@ fn controls(ed: Editor, ls: &[Layer], opts: Signal<Options>) -> View {
             let initial = l.content.clone();
             body = body
                 .child(
-                    input()
-                        .test_id(&format!("trial-text-{i}"))
-                        .text_size(px(12.))
-                        .text_color(rgb(tone(INK)))
-                        .value(move || {
-                            opts.with(|o| {
-                                o.text.get(&i).cloned().unwrap_or_else(|| initial.clone())
+                    crate::properties::field().child(
+                        input()
+                            .flex_1()
+                            .test_id(&format!("trial-text-{i}"))
+                            .text_size(px(12.))
+                            .text_color(rgb(tone(INK)))
+                            .value(move || {
+                                opts.with(|o| {
+                                    o.text.get(&i).cloned().unwrap_or_else(|| initial.clone())
+                                })
                             })
-                        })
-                        .on_change(move |s: &str| {
-                            opts.update(|o| {
-                                o.text.insert(i, s.into());
-                            })
-                        }),
+                            .on_change(move |s: &str| {
+                                opts.update(|o| {
+                                    o.text.insert(i, s.into());
+                                })
+                            }),
+                    ),
                 )
                 .child(
-                    row().gap(px(4.)).children(
+                    segmented().children(
                         [
                             ("中", "保存更改"),
                             ("EN", "Save changes"),
@@ -639,11 +701,15 @@ fn controls(ed: Editor, ls: &[Layer], opts: Signal<Options>) -> View {
                             ("DE", "Alle Änderungen speichern"),
                         ]
                         .map(move |(lang, s)| {
-                            chip(lang, false, move || {
-                                opts.update(|o| {
-                                    o.text.insert(i, s.into());
-                                })
-                            })
+                            choice(
+                                lang,
+                                move || opts.with(|o| o.text.get(&i).is_some_and(|v| v == s)),
+                                move || {
+                                    opts.update(|o| {
+                                        o.text.insert(i, s.into());
+                                    })
+                                },
+                            )
                         }),
                     ),
                 );
@@ -696,6 +762,7 @@ pub(crate) fn panel(ed: Editor) -> View {
     let src = signal(first.clone());
     let opts = signal(Options::default());
     let reset = signal(0u32);
+    let format = signal(0usize);
     let sandbox = untracked(|| Editor::new(None));
     sandbox.vars.set(ed.vars.get());
     let close = move || ed.dismiss_popup();
@@ -703,18 +770,33 @@ pub(crate) fn panel(ed: Editor) -> View {
         .h(px(48.))
         .gap(px(8.))
         .px(px(14.))
+        .child(icon(glyph!("components"), 16., PURPLE))
         .child(bold("Component playground"))
         .child(spacer())
-        .child(chip("Reset", false, move || {
-            src.set(first.clone());
-            opts.set(Options::default());
-            reset.update(|n| *n += 1)
-        }))
-        .child(chip("Insert", true, move || {
-            if src.get().insert(ed, &opts.get()) {
-                close()
-            }
-        }))
+        .child(
+            button()
+                .test_id("trial-Reset")
+                .h(px(26.))
+                .px(px(8.))
+                .child(label("Reset"))
+                .on_press(move || {
+                    src.set(first.clone());
+                    opts.set(Options::default());
+                    reset.update(|n| *n += 1)
+                }),
+        )
+        .child(
+            primary_button()
+                .test_id("trial-Insert")
+                .h(px(26.))
+                .px(px(12.))
+                .child(bold("Insert").text_color(rgb(PAPER)))
+                .on_press(move || {
+                    if src.get().insert(ed, &opts.get()) {
+                        close()
+                    }
+                }),
+        )
         .child(
             button()
                 .test_id("Close playground")
@@ -759,18 +841,24 @@ pub(crate) fn panel(ed: Editor) -> View {
             }
         }
         side = side.child(controls(ed, &ls, opts));
+        let width = panel_width();
+        let stacked = width < 600.;
+        let preview_width = if stacked { width } else { width - SIDEBAR - 1. };
+        let stage = view().p(px(16.)).child(dynamic(move || {
+            let o = opts.get();
+            untracked(|| preview(ed, sandbox, &ls, o, format, preview_width))
+        }));
+        if stacked {
+            return view()
+                .flex_1()
+                .child(scroll().flex_1().child(stage).child(divider()).child(side));
+        }
         view()
             .flex_1()
             .flex_row()
-            .child(scroll().w(px(246.)).child(side))
-            .child(
-                scroll()
-                    .flex_1()
-                    .child(view().p(px(16.)).child(dynamic(move || {
-                        let o = opts.get();
-                        untracked(|| preview(ed, sandbox, &ls, o))
-                    }))),
-            )
+            .child(scroll().flex_1().child(stage))
+            .child(view().w(px(1.)).bg(rgb(tone(LINE))))
+            .child(scroll().w(px(SIDEBAR)).child(side))
     });
     center()
         .absolute()
@@ -785,7 +873,7 @@ pub(crate) fn panel(ed: Editor) -> View {
         .child(
             view()
                 .test_id("Playground")
-                .w(move || px((window().width.0 - 32.).clamp(1., 860.)))
+                .w(move || px(panel_width()))
                 .h(move || px((window().height.0 - 32.).clamp(1., 630.)))
                 .rounded(px(12.))
                 .bg(rgb(tone(PAPER)))
