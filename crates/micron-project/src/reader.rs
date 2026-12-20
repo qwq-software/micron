@@ -3,8 +3,8 @@ pub(super) struct Reader<R: Read + Seek> {
     pub(super) zip: ZipArchive<R>,
     used: HashSet<String>,
     pub(super) prefix: String,
-    images: HashMap<String, document::Bitmap>,
-    pixels_left: u64,
+    fonts: HashMap<String, Arc<Vec<u8>>>,
+    images: micron_document::bitmaps::BitmapCache<String, { document::MAX_PROJECT_BYTES }>,
 }
 impl<R: Read + Seek> Reader<R> {
     pub(super) fn new(mut r: R) -> Result<Self, &'static str> {
@@ -26,8 +26,8 @@ impl<R: Read + Seek> Reader<R> {
             zip,
             used: HashSet::new(),
             prefix: String::new(),
-            images: HashMap::new(),
-            pixels_left: MAX,
+            fonts: Default::default(),
+            images: Default::default(),
         })
     }
     pub(super) fn bytes(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, &'static str> {
@@ -44,12 +44,12 @@ impl<R: Read + Seek> Reader<R> {
         if size > limit
             || !matches!(
                 file.compression(),
-                CompressionMethod::Stored | CompressionMethod::Deflated
+                CompressionMethod::Stored | CompressionMethod::Deflated | CompressionMethod::Zstd
             )
         {
             return Err(BAD);
         }
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity((size + 1).min(8 * MIB) as usize);
         file.take(size + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| BAD)?;
@@ -64,7 +64,7 @@ impl<R: Read + Seek> Reader<R> {
     fn manifest(&mut self) -> Result<Manifest, &'static str> {
         let m: Manifest =
             serde_json::from_slice(&self.bytes("manifest.json", 2 * MIB)?).map_err(|_| BAD)?;
-        if m.format != "micron" || m.version != 2 {
+        if m.format != "micron" || !matches!(m.version, 2 | 3) {
             return Err(OLD);
         }
         if m.thumbnail != "thumbnail.png" || m.pages.is_empty() || m.pages.len() > 500 {
@@ -117,8 +117,11 @@ pub fn read_with_history<R: Read + Seek>(
             snapshot(&mut reader)?,
         )?;
     }
-    if reader.images.len() != catalog.assets.len()
+    if reader.images.count() + reader.fonts.len() != catalog.assets.len()
         || !catalog.assets.iter().all(|(k, n)| {
+            if let Some(b) = reader.fonts.get(k) {
+                return b.len() as u64 == *n;
+            }
             reader
                 .images
                 .get(k)
@@ -224,11 +227,21 @@ pub(super) fn parallel_read(bytes: &[u8], workers: usize) -> Result<Page, &'stat
 pub(super) fn snapshot<R: Read + Seek>(reader: &mut Reader<R>) -> Result<Document, &'static str> {
     let m = reader.manifest()?;
     reader.thumbnail()?;
-    let index: Index = reader.json("document.json")?;
+    let mut index: Index = reader.json("document.json")?;
+    let packed = if m.version == 3 {
+        if !index.nodes.is_empty() || !index.order.is_empty() || !index.selection.is_empty() {
+            return Err(BAD);
+        }
+        let (nodes, order, selection) = packed::decode(&reader.bytes("tree.kiwi", 4 * MIB)?)?;
+        index.nodes = nodes;
+        Some((order, selection))
+    } else {
+        None
+    };
     if index.nodes.len() > document::MAX_LAYERS || index.assets.len() > index.nodes.len() {
         return Err(BAD);
     }
-    let mut ids = HashMap::new();
+    let mut ids = HashMap::with_capacity(index.nodes.len());
     for (i, id) in index.nodes.iter().enumerate() {
         parse_id(id, "node_")?;
         if ids.insert(id.as_str(), i).is_some() {
@@ -236,7 +249,47 @@ pub(super) fn snapshot<R: Read + Seek>(reader: &mut Reader<R>) -> Result<Documen
         }
     }
     let resolve = |id: &String| ids.get(id.as_str()).copied().ok_or(BAD);
+    let (order, selection) = match packed {
+        Some(pair) => pair,
+        None => (
+            index.order.iter().map(resolve).collect::<Result<_, _>>()?,
+            index
+                .selection
+                .iter()
+                .map(resolve)
+                .collect::<Result<_, _>>()?,
+        ),
+    };
+    let mut embedded_fonts = Vec::new();
+    let mut left = FONT_LIMIT;
+    if index.fonts.len() > 128 {
+        return Err(BAD);
+    }
+    let mut seen = HashSet::new();
+    for hash in index.fonts {
+        if hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            || !seen.insert(hash.clone())
+        {
+            return Err(BAD);
+        }
+        let path = format!("assets/{hash}.font");
+        let font = if let Some(b) = reader.fonts.get(&path) {
+            b.clone()
+        } else {
+            let b = reader.bytes(&path, FACE_LIMIT.min(left) as u64)?;
+            if b.is_empty() || hex_digest(&b) != hash {
+                return Err(BAD);
+            }
+            let data = Arc::new(b);
+            reader.fonts.insert(path, data.clone());
+            data
+        };
+        left = left.checked_sub(font.len()).ok_or(BAD)?;
+        embedded_fonts.push(font);
+    }
     let mut d = Document {
+        embedded_fonts,
         fig_source: if index.has_fig_source {
             Some(reader.bytes("source.fig", MAX)?.into())
         } else {
@@ -245,21 +298,22 @@ pub(super) fn snapshot<R: Read + Seek>(reader: &mut Reader<R>) -> Result<Documen
         archive_id: parse_id(&m.document_id, "doc_")?,
         version: VERSION,
         title: m.title,
+        statuses: index.statuses,
         collections: index.collections,
         variables: reader.json("variables/collections.json")?,
         page: m.pages.iter().position(|p| p.id == index.page).ok_or(BAD)?,
         pages: vec![],
         backgrounds: vec![],
-        selection: index
-            .selection
-            .iter()
-            .map(resolve)
-            .collect::<Result<_, _>>()?,
-        order: index.order.iter().map(resolve).collect::<Result<_, _>>()?,
+        selection,
+        order,
         layers: vec![],
     };
     let mut links: BTreeMap<String, Link> = reader.json("prototypes/interactions.json")?;
-    let mut slots = vec![None; ids.len()];
+    // Append directly to the final layer buffer. Track the permutation with
+    // small indices instead of initializing and then draining Option<Layer>.
+    let mut occupied = vec![false; ids.len()];
+    let mut destinations = Vec::with_capacity(ids.len());
+    d.layers.reserve_exact(ids.len());
     let mut images = HashMap::new();
     for (page, p) in m.pages.into_iter().enumerate() {
         let mut data = page_from_bytes(&reader.bytes(&p.path, MAX)?)?;
@@ -268,7 +322,7 @@ pub(super) fn snapshot<R: Read + Seek>(reader: &mut Reader<R>) -> Result<Documen
         d.backgrounds.push(data.background);
         for node in data.nodes {
             let i = resolve(&node.id)?;
-            if slots[i].is_some() {
+            if std::mem::replace(&mut occupied[i], true) {
                 return Err(BAD);
             }
             let mut l: Layer = match (node.component, node.properties) {
@@ -314,42 +368,52 @@ pub(super) fn snapshot<R: Read + Seek>(reader: &mut Reader<R>) -> Result<Documen
                     {
                         return Err(BAD);
                     }
-                    if !reader.images.contains_key(path) {
+                    let image = if let Some(found) = reader.images.get(path) {
+                        found.clone()
+                    } else {
                         let movie = path.ends_with(".movie");
                         let bytes = reader.bytes(path, if movie { MOVIE_MAX } else { 24 * MIB })?;
                         if hex_digest(&bytes) != hash {
                             return Err(BAD);
                         }
-                        let bitmap = if movie {
-                            let (payload, len) = bytes.split_last_chunk::<4>().ok_or(BAD)?;
-                            let split = payload
-                                .len()
-                                .checked_sub(u32::from_le_bytes(*len) as usize)
-                                .ok_or(BAD)?;
-                            let (poster, source) = payload.split_at(split);
-                            let mut b = document::Bitmap::load(poster)?;
-                            b.attach_video(source.to_vec())?;
-                            b
-                        } else {
-                            document::Bitmap::load(&bytes)?
-                        };
-                        reader.pixels_left = reader
-                            .pixels_left
-                            .checked_sub(u64::from(bitmap.w) * u64::from(bitmap.h) * 4)
-                            .ok_or(BAD)?;
-                        reader.images.insert(path.clone(), bitmap);
-                    }
-                    images.insert(key.clone(), reader.images[path].clone());
+                        reader.images.get_or_decode(path.clone(), BAD, |budget| {
+                            if movie {
+                                let (payload, len) = bytes.split_last_chunk::<4>().ok_or(BAD)?;
+                                let split = payload
+                                    .len()
+                                    .checked_sub(u32::from_le_bytes(*len) as usize)
+                                    .ok_or(BAD)?;
+                                let (poster, source) = payload.split_at(split);
+                                let mut b = budget.load(poster)?;
+                                b.attach_video(source.to_vec())?;
+                                Ok(b)
+                            } else {
+                                budget.load(&bytes)
+                            }
+                        })?
+                    };
+                    images.insert(key.clone(), image);
                 }
                 l.style.bitmap = Some(images[&key].clone());
             }
-            slots[i] = Some(l);
+            destinations.push(i);
+            d.layers.push(l);
         }
     }
     if !links.is_empty() || images.len() != index.assets.len() {
         return Err(BAD);
     }
-    d.layers = slots.into_iter().collect::<Option<_>>().ok_or(BAD)?;
+    if destinations.len() != ids.len() {
+        return Err(BAD);
+    }
+    // Unique, complete destination IDs guarantee that each swap fixes a slot.
+    for i in 0..destinations.len() {
+        while destinations[i] != i {
+            let to = destinations[i];
+            destinations.swap(i, to);
+            d.layers.swap(i, to);
+        }
+    }
     document::validate(&d).map_err(|_| BAD)?;
     Ok(d)
 }

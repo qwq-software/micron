@@ -128,6 +128,7 @@ pub(super) struct Font {
     size: f32,
     weight: i32,
     family: usize,
+    typography: document::Typography,
     color: u32,
     alpha: i32,
     line: f32,
@@ -145,6 +146,7 @@ impl Default for Font {
             size: 16.,
             weight: 400,
             family: 0,
+            typography: Default::default(),
             color: 0,
             alpha: 100,
             line: 0.,
@@ -174,6 +176,7 @@ impl Font {
         l.style.font_weight = self.weight;
         l.bold = self.weight >= 600;
         l.style.family = self.family;
+        l.style.typography = self.typography.clone();
         l.style.text_align = [self.align, 0];
         l.style.tracking = self.tracking;
         l.style.decoration = self.decoration;
@@ -192,6 +195,7 @@ impl Font {
             .map(|c| if c.is_ascii() { 0.56 } else { 1. })
             .sum::<f32>()
             * self.size
+            + self.typography.indent as f32
             + self.tracking as f32 * content.chars().count().saturating_sub(1) as f32;
         l.content = content;
         (l, (width.max(1.).ceil(), line.ceil()))
@@ -285,6 +289,7 @@ pub(super) fn resolve(
         style.justify_content = JustifyContent::CENTER;
     }
     let (parent_size, parent_weight) = (font.size, font.weight);
+    let mut indent = None;
     let (mut leading, mut tracking) = (None, None);
     if matches!(tag, "u" | "ins") {
         font.decoration = 1;
@@ -293,7 +298,7 @@ pub(super) fn resolve(
         font.decoration = 2;
     }
     if matches!(tag, "code" | "pre" | "kbd" | "samp") {
-        font.family = typography::family("monospace").unwrap();
+        typography::apply_family(&mut font, "monospace");
     }
     if matches!(tag, "h1" | "h2" | "h3" | "h4" | "b" | "strong") {
         if tag.starts_with('h') {
@@ -675,7 +680,7 @@ pub(super) fn resolve(
                 for part in paint::split(v, char::is_whitespace) {
                     if let Some(width) = px(part) {
                         l.stroke = width > 0.;
-                        l.style.weight = width.clamp(1., 200.) as i32;
+                        l.style.set_stroke_width(width);
                         let width = width.max(0.);
                         l.style.stroke_side = side;
                         let mut edges = Rect::length(0.);
@@ -720,9 +725,28 @@ pub(super) fn resolve(
                     };
                 }
             }
-            "font-family" => {
-                if let Some(f) = typography::family(v) {
-                    font.family = f
+            "font-family" => typography::apply_family(&mut font, v),
+            "text-indent" => indent = Some(v.to_owned()),
+            "font-kerning" => font.typography.no_kerning = v == "none",
+            "font-variant" | "font-variant-caps" => font.typography.small_caps = v == "small-caps",
+            "font-variation-settings" => {
+                font.typography.axes.clear();
+                for pair in v.split(',') {
+                    let mut parts = pair.split_whitespace();
+                    if let (Some(tag), Some(n)) = (
+                        parts.next(),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|n| n.is_finite()),
+                    ) {
+                        let tag = tag.trim_matches(['\'', '"']);
+                        if tag == "wght" {
+                            font.weight = n.round().clamp(1., 1000.) as i32
+                        } else {
+                            font.typography.set_axis(tag, n)
+                        }
+                    }
                 }
             }
             "font-weight" => {
@@ -742,6 +766,12 @@ pub(super) fn resolve(
         }
     }
     font.size = font.size.clamp(1., 512.);
+    if let Some(n) = indent
+        .as_deref()
+        .and_then(|v| typography::length(v, font.size))
+    {
+        font.typography.indent = n.round().clamp(0., 10000.) as i32;
+    }
     if let Some(line) = leading {
         typography::leading(&mut font, &line);
     }

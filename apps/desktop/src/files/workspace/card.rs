@@ -48,10 +48,7 @@ pub(super) fn card(
                 ed.popup.set("");
                 return;
             }
-            match project::read_checked(&file) {
-                Ok(doc) => load(ed, doc, Some(file.clone())),
-                Err(reason) => ed.popup.set(reason),
-            }
+            project::open_draft(ed, file.clone());
         };
         let restore = path.clone();
         (trash, active, recover, open, star, restore, path)

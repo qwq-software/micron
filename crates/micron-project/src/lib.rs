@@ -1,4 +1,4 @@
-//! ZIP v2 is a local storage adapter. No ZIP member is extracted to the filesystem.
+//! ZIP v3 is a local storage adapter. No ZIP member is extracted to the filesystem.
 //! References cross pages by persistent ID and become dense indices only after validation.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use micron_document::document::{self, Document, Layer, VERSION};
@@ -14,6 +14,7 @@ use std::{
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 mod cache;
 pub mod history;
+mod packed;
 mod reader;
 mod writer;
 use cache::Cache;
@@ -21,9 +22,11 @@ use reader::{Reader, snapshot};
 pub use reader::{card, read, read_with_history};
 pub use writer::Encoder;
 const MOVIE_MAX: u64 = document::Bitmap::VIDEO_LIMIT as u64 + 24 * MIB + 4;
+pub const FONT_LIMIT: usize = 64 * 1024 * 1024;
+pub const FACE_LIMIT: usize = 24 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
 pub const MAX: u64 = document::MAX_PROJECT_BYTES as u64;
-pub const INVALID_PROJECT: &str = "Invalid Micron ZIP v2 project";
+pub const INVALID_PROJECT: &str = "Invalid Micron ZIP project";
 use INVALID_PROJECT as BAD;
 const OLD: &str = "Unsupported Micron format version";
 pub fn digest(data: &[u8]) -> [u8; 32] {
@@ -47,7 +50,7 @@ pub fn fresh() -> u64 {
     RandomState::new().hash_one(0u64).max(1)
 }
 fn unique(ids: impl Iterator<Item = u64>) -> Vec<u64> {
-    let mut used = HashSet::new();
+    let mut used = HashSet::with_capacity(ids.size_hint().0);
     ids.map(|mut id| {
         while id == 0 || !used.insert(id) {
             id = fresh()
@@ -67,7 +70,9 @@ pub fn prepare(d: &mut Document) {
     }
     let nodes = unique(d.layers.iter().map(|l| l.archive_id));
     for (l, id) in d.layers.iter_mut().zip(nodes) {
-        l.archive_id = id;
+        if l.archive_id != id {
+            l.archive_id = id;
+        }
     }
 }
 fn parse_id(id: &str, prefix: &str) -> Result<u64, &'static str> {
@@ -101,10 +106,17 @@ struct Index {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     has_fig_source: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fonts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     collections: Vec<String>,
+    #[serde(default = "document::statuses::defaults")]
+    statuses: Vec<document::DevelopmentStatus>,
     page: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     selection: Vec<String>,
     assets: BTreeMap<String, String>,
 }

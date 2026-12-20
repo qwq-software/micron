@@ -38,7 +38,11 @@ fn copy_resolves_target_mode_preserves_geometry_and_undo() {
         ed.paste_properties();
         assert_eq!(ed.get(2).bindings["Radius"], 0);
         assert_eq!(
-            (ed.get(2).radius, ed.get(2).style.blend, ed.get(2).parent),
+            (
+                ed.get(2).radius,
+                ed.get(2).style.blend.clone(),
+                ed.get(2).parent
+            ),
             (9, Some("multiply".into()), Some(1))
         );
         assert!(ed.get(4).bindings.is_empty());

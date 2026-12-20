@@ -219,21 +219,42 @@ fn search_replace_and_component_description() -> Result<(), String> {
     app.press("id:Close settings")?;
     app.press("id:search")?;
     app.type_text("id:query", "rectangle")?;
+    app.wait_for("id:Search hit")?;
+    app.press("id:Find in Text content")?;
+    assert_eq!(app.screen().count("id:Search hit")?, 0);
+    app.press("id:Find in Name")?;
+    app.press("id:Next result")?;
+    app.wait_for("id:Search hit")?;
     app.press("id:Search filters")?;
     app.press("id:Filter Text")?;
-    assert_eq!(app.screen().count("id:layer-4")?, 0);
+    assert_eq!(app.screen().count("id:Find result 0")?, 0);
     app.press("id:Search filters")?;
     app.press("id:Filter Shape")?;
-    assert_eq!(app.screen().count("id:layer-4")?, 0);
+    assert_eq!(app.screen().count("id:Find result 0")?, 0);
     app.press("id:Search filters")?;
     app.press("id:Filter Component")?;
-    assert_eq!(app.screen().count("id:layer-4")?, 1);
+    assert_eq!(app.screen().count("id:Find result 0")?, 1);
     app.press("id:Search filters")?;
     app.press("id:Filter Replace")?;
     app.type_text("id:Replacement", "Card")?;
     app.press("id:Replace match")?;
     app.press("id:search")?;
     assert!(app.screen().count("Card 1")? > 0);
+    app.press_key("ctrl+z")?;
+    assert!(app.screen().count("Rectangle 1")? > 0);
+
+    // The two e's in Rectangle belong to one layer, but are separate targets.
+    app.press("id:search")?;
+    app.press("id:Find in Name")?;
+    app.type_text("id:query", "e")?;
+    app.wait_for("id:Find result 1")?;
+    app.press("id:Find result 1")?;
+    app.press("id:Search filters")?;
+    app.press("id:Filter Replace")?;
+    app.type_text("id:Replacement", "EX")?;
+    app.press("id:Replace match")?;
+    app.press("id:search")?;
+    assert!(app.screen().count("RectanglEX 1")? > 0);
     app.press_key("ctrl+z")?;
     assert!(app.screen().count("Rectangle 1")? > 0);
     Ok(())
@@ -308,6 +329,47 @@ fn LargeScene() -> impl nsh_core::prelude::IntoElement {
         (doc, catalog)
     }))
 }
+#[nsh_core::prelude::component]
+fn WideFrame() -> impl nsh_core::prelude::IntoElement {
+    micron::desktop(Some(|| {
+        let (mut doc, catalog) = crate::scene();
+        let mut frame = micron_document::document::Layer::new("Wide frame", 1);
+        frame.kind = 1;
+        frame.w = 20000;
+        frame.h = 300;
+        doc.layers.push(frame);
+        doc.order.push(4);
+        doc.selection = vec![4];
+        for i in 5..205 {
+            let mut child = micron_document::document::Layer::new("Tile", 1);
+            child.parent = Some(4);
+            child.x = (i as i32 - 5) * 100;
+            doc.layers.push(child);
+            doc.order.push(i);
+        }
+        (doc, catalog)
+    }))
+}
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn selected_frame_keeps_handles_without_mounting_distant_children() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<WideFrame>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport.width = px(2560.);
+    config.viewport.height = px(1440.);
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press_key("shift+0")?;
+    app.wait_for("id:placement-4")?;
+    for x in [40., 100., 360., -260., -240.] {
+        app.wheel("id:canvas", point(px(x), px(0.)))?;
+        assert_eq!(app.screen().count("id:placement-4")?, 1);
+        assert_eq!(app.screen().count("id:placement-204")?, 0);
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires isolated seeded UI environment"]
 fn motion_seek_keeps_static_offscreen_subtrees_culled() -> Result<(), String> {
@@ -1411,12 +1473,42 @@ fn draw_paint_library_and_stack() -> Result<(), String> {
     app.press("id:Palette Material 3 Design Kit")?;
     app.press("id:palette-6750A4")?;
     assert_eq!(app.screen().input_text("id:Picker hex")?, Some("6750A4"));
-    app.press("id:Close color")?;
+    app.wait_for("id:Gradient angle")?;
     app.press("id:Add stop")?;
     app.wait_for("id:Stop position")?;
     assert_eq!(app.screen().input_text("id:Stop position")?, Some("50"));
+    app.clear("id:Picker hex")?;
+    app.type_text("id:Picker hex", "19ACFE")?;
+    app.clear("id:Picker opacity")?;
+    app.type_text("id:Picker opacity", "37")?;
+    app.submit("id:Picker opacity")?;
+    app.press("id:Add stop")?;
+    assert_eq!(app.screen().input_text("id:Stop position")?, Some("25"));
+    app.clear("id:Stop position")?;
+    app.type_text("id:Stop position", "75")?;
+    app.submit("id:Stop position")?;
+    assert_eq!(app.screen().input_text("id:Stop position")?, Some("75"));
+    app.press("id:Remove stop")?;
+    app.press("id:stop-1")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("100"));
+    use nsh_testing::{TouchAction, TouchPointer};
+    app.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:Gradient ramp".into(),
+                position: Some(point(px(104.), px(12.))),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("37"));
+    app.press("id:Reverse gradient")?;
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("19ACFE"));
     app.press("id:Remove stop")?;
     assert_eq!(app.screen().count("id:Stop position")?, 0);
+    app.press("id:Close color")?;
+    assert_eq!(app.screen().count("id:Gradient angle")?, 0);
     app.press("id:Add effect")?;
     app.hover("id:Effect settings")?;
     app.press("id:Toggle effect")?;
@@ -1547,6 +1639,10 @@ fn region_tools_show_distinct_inspectors() -> Result<(), String> {
     app.wait_for("Check layout")?;
     app.wait_for("id:Changed design")?;
     app.press("id:Complete design")?;
+    let handoff = app.screen().layout("id:Handoff list")?.unwrap().bounds;
+    let page = app.screen().layout("id:page-0")?.unwrap().bounds;
+    assert_eq!(handoff.origin.x, page.origin.x);
+    assert_eq!(handoff.size, page.size);
     app.press("id:Handoff list")?;
     app.press("id:status-filter-2")?;
     app.press("id:focus-layer-5")?;
@@ -1558,6 +1654,8 @@ fn region_tools_show_distinct_inspectors() -> Result<(), String> {
     app.press_key("shift+d")?;
     assert!(!app.shows("Corner radius"));
     assert!(app.shows("Stroke"));
+    // Restore 100% after focusing the handoff before placing the slice.
+    app.press_key("shift+0")?;
     app.press_key("ctrl+shift+s")?;
     app.press_at("id:canvas", point(px(560.), px(180.)))?;
     app.wait_for("id:object-6")?;
@@ -1707,5 +1805,100 @@ fn picker_drag_preview_commit_and_canvas_input() -> Result<(), String> {
     app.drag("id:object-4", point(px(-40.), px(20.)), Default::default())?;
     assert!((x(&app) - start + 40.).abs() < 3.);
     app.wait_for("id:Color search")?;
+    Ok(())
+}
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn pan_and_zoom_keep_visible_nodes_and_cull_distant_frames() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<LargeScene>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    let paint = app.screen().id("id:paint-0")?;
+    for _ in 0..2 {
+        for (x, y) in [(130., 0.), (120., 0.), (0., 160.), (-250., 0.), (0., -160.)] {
+            app.wheel("id:canvas", point(px(x), px(y)))?;
+            assert_eq!(app.screen().id("id:paint-0")?, paint);
+            assert_eq!(app.screen().count("id:object-1003")?, 0);
+        }
+        app.hold_keys("ctrl", true)?;
+        for y in [-24., -25., -24., 24., 25., 24.] {
+            app.wheel("id:canvas", point(px(0.), px(y)))?;
+            assert_eq!(app.screen().id("id:paint-0")?, paint);
+            assert_eq!(app.screen().count("id:object-1003")?, 0);
+        }
+        app.hold_keys("ctrl", false)?;
+        assert!(app.shows("100%"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn component_playground_trial() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(1440.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:rail-2")?;
+    app.type_text("id:asset-search", "Compass")?;
+    app.press("id:try-asset-0")?;
+    app.wait_for("id:Trial stage")?;
+    app.press("id:trial-320")?;
+    app.press("id:trial-Dark")?;
+    app.press("id:trial-Disabled")?;
+    app.press("id:trial-Copy React")?;
+    app.press("id:trial-Copy Vue")?;
+    app.press("id:trial-Copy Tailwind")?;
+    app.press("id:Close playground")?;
+    app.wait_for("id:asset-0")?;
+    app.press("id:try-asset-0")?;
+    app.press("id:trial-160")?;
+    app.press("id:trial-Insert")?;
+    assert_eq!(app.screen().count("id:Playground")?, 0);
+    app.press("id:Component playground")?;
+    app.wait_for("id:Trial stage")?;
+    app.press_key("escape")?;
+    assert_eq!(app.screen().count("id:Playground")?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn file_status_manager_and_canvas_badge() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(1440.);
+    config.viewport.height = px(1000.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press("id:Edit statuses")?;
+    app.press("id:status-up-3")?;
+    app.press("id:Apply statuses")?;
+    app.press_key("shift+s")?;
+    app.press_at("id:canvas", point(px(340.), px(220.)))?;
+    app.press("id:Ready for dev")?;
+    app.press("id:choose-status-3")?;
+    app.press("id:Confirm ready")?;
+    app.wait_for("id:canvas-status-4")?;
+    app.press("id:canvas-status-4")?;
+    app.press("id:Edit statuses")?;
+    app.press("id:status-delete-3")?;
+    app.press("id:Apply statuses")?;
+    app.wait_for("id:status-target-3")?;
+    app.press("id:status-target-3")?;
+    app.press("id:Apply statuses")?;
+    assert_eq!(app.screen().count("id:canvas-status-4")?, 0);
+    app.press_key("ctrl+z")?;
+    app.wait_for("id:canvas-status-4")?;
+    app.press_key("escape")?;
+    app.press("id:Browse statuses")?;
+    app.press("id:status-filter-2")?;
+    app.wait_for("id:focus-layer-4")?;
     Ok(())
 }

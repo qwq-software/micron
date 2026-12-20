@@ -88,8 +88,8 @@ impl Editor {
             self.set_magnification(z);
             let mut ids = ids;
             if !ids.is_empty() {
-                let active: std::collections::HashSet<_> = self.page_ids().into_iter().collect();
-                ids.retain(|id| active.contains(id));
+                self.page_index
+                    .with(|index| ids.retain(|&id| !index.branch(page, id).is_empty()));
             }
             self.select(ids);
             self.choose(0);
@@ -97,11 +97,13 @@ impl Editor {
     }
     pub fn snapshot(self) -> Document {
         Document {
+            embedded_fonts: self.embedded_fonts.get(),
             fig_source: self.fig_source.get(),
             archive_id: self.archive_id.get(),
             version: project::VERSION,
             backgrounds: self.backgrounds.get(),
             title: self.title.get(),
+            statuses: self.statuses.get(),
             collections: self.collections.get(),
             variables: self.vars.get(),
             layers: self.layers.get(),
@@ -127,6 +129,7 @@ impl Editor {
             if let Err(reason) = document::validate(&after) {
                 self.layers.set(before.layers);
                 self.order.set(before.order);
+                self.statuses.set(before.statuses);
                 self.collections.set(before.collections);
                 self.vars.set(before.variables);
                 self.backgrounds.set(before.backgrounds);
@@ -157,6 +160,7 @@ impl Editor {
     pub fn finish_resize(self, cancel: bool) {
         self.shape_preview.set(None);
         self.resize_preview.set(None);
+        self.branch_preview.set(None);
         self.multi_preview.set(None);
         self.drag.set(Default::default());
         let mut original = None;
@@ -175,6 +179,7 @@ impl Editor {
     pub fn restore(self, doc: Document) {
         self.shape_preview.set(None);
         self.resize_preview.set(None);
+        self.branch_preview.set(None);
         self.multi_preview.set(None);
         self.end_vector();
         self.ui.range.set(None);
@@ -191,9 +196,20 @@ impl Editor {
             }
             self.backgrounds.set(doc.backgrounds);
             motion::clamp_time(self);
-            self.fig_source.set(doc.fig_source.clone());
+            if !self.embedded_fonts.with(|current| {
+                current.len() == doc.embedded_fonts.len()
+                    && current
+                        .iter()
+                        .zip(&doc.embedded_fonts)
+                        .all(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            }) {
+                crate::fonts::activate(&doc.embedded_fonts);
+                self.embedded_fonts.set(doc.embedded_fonts);
+            }
+            self.fig_source.set(doc.fig_source);
             self.archive_id.set(doc.archive_id);
             self.title.set(doc.title);
+            self.statuses.set(doc.statuses);
             self.collections.set(doc.collections);
             self.vars.set(doc.variables);
             self.pages.set(doc.pages);
@@ -219,7 +235,7 @@ impl Editor {
                 doc.archive_id = current.archive_id;
             }
             for (old, now) in doc.layers.iter_mut().zip(&current.layers) {
-                if old.archive_id == 0 {
+                if old.archive_id == 0 && now.archive_id != 0 {
                     old.archive_id = now.archive_id;
                 }
             }
@@ -230,6 +246,7 @@ impl Editor {
                     }
                 }
             }
+            self.settings.chat.sync_history(&current, &doc, redo);
             to.update(|v| v.push(current));
             self.restore(doc)
         }
@@ -270,18 +287,40 @@ impl Editor {
         self.modify_indexed(ids, |_, l| f(l))
     }
     pub(crate) fn modify_indexed(self, ids: Vec<usize>, f: impl Fn(usize, &mut Layer)) {
-        let previous: Vec<_> = self.layers.with(|ls| {
-            ids.iter()
-                .map(|&i| (i, ls[i].exact(2), ls[i].exact(3)))
-                .collect()
+        self.modify_with_sources(ids, None, f);
+    }
+
+    // Resizing preserves source links. Only materialize old layers that
+    // actually feed instances instead of cloning every nested decoration.
+    pub(crate) fn resize_selection_layers(self, ids: Vec<usize>, f: impl Fn(usize, &mut Layer)) {
+        let linked = self.layers.with(|ls| {
+            ls.iter()
+                .filter_map(|l| l.master_part.or(l.source))
+                .collect::<std::collections::HashSet<_>>()
         });
-        let sources: Vec<_> = ids
-            .iter()
-            .filter_map(|&i| {
-                let l = self.get(i);
-                (l.component && !l.instance || l.parent.is_some()).then_some((i, l))
-            })
-            .collect();
+        self.modify_with_sources(ids, Some(&linked), f);
+    }
+
+    fn modify_with_sources(
+        self,
+        ids: Vec<usize>,
+        linked: Option<&std::collections::HashSet<usize>>,
+        f: impl Fn(usize, &mut Layer),
+    ) {
+        let (previous, sources) = self.layers.with(|ls| {
+            let mut previous = Vec::with_capacity(ids.len());
+            let mut sources = Vec::new();
+            for &i in &ids {
+                let l = &ls[i];
+                previous.push((i, l.exact(2), l.exact(3)));
+                if (l.component && !l.instance || l.parent.is_some())
+                    && linked.is_none_or(|set| set.contains(&i))
+                {
+                    sources.push((i, l.clone()));
+                }
+            }
+            (previous, sources)
+        });
         self.layers.update(|ls| {
             for i in ids {
                 if !ls[i].locked {
@@ -361,6 +400,7 @@ impl Editor {
         self.clipboard.update(|items| {
             let copied: std::collections::HashSet<_> = items.iter().map(|(i, _)| *i).collect();
             for (_, l) in items {
+                let l = &mut **l;
                 for field in [
                     &mut l.parent,
                     &mut l.source,
@@ -616,7 +656,7 @@ impl Editor {
             if cancel {
                 self.layers.update(|ls| ls[i] = before)
             } else {
-                let style = self.get(i).style;
+                let style = self.get(i).style.clone();
                 self.layers.update(|ls| ls[i] = before.clone());
                 self.edit(i, |l| l.style = style)
             }
@@ -624,6 +664,9 @@ impl Editor {
         }
     }
     pub fn escape(self) {
+        if self.preview.get() && self.motion.controls.dismiss() {
+            return;
+        }
         if self.multi_preview.get().is_some() {
             self.ui.cancelled.set(true);
             self.multi_preview.set(None);

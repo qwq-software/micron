@@ -1,36 +1,15 @@
 use crate::*;
 use commands::Bounds;
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Brush {
-    pub profile: usize,
-    pub color: u32,
-    pub cap: usize,
-    pub width: i32,
-    pub alpha: i32,
-}
+pub use micron_vector::brush::Brush;
+use micron_vector::brush::{brush_paths, outline};
+pub(crate) use micron_vector::hit::stroke_hit;
+use micron_vector::hit::{handles, segment_handles};
 // Pen, brush and pencil keep independent settings during a drawing session.
 const BRUSH_TOOLS: [usize; 3] = [3, 15, 10];
 pub(super) const BRUSH_DEFAULTS: [Brush; 3] =
     [Brush::new(1, 100), Brush::new(8, 78), Brush::new(3, 100)];
 fn brush_index(tool: usize) -> Option<usize> {
     BRUSH_TOOLS.iter().position(|&kind| kind == tool)
-}
-impl Brush {
-    const fn new(width: i32, alpha: i32) -> Self {
-        Self {
-            profile: 0,
-            cap: 1,
-            color: 0,
-            width,
-            alpha,
-        }
-    }
-    fn apply(self, l: &mut Layer) {
-        l.style.stroke_color = self.color;
-        l.style.stroke_alpha = self.alpha;
-        l.style.weight = self.width;
-        l.style.cap = self.cap;
-    }
 }
 type Pixel = (i32, i32);
 
@@ -109,6 +88,10 @@ impl Editor {
 
     pub(crate) fn pen_down(self, pt: Pixel) {
         let anchor = self.pen_anchor(pt);
+        // A second click on the active node edits its outgoing tangent.
+        if self.path.with(|p| p.last() == Some(&anchor)) {
+            return;
+        }
         self.path.update(|p| p.push(anchor));
         self.pen_tangents.update(|v| v.push((0, 0)));
     }
@@ -265,113 +248,6 @@ impl Editor {
             self.finish_path(false)
         }
     }
-}
-// Limit each cubic to its segment envelope. Sharp reversals cannot overshoot
-// the vector bounds, and the same handles are used for preview and export.
-fn handles(points: &[(f32, f32)], i: usize) -> [f32; 4] {
-    segment_handles(i, points.len(), |j| points[j])
-}
-fn segment_handles(i: usize, len: usize, get: impl Fn(usize) -> (f32, f32)) -> [f32; 4] {
-    let a = get(i.saturating_sub(1));
-    let b = get(i);
-    let c = get(i + 1);
-    let d = get((i + 2).min(len - 1));
-    let axis = |a: f32, b: f32, c: f32, d: f32| {
-        (
-            (b + (c - a) / 6.).clamp(b.min(c), b.max(c)),
-            (c - (d - b) / 6.).clamp(b.min(c), b.max(c)),
-        )
-    };
-    let (x, u) = axis(a.0, b.0, c.0, d.0);
-    let (y, v) = axis(a.1, b.1, c.1, d.1);
-    [x, y, u, v]
-}
-pub(crate) fn stroke_hit(l: &Layer, x: f64, y: f64, zoom: f32) -> bool {
-    let tolerance = (l.style.weight as f64 * 0.5).max(4. / zoom as f64);
-    let (w, h) = (l.exact(2), l.exact(3));
-    let (sin, cos) = (l.angle as f64).to_radians().sin_cos();
-    let (dx, dy) = (x - l.exact(0) - w / 2., y - l.exact(1) - h / 2.);
-    let x = w / 2. + (cos * dx + sin * dy) * if l.flip_x { -1. } else { 1. };
-    let y = h / 2. + (cos * dy - sin * dx) * if l.flip_y { -1. } else { 1. };
-    if l.endpoint_shapes()
-        .iter()
-        .any(|poly| micron_vector::inside(poly, (x as f32, y as f32)))
-    {
-        return true;
-    }
-    if l.style.regions.is_empty()
-        && let Some(path) = profiled_stroke(l)
-    {
-        let local = |[u, v]: [f64; 2]| (u * w / l.w as f64 - x, v * h / l.h as f64 - y);
-        let mut prev = local(path[path.len() - 1]);
-        let mut inside = false;
-        for p in path {
-            let next = local(p);
-            if distance(prev, next) <= 4. / zoom as f64 {
-                return true;
-            }
-            if (prev.1 > 0.) != (next.1 > 0.)
-                && prev.0 - prev.1 * (next.0 - prev.0) / (next.1 - prev.1) > 0.
-            {
-                inside = !inside;
-            }
-            prev = next;
-        }
-        return inside;
-    }
-    if x < -tolerance || x > w + tolerance || y < -tolerance || y > h + tolerance {
-        return false;
-    }
-    let scale = |(u, v): (f32, f32)| (u as f64 * w - x, v as f64 * h - y);
-    l.style
-        .regions
-        .iter()
-        .any(|&(a, b, _)| match (l.points.get(a), l.points.get(b)) {
-            (Some(&u), Some(&v)) => distance(scale(u), scale(v)) <= tolerance,
-            _ => false,
-        })
-        || (l.closed_outline()
-            && l.points.len() >= 3
-            && distance(scale(l.points[l.points.len() - 1]), scale(l.points[0])) <= tolerance)
-        || l.points.windows(2).enumerate().any(|(i, p)| {
-            if l.ring_break(i + 1) {
-                return false;
-            }
-            let (a, d) = (scale(p[0]), scale(p[1]));
-            if let Some(&[u, v, r, s]) = l.style.curves.as_ref().and_then(|m| m.get(&i)) {
-                cubic_hit([a, scale((u, v)), scale((r, s)), d], tolerance, 10)
-            } else {
-                distance(a, d) <= tolerance
-            }
-        })
-}
-type Point2 = (f64, f64);
-fn distance((x, y): Point2, (u, v): Point2) -> f64 {
-    let (dx, dy) = (u - x, v - y);
-    let t = (-(x * dx + y * dy) / (dx * dx + dy * dy).max(f64::EPSILON)).clamp(0., 1.);
-    (x + t * dx).hypot(y + t * dy)
-}
-// The pointer is the origin. Prune by the control hull before subdividing;
-// straight segments and distant curves require no allocation or tessellation.
-fn cubic_hit(points: [Point2; 4], tol: f64, depth: u8) -> bool {
-    if points.iter().all(|p| p.0 > tol)
-        || points.iter().all(|p| p.0 < -tol)
-        || points.iter().all(|p| p.1 > tol)
-        || points.iter().all(|p| p.1 < -tol)
-    {
-        return false;
-    }
-    let [a, b, c, d] = points;
-    let deviation = |p: Point2| distance((a.0 - p.0, a.1 - p.1), (d.0 - p.0, d.1 - p.1));
-    if depth == 0 || (deviation(b) <= tol * 0.05 && deviation(c) <= tol * 0.05) {
-        return distance(a, d) <= tol;
-    }
-    let mid = |p: Point2, q: Point2| ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5);
-    let (ab, bc, cd) = (mid(a, b), mid(b, c), mid(c, d));
-    let (left, right) = (mid(ab, bc), mid(bc, cd));
-    let center = mid(left, right);
-    cubic_hit([a, ab, left, center], tol, depth - 1)
-        || cubic_hit([center, right, cd, d], tol, depth - 1)
 }
 // Keep pointer motion independent of the committed segments and undo state.
 pub(super) fn pen_preview(ed: Editor, cursor: Signal<Option<(f32, f32)>>) -> AnyElement {
@@ -607,7 +483,16 @@ pub(super) fn outline_path(l: &Layer, z: f32) -> CanvasView {
 fn draw_path(l: &Layer, z: f32, outline: bool) -> CanvasView {
     let w = l.exact(2) as f32 * z;
     let h = l.exact(3) as f32 * z;
-    let mut pen = Painter::new().begin_path();
+    // Native canvas backings crop at their bounds, including round line
+    // caps. Enlarge the backing only, leaving layout and hit coordinates intact.
+    let pad = if outline {
+        1.
+    } else if l.stroke {
+        (l.style.stroke_width() * z * 0.5).ceil() + 1.
+    } else {
+        0.
+    };
+    let mut pen = Painter::new().translate(pad, pad).begin_path();
     if outline && let Some(rings) = &l.style.contours {
         for ring in rings {
             for (i, &[x, y]) in ring.iter().enumerate() {
@@ -618,7 +503,9 @@ fn draw_path(l: &Layer, z: f32, outline: bool) -> CanvasView {
                     pen.line_to(x, y)
                 };
             }
-            pen = pen.close_path();
+            if l.contour_closed(ring) {
+                pen = pen.close_path();
+            }
         }
     } else if l.kind == 7 && l.points.is_empty() {
         pen = pen
@@ -632,67 +519,66 @@ fn draw_path(l: &Layer, z: f32, outline: bool) -> CanvasView {
             )
             .close_path()
     } else {
-        for (n, &(x, y)) in l.points.iter().enumerate() {
-            pen = if l.ring_break(n) {
-                pen.close_path().move_to(x * w, y * h)
-            } else if n == 0 {
-                pen.move_to(x * w, y * h)
-            } else if let Some(&[a, b, c, d]) =
-                l.style.curves.as_ref().and_then(|m| m.get(&(n - 1)))
-            {
-                pen.bezier_curve_to(
-                    point(px(a * w), px(b * h)),
-                    point(px(c * w), px(d * h)),
-                    point(px(x * w), px(y * h)),
-                )
-            } else {
-                pen.line_to(x * w, y * h)
+        for path in micron_vector::path::subpaths(l, 0..l.points.len()) {
+            let (x, y) = path.first();
+            pen = pen.move_to(x * w, y * h);
+            for (_, (x, y), curve) in path.segments() {
+                pen = if let Some(&[a, b, c, d]) = curve {
+                    pen.bezier_curve_to(
+                        point(px(a * w), px(b * h)),
+                        point(px(c * w), px(d * h)),
+                        point(px(x * w), px(y * h)),
+                    )
+                } else {
+                    pen.line_to(x * w, y * h)
+                };
             }
-        }
-        if l.closed_outline() {
-            pen = pen.close_path()
+            if l.closed_outline() {
+                pen = pen.close_path();
+            }
         }
     }
     if outline {
         return canvas(pen.stroke_color(rgb(tone(INK))).line_width(1.).stroke())
-            .w_full()
-            .h_full();
+            .absolute()
+            .left(px(-pad))
+            .top(px(-pad))
+            .w(px(w + 2. * pad))
+            .h(px(h + 2. * pad));
     }
     if l.filled {
-        let start = paint::ink(l.fill, l.style.alpha);
         pen = if l.style.gradient == 0 {
-            pen.fill_color(start)
+            pen.fill_color(paint::ink(l.fill, l.style.alpha))
         } else {
             use ui::canvas::CanvasGradient;
             let mid = point(px(w / 2.), px(h / 2.));
-            let g = if l.style.gradient == 1 {
-                let (sin, cos) = (l.style.gradient_angle as f32).to_radians().sin_cos();
-                let reach = (w * cos.abs() + h * sin.abs()) * 0.5;
+            let (cos, sin, span) = l.style.gradient_axis(w, h);
+            let reach = span * 0.5;
+            let mut g = if l.style.gradient == 1 {
                 let (dx, dy) = (reach * cos, reach * sin);
                 CanvasGradient::linear(
                     point(px(w / 2. - dx), px(h / 2. - dy)),
                     point(px(w / 2. + dx), px(h / 2. + dy)),
                 )
             } else {
-                CanvasGradient::radial(mid, px(0.), mid, px(w.hypot(h) / 2.))
+                CanvasGradient::radial(mid, px(0.), mid, px(reach))
             };
-            let mut g = g.add_color_stop(percentage(0.), start);
-            let mut stops = l.style.stops.clone();
-            stops.sort_by_key(|p| p.0);
-            for (pos, color) in stops {
-                g = g.add_color_stop(
-                    percentage(pos as f32 / 100.),
-                    paint::ink(color, l.style.alpha),
-                );
+            for (pos, color) in l.style.gradient_rgba(l.fill) {
+                g = g.add_color_stop(percentage(f32::from(pos) / 100.), rgba(color));
             }
-            pen.fill_style(
-                g.add_color_stop(percentage(1.), paint::ink(l.style.end_color, l.style.alpha)),
-            )
+            pen.fill_style(g)
         }
         .fill()
     }
     if l.stroke {
         pen = pen
+            .line_join(
+                [
+                    ui::canvas::LineJoin::Round,
+                    ui::canvas::LineJoin::Miter,
+                    ui::canvas::LineJoin::Bevel,
+                ][l.style.stroke_join],
+            )
             .line_cap(
                 [
                     ui::canvas::LineCap::Butt,
@@ -701,7 +587,7 @@ fn draw_path(l: &Layer, z: f32, outline: bool) -> CanvasView {
                 ][l.style.cap],
             )
             .stroke_color(paint::ink(l.style.stroke_color, l.style.stroke_alpha))
-            .line_width(l.style.weight as f32 * z)
+            .line_width(l.style.stroke_width() * z)
             .stroke()
     }
     for marker in l.endpoint_shapes() {
@@ -718,42 +604,18 @@ fn draw_path(l: &Layer, z: f32, outline: bool) -> CanvasView {
             .fill_color(paint::ink(l.style.stroke_color, l.style.stroke_alpha))
             .fill();
     }
-    canvas(pen).w_full().h_full()
+    canvas(pen)
+        .absolute()
+        .left(px(-pad))
+        .top(px(-pad))
+        .w(px(w + 2. * pad))
+        .h(px(h + 2. * pad))
 }
-#[test]
-fn sample_thin_strokes_without_picking_their_empty_bounds() {
-    let mut line = Layer::new("Ink", 0);
-    line.w = 200;
-    line.h = 100;
-    line.style.weight = 1;
-    line.points = vec![(0., 0.), (1., 1.)];
-    assert!(stroke_hit(&line, 100., 51., 1.));
-    assert!(!stroke_hit(&line, 100., 65., 1.));
-    assert!(stroke_hit(&line, 100., 65., 0.25));
-    let points = [(0., 0.), (0.3, 1.), (0.5, 0.), (1., 1.)];
-    for i in 0..points.len() - 1 {
-        assert!(handles(&points, i).iter().all(|v| (0.0..=1.0).contains(v)));
-    }
-}
-
-#[test]
-fn sample_transformed_cubic_not_its_chord() {
-    let mut line = Layer::new("Curve", 0);
-    line.w = 200;
-    line.h = 100;
-    line.style.weight = 1;
-    line.points = vec![(0., 0.), (1., 0.)];
-    line.style.curves = Some([(0, [0., 1., 1., 1.])].into_iter().collect());
-    assert!(stroke_hit(&line, 100., 75., 1.));
-    assert!(!stroke_hit(&line, 100., 0., 1.));
-    line.angle = 90;
-    line.flip_y = true;
-    assert!(stroke_hit(&line, 125., 50., 1.));
-    assert!(!stroke_hit(&line, 75., 50., 1.));
-}
-
 // Convert one plain text run to independently editable graphemes; never consume the path.
 pub(crate) fn text_on_path(ed: Editor) {
+    place_path_text(ed, 0., false)
+}
+pub(crate) fn place_path_text(ed: Editor, offset: f64, reverse: bool) {
     use unicode_segmentation::UnicodeSegmentation;
     let ids = ed.ids();
     let [i, j] = ids.as_slice() else {
@@ -785,10 +647,13 @@ pub(crate) fn text_on_path(ed: Editor) {
         ed.notify("Select plain text and a sibling path");
         return;
     }
-    let Some(points) = boolean::baseline(&path) else {
+    let Some(mut points) = boolean::baseline(&path) else {
         ed.notify("Select text and a path");
         return;
     };
+    if reverse {
+        points.reverse()
+    }
     let mut segments = points
         .windows(2)
         .filter_map(|pair| {
@@ -801,7 +666,7 @@ pub(crate) fn text_on_path(ed: Editor) {
         .peekable();
     let mut distance = 0.;
     let mut letters = Vec::new();
-    let measure = text.measurer();
+    let measure = layout::advances(&text);
     for g in text.content.graphemes(true) {
         let width = measure(g);
         let half = width as f64 / 2.;
@@ -818,11 +683,20 @@ pub(crate) fn text_on_path(ed: Editor) {
             letter.content = g.into();
             letter.name = g.into();
             letter.style.subpixels = Default::default();
-            letter.w = width;
-            letter.h = text.leading();
+            let height = f64::from(text.leading_px());
+            let left = x + (dx * distance - dy * offset) / len - half;
+            let top = y + (dy * distance + dx * offset) / len - height / 2.;
             letter.style.sizing = [layout::Size::Hug; 2];
-            letter.x = (x + dx * distance / len - half).round() as i32;
-            letter.y = (y + dy * distance / len - letter.h as f64 / 2.).round() as i32;
+            letter.x = left.round() as i32;
+            letter.y = top.round() as i32;
+            letter.w = width.round() as i32;
+            letter.h = height.round().max(1.) as i32;
+            for (axis, value) in [left, top, f64::from(width), height]
+                .into_iter()
+                .enumerate()
+            {
+                letter.set_fraction(axis, value);
+            }
             letter.angle = dy.atan2(dx).to_degrees().round() as i32;
             if !letters.is_empty() {
                 letter.archive_id = 0;
@@ -831,7 +705,7 @@ pub(crate) fn text_on_path(ed: Editor) {
             }
             letters.push(letter);
         }
-        distance += (half + text.style.tracking as f64).max(0.);
+        distance += (half + f64::from(text.text_px(document::TextMetric::Tracking))).max(0.);
     }
     let mut doc = ed.snapshot();
     let Some(pos) = doc.order.iter().position(|&id| id == i) else {
@@ -861,139 +735,6 @@ pub fn pressure(kind: ui::PointerType, p: f32) -> f32 {
         p.clamp(0.05, 1.)
     } else {
         1.
-    }
-}
-// Bake pressure and edge texture as ordinary vector geometry. Preview and file
-// export use identical samples, with no noise regenerated during redraw.
-fn ribbon(pts: &[(i32, i32)], ps: &[f32], b: Brush) -> Option<Vec<[f64; 2]>> {
-    let n = pts.len();
-    if n < 2 || (b.profile == 0 && ps.iter().take(n).all(|&p| p == 1.)) {
-        return None;
-    }
-    // Width depends on distance along the stroke, not pointer event frequency.
-    let distance =
-        |a: (i32, i32), b: (i32, i32)| (a.0 as f64 - b.0 as f64).hypot(a.1 as f64 - b.1 as f64);
-    let mut travelled = 0.;
-    let mut last = 0;
-    let total = if matches!(b.profile, 1 | 4 | 5) {
-        pts.windows(2)
-            .map(|p| distance(p[0], p[1]))
-            .sum::<f64>()
-            .max(1.)
-    } else {
-        0.
-    };
-    let count = n.min(8192);
-    let mut ring = vec![[0.; 2]; count * 2];
-    for j in 0..count {
-        let i = j * (n - 1) / (count - 1);
-        let a = pts[i.saturating_sub(1)];
-        let c = pts[(i + 1).min(n - 1)];
-        let (dx, dy) = (c.0 as f64 - a.0 as f64, c.1 as f64 - a.1 as f64);
-        let len = dx.hypot(dy).max(1.);
-        if total > 0. {
-            while last < i {
-                travelled += distance(pts[last], pts[last + 1]);
-                last += 1;
-            }
-        }
-        let t = travelled / total.max(1.);
-        let mut r = b.width as f64 * 0.5 * ps.get(i).copied().unwrap_or(1.) as f64;
-        r *= match b.profile {
-            1 => 0.1 + 0.9 * (4. * t * (1. - t)).sqrt(),
-            4 => 0.1 + 0.9 * t,
-            5 => 1. - 0.9 * t,
-            _ => 1.,
-        };
-        for (side, index) in [(1., j), (-1., count * 2 - 1 - j)] {
-            let grain = if b.profile == 2 {
-                0.6 + 0.4 * ((index as u32).wrapping_mul(2654435761) >> 24) as f64 / 255.
-            } else {
-                1.
-            };
-            let d = side * r * grain / len;
-            ring[index] = [pts[i].0 as f64 - dy * d, pts[i].1 as f64 + dx * d];
-        }
-    }
-    Some(ring)
-}
-use micron_vector::profiled_stroke;
-
-fn brush_paths(pts: &[(i32, i32)], ps: &[f32], b: Brush) -> Option<Vec<Vec<[f64; 2]>>> {
-    if b.profile != 3 {
-        return ribbon(pts, ps, b).map(|p| vec![p]);
-    }
-    let mut paths = Vec::new();
-    let mut distance = 0.;
-    let spacing = (b.width as f64 * 0.6).max(2.);
-    for (i, pair) in pts.windows(2).enumerate() {
-        let (x, y) = (pair[0].0 as f64, pair[0].1 as f64);
-        let (dx, dy) = (pair[1].0 as f64 - x, pair[1].1 as f64 - y);
-        let len = dx.hypot(dy);
-        if len == 0. {
-            continue;
-        }
-        while distance < len {
-            if paths.len() == 2048 {
-                return Some(paths);
-            }
-            let t = distance / len;
-            let noise = ((paths.len() as u32).wrapping_mul(2654435761) >> 24) as f64 / 255.;
-            let drift = (noise - 0.5) * spacing / len;
-            let p0 = ps.get(i).copied().unwrap_or(1.) as f64;
-            let p1 = ps.get(i + 1).map_or(p0, |p| *p as f64);
-            let r = spacing * (0.14 + 0.28 * noise) * (p0 + (p1 - p0) * t);
-            paths.push(
-                (0..8)
-                    .map(|n| {
-                        let (sin, cos) = (n as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
-                        [
-                            x + dx * t - dy * drift + cos * r,
-                            y + dy * t + dx * drift + sin * r,
-                        ]
-                    })
-                    .collect(),
-            );
-            distance += spacing;
-        }
-        distance -= len;
-    }
-    (!paths.is_empty()).then_some(paths)
-}
-fn outline(l: &mut Layer, mut ring: Vec<Vec<[f64; 2]>>, b: Brush) {
-    let mut bounds = [0.; 4];
-    for axis in 0..2 {
-        let lo = ring
-            .iter()
-            .flatten()
-            .map(|p| p[axis])
-            .fold(f64::INFINITY, f64::min);
-        let hi = ring
-            .iter()
-            .flatten()
-            .map(|p| p[axis])
-            .fold(f64::NEG_INFINITY, f64::max);
-        if hi <= lo || hi - lo > 100000. {
-            return;
-        }
-        let span = (hi - lo).max(1.);
-        bounds[axis] = lo;
-        bounds[axis + 2] = span;
-        for p in ring.iter_mut().flatten() {
-            p[axis] = ((p[axis] - lo) / span).clamp(0., 1.);
-        }
-    }
-    l.kind = 3;
-    l.points.clear();
-    l.style.curves = None;
-    l.style.contours = Some(ring);
-    l.fill = b.color;
-    l.filled = true;
-    l.style.alpha = b.alpha;
-    l.stroke = false;
-    [l.x, l.y, l.w, l.h] = bounds.map(|v| v.round() as i32);
-    for (axis, v) in bounds.into_iter().enumerate() {
-        l.set_fraction(axis, v);
     }
 }
 pub fn library() -> Vec<Brush> {
@@ -1098,55 +839,8 @@ pub fn presets(ed: Editor, brush: Signal<Brush>, open: Signal<bool>) -> View {
 }
 
 #[test]
-fn pressure_and_texture_are_deterministic_bounded_vectors() {
-    let b = Brush {
-        profile: 0,
-        width: 20,
-        alpha: 88,
-        color: 0x33cc00,
-        cap: 1,
-    };
-    let pts = [(0, 0), (50, 0), (100, 0)];
+fn pressure_only_uses_pen_samples() {
     assert_eq!(pressure(ui::PointerType::Mouse, 0.5), 1.);
     assert_eq!(pressure(ui::PointerType::Pen, 0.25), 0.25);
-    assert!(ribbon(&pts, &[1.; 3], b).is_none());
-    let ring = ribbon(&pts, &[0.25, 1., 0.5], b).unwrap();
-    assert_eq!(ring[0], [0., 2.5]);
-    assert_eq!(ring[1], [50., 10.]);
-    let mut doc = commands::Document::blank();
-    let mut l = Layer::new("Ink", 0);
-    outline(&mut l, vec![ring], b);
-    assert_eq!((l.y, l.h, l.fill), (-10, 20, b.color));
-    doc.layers.push(l);
-    doc.order.push(0);
-    document::validate(&doc).unwrap();
-    let dots = brush_paths(&pts, &[], Brush { profile: 3, ..b }).unwrap();
-    assert!(dots.len() > 1 && dots.iter().all(|d| d.len() == 8));
-    for (profile, expected) in [(4, 1.9), (5, 9.1)] {
-        let points = ribbon(&[(0, 0), (10, 0), (100, 0)], &[], Brush { profile, ..b }).unwrap();
-        assert!((points[1][1] - expected).abs() < 1e-6);
-    }
-    let dry = Brush { profile: 2, ..b };
-    assert_eq!(ribbon(&pts, &[], dry), ribbon(&pts, &[], dry));
-    assert!(ribbon(&vec![(2, 4); 10000], &[], dry).unwrap().len() <= 16384);
-}
-
-#[test]
-fn tapered_hit_follows_visible_width() {
-    let mut l = Layer::new("Path", 0);
-    l.w = 200;
-    l.h = 40;
-    l.filled = false;
-    l.stroke = true;
-    l.style.weight = 30;
-    l.points = vec![(0., 0.5), (1., 0.5)];
-    l.style.width_profile = 1;
-    assert!(stroke_hit(&l, 10., 31., 1.));
-    assert!(!stroke_hit(&l, 190., 31., 1.));
-    l.style.width_reversed = true;
-    assert!(stroke_hit(&l, 190., 31., 1.));
-    l.style.width_profile = 6;
-    l.style.width_points = [(5000, 400)].into();
-    assert!(stroke_hit(&l, 100., 75., 1.));
-    assert!(!stroke_hit(&l, 100., 90., 1.));
+    assert_eq!(pressure(ui::PointerType::Pen, f32::NAN), 1.);
 }

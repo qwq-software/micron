@@ -116,14 +116,28 @@ impl Vector {
         l.stroke = p.stroke().is_some();
         let mut weight = 0.;
         if let Some(stroke) = p.stroke() {
-            if stroke.dasharray().is_some() {
-                return None;
-            }
             let (sx, sy) = p.abs_transform().get_scale();
             if (sx - sy).abs() > 0.001 {
                 return None;
             }
             weight = stroke.width().get() * sx;
+            if let Some(dashes) = stroke.dasharray() {
+                if stroke.dashoffset() != 0. || dashes.len() > 64 {
+                    return None;
+                }
+                let mut pattern = Vec::with_capacity(dashes.len());
+                for &dash in dashes {
+                    let length = dash * sx;
+                    if (length - length.round()).abs() > 0.001 {
+                        return None;
+                    }
+                    pattern.push(length.round() as i32);
+                }
+                if !Layer::valid_dash(&pattern) {
+                    return None;
+                }
+                l.style.stroke_dash = Some(pattern);
+            }
             l.style.stroke_color = solid(stroke.paint())?;
             l.style.stroke_alpha = (stroke.opacity().get() * 100.).round() as i32;
             l.style.stroke_position = 1;
@@ -169,16 +183,18 @@ impl Vector {
                 PathSegment::Close => {
                     closed = true;
                     if !l.filled && l.points.first() != l.points.last() {
-                        l.points.push(*l.points.first()?);
+                        let first = *l.points.first()?;
+                        l.points.push(first);
                     }
                     continue;
                 }
             };
             if let Some(ctrl) = controls {
+                let index = l.points.len().checked_sub(1)?;
                 l.style
                     .curves
                     .get_or_insert_with(Default::default)
-                    .insert(l.points.len().checked_sub(1)?, ctrl);
+                    .insert(index, ctrl);
             }
             l.points.push(end);
         }
@@ -210,7 +226,13 @@ impl Vector {
                 l.w = ((w * sx).round() as i32).max(1);
                 l.h = ((h * sy).round() as i32).max(1);
                 if l.stroke {
-                    l.style.weight = (weight * sx.min(sy)).round().clamp(1., 200.) as i32;
+                    let scale = sx.min(sy);
+                    l.style.set_stroke_width(weight * scale);
+                    if let Some(pattern) = &mut l.style.stroke_dash {
+                        for length in pattern {
+                            *length = (*length as f32 * scale).round().clamp(1., 10000.) as i32;
+                        }
+                    }
                 }
                 if l.kind == 4 {
                     l.font_size = (l.font_size as f32 * sy).round().clamp(1., 512.) as i32;
@@ -222,6 +244,10 @@ impl Vector {
                     let (sin, cos) = (l.style.gradient_angle as f32).to_radians().sin_cos();
                     l.style.gradient_angle =
                         ((sin * sx).atan2(cos * sy).to_degrees().round() as i32).rem_euclid(360);
+                    let angle = l.style.gradient_angle;
+                    if let Some(space) = &mut l.style.gradient_space {
+                        space.initial_angle = angle;
+                    }
                 }
                 self.motion.apply(&mut l, [sx, sy], budget)?;
                 Ok(l)

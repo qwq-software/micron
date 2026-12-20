@@ -2,15 +2,33 @@ use super::*;
 
 pub(crate) fn field() -> View {
     row()
-        .h(px(24.))
-        .rounded(px(5.))
-        .bg(rgb(tone(GRAY)))
+        .h(px(theme::CONTROL))
+        .rounded(px(theme::RADIUS))
+        .bg(rgb(tone(theme::FIELD)))
         .border_1()
-        .border_color(rgb(tone(GRAY)))
-        .focus_within(|s| s.border_color(rgb(BLUE)))
-        .hover(|s| s.border_color(rgb(tone(LINE))))
+        .border_color(rgb(tone(theme::FIELD)))
+        .hover(|s| s.bg(rgb(tone(theme::FIELD_HOVER))))
+        .focus_within(|s| s.border_color(rgb(theme::focus())).bg(rgb(tone(PAPER))))
         .px(px(7.))
         .gap(px(7.))
+}
+fn text_metric(id: &str) -> Option<document::TextMetric> {
+    use document::TextMetric::*;
+    Some(match id {
+        "Font size" => Size,
+        "Letter spacing" => Tracking,
+        "Line height" => Line,
+        "Paragraph spacing" => Paragraph,
+        "First line indent" => Indent,
+        _ => return None,
+    })
+}
+fn displayed_metric(l: &Layer, metric: document::TextMetric) -> f32 {
+    if metric == document::TextMetric::Line {
+        l.leading_px()
+    } else {
+        l.text_px(metric)
+    }
 }
 pub(crate) fn number(
     ed: Editor,
@@ -21,7 +39,14 @@ pub(crate) fn number(
     write: impl Fn(&mut Layer, i32) + Copy + 'static,
 ) -> View {
     decimal_field(ed, i, id, symbol, read, move |l, raw| {
+        if let Some(metric) = text_metric(id) {
+            l.set_text_px(metric, raw as f32);
+            return;
+        }
         write(l, raw.round() as i32);
+        if id == "Stroke weight" && raw > 0. {
+            l.style.set_stroke_width(raw as f32);
+        }
         if let Some(a) = numeric::axis(id) {
             l.set_fraction(a, raw);
         }
@@ -77,7 +102,10 @@ pub(super) fn decimal_field(
         if invalid.get() {
             return tr("Invalid").to_owned();
         }
-        if id == "Line height" && ed.motion.mode.get() == 0 && ed.get(i).style.line_height == 0 {
+        if id == "Line height"
+            && ed.motion.mode.get() == 0
+            && ed.get(i).text_px(document::TextMetric::Line) == 0.
+        {
             return tr("Auto").to_owned();
         }
         if id == "Gap" && ed.get(i).auto_gap() {
@@ -89,6 +117,10 @@ pub(super) fn decimal_field(
         if bulk
             && ed.others.with(|v| {
                 v.iter().any(|&j| {
+                    if let Some(metric) = text_metric(id) {
+                        return displayed_metric(&ed.get(j), metric)
+                            != displayed_metric(&ed.get(i), metric);
+                    }
                     numeric::axis(id).map_or_else(
                         || read(&ed.get(j)) != read(&ed.get(i)),
                         |a| ed.get(j).exact(a) != ed.get(i).exact(a),
@@ -103,6 +135,12 @@ pub(super) fn decimal_field(
             && !ed.motion.sampling()
         {
             return numeric::thousandths(ed.display_axis(i, a) - ed.axis_origin(i, a)).to_string();
+        }
+        if let Some(metric) = text_metric(id) {
+            return displayed_metric(&ed.get(i), metric).to_string();
+        }
+        if id == "Stroke weight" && !ed.motion.sampling() {
+            return ed.get(i).style.stroke_width().to_string();
         }
         if id == "Miter angle" {
             return format!("{}°", f64::from(read(&ed.get(i))) / 100.);
@@ -149,8 +187,8 @@ pub(super) fn decimal_field(
         if id == "Line height" && (s.trim().eq_ignore_ascii_case("auto") || s.trim() == tr("Auto"))
         {
             invalid.set(false);
-            if ed.get(i).style.line_height != 0 {
-                ed.edit(i, |l| l.style.line_height = 0)
+            if ed.get(i).text_px(document::TextMetric::Line) != 0. {
+                ed.edit(i, |l| l.set_text_px(document::TextMetric::Line, 0.))
             }
             return;
         }
@@ -284,6 +322,9 @@ pub(super) fn decimal_field(
     } else if matches!(
         id,
         "Font weight"
+            | "Crop X"
+            | "Crop Y"
+            | "Crop zoom"
             | "Shadow X"
             | "Shadow Y"
             | "Blur"
@@ -293,6 +334,8 @@ pub(super) fn decimal_field(
             | "Layer offset y"
             | "Layer blur"
             | "Layer alpha"
+            | "Gradient angle"
+            | "Stop position"
     ) {
         field().flex_1()
     } else {
@@ -324,7 +367,7 @@ pub(super) fn decimal_field(
         ))
     } else {
         handle = handle.child(label(symbol).text_color(rgb(tone(
-            if id == "Width" || id == "Height" {
+            if matches!(id, "Width" | "Height" | "Crop X" | "Crop Y") {
                 MUTED
             } else {
                 INK
@@ -333,7 +376,13 @@ pub(super) fn decimal_field(
     }
     let start = signal(None::<(f32, f64)>);
     v = v
-        .border_color(move || rgb(tone(if invalid.get() { 0xe13b36 } else { GRAY })))
+        .border_color(move || {
+            rgb(tone(if invalid.get() {
+                0xe13b36
+            } else {
+                theme::FIELD
+            }))
+        })
         .child(handle.on_touch(move |e: &ui::TouchEvent| {
             use ui::TouchPhase;
             if e.phase == TouchPhase::Cancel {
@@ -353,6 +402,12 @@ pub(super) fn decimal_field(
                 }
                 let base = numeric::axis(id).map_or_else(
                     || {
+                        if let Some(metric) = text_metric(id) {
+                            return f64::from(displayed_metric(&l, metric));
+                        }
+                        if id == "Stroke weight" && !ed.motion.sampling() {
+                            return f64::from(l.style.stroke_width());
+                        }
                         if id == "Miter angle" {
                             read(&l) as f64 / 100.
                         } else {
@@ -388,7 +443,6 @@ pub(super) fn decimal_field(
     let field = v
         .child(
             input()
-                .text_color(rgb(tone(INK)))
                 .flex_1()
                 .h(px(22.))
                 .p(px(0.))
@@ -444,7 +498,7 @@ pub(super) fn decimal_field(
                     position::common_sizing(ed, layout::Size::Hug)
                         || position::common_sizing(ed, layout::Size::Fill)
                 },
-                move || axis_button(ed, i, usize::from(id == "Height"), false),
+                move || position::sizing_button(ed, i, usize::from(id == "Height")),
             ))
         });
     if ed.motion.active() {
@@ -465,7 +519,7 @@ pub(super) fn decimal_field(
         return row()
             .rounded(px(5.))
             .overflow_hidden()
-            .bg(rgb(tone(GRAY)))
+            .bg(rgb(tone(theme::FIELD)))
             .w(move || {
                 px(ed.column()
                     - if id == "Trim start" {

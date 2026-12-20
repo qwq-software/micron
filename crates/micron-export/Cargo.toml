@@ -7,12 +7,15 @@ publish.workspace = true
 [dependencies]
 markdown = "1"
 unicode-width = "0.2"
-micron-html = { path = "../micron-html" }
+micron-html.workspace = true
 micron-document.workspace = true
+micron-vector.workspace = true
 image.workspace = true
 jpeg-encoder = "0.6"
-miniz_oxide = "0.8"
-moxcms = { version = "0.8", default-features = false }
-pdf-writer = "0.12"
-resvg = { version = "0.48.1", default-features = false, features = ["text", "raster-images"] }
-svg2pdf = { version = "0.13", default-features = false, features = ["filters"] }
+miniz_oxide.workspace = true
+moxcms.workspace = true
+pdf-writer.workspace = true
+resvg.workspace = true
+svg2pdf.workspace = true
+serde_json.workspace = true
+zip.workspace = true

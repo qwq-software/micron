@@ -19,7 +19,7 @@ fn stack_hits(
         }
         let inside = gestures::drop_hit(l, x, y);
         blocked[i] = l.clip && !visibility.ignore_clips && !inside;
-        let hit = if !l.filled && !l.points.is_empty() {
+        let hit = if !l.filled && l.has_vector_path() {
             drawing::stroke_hit(l, x, y, zoom)
         } else {
             inside
@@ -125,7 +125,7 @@ fn sub(ed: Editor, name: &str) -> View {
                     let layer = ed.get(i);
                     let symbol = sidebar::stack_icon(&layer);
                     let locked = layer.locked || ed.ancestors_match(i, |_, l| l.locked);
-                    (layer.name, ed.contains(i), symbol, locked)
+                    (layer.name.clone(), ed.contains(i), symbol, locked)
                 } else {
                     (
                         ed.pages.with(|p| p[i].clone()),
@@ -219,7 +219,7 @@ pub(crate) fn run(ed: Editor, s: &'static str) {
         "Copy as SVG" => export::copy(ed),
         "Copy as CSS" => menu::copy_css(ed),
         "Duplicate" => ed.paste(true),
-        "Rename" => ed.renaming.set(ed.selected.get()),
+        "Rename" => menu::rename::start(ed),
         "Group selection" => ed.group(true),
         "Ungroup" => ed.group(false),
         "Frame selection" => ed.wrap_frame(false),
@@ -249,8 +249,7 @@ pub(crate) fn run(ed: Editor, s: &'static str) {
         "Convert to frame" => ed.mutate(|l| {
             if l.kind == 5 {
                 l.kind = 1;
-                l.ready_for_dev = false;
-                l.dev_updates.clear();
+                l.clear_status();
                 l.clip = true;
             }
         }),
@@ -479,7 +478,12 @@ pub fn menu(ed: Editor) -> View {
                 .child(divider().bg(rgb(0x404040)));
         }
         let show = move |py: f32| open.set((if key == ">" { s } else { "" }, py - 20.));
-        chrome::entry(s)
+        let title = if s == "Rename" && !ed.others.with(Vec::is_empty) {
+            "Rename layers"
+        } else {
+            s
+        };
+        chrome::entry(title)
             .test_id(&format!("context-{s}"))
             .bg(move || {
                 rgb(if open.get().0 == s {

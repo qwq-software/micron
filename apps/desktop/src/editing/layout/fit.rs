@@ -34,13 +34,16 @@ pub(crate) fn view_bounds(
 }
 
 pub(crate) fn world_edges(l: &Layer) -> [f64; 4] {
-    let (s, c) = match l.angle.rem_euclid(180) {
+    frame_edges(std::array::from_fn(|a| l.exact(a)), l.angle)
+}
+
+pub(crate) fn frame_edges([x, y, w, h]: [f64; 4], angle: i32) -> [f64; 4] {
+    let (s, c) = match angle.rem_euclid(180) {
         0 => (0., 1.),
         90 => (1., 0.),
         a => (a as f64).to_radians().sin_cos(),
     };
-    let (w, h) = (l.exact(2), l.exact(3));
-    let (x, y) = (l.exact(0), l.exact(1));
+
     let dx = (w * c.abs() + h * s.abs() - w) / 2.;
     let dy = (w * s.abs() + h * c.abs() - h) / 2.;
     [x - dx, y - dy, x + w + dx, y + h + dy]

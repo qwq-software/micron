@@ -4,6 +4,7 @@ mod pdf;
 mod raster;
 pub mod shape;
 pub mod sheets;
+pub mod tokens;
 pub use effects::grain_seed;
 pub use raster::{Profile, png};
 use resvg::{tiny_skia, usvg};

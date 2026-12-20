@@ -79,8 +79,9 @@ pub(super) fn read(n: &V, l: &mut Layer, ids: &HashMap<Id, usize>) {
                 .clamp(1., 10000.) as u16
         });
         let overlay = nav == "OVERLAY";
+        let current = l.target;
         if let Some(r) = &mut l.interaction {
-            if l.target == Some(target) && r.smart_ms == smart_ms && r.overlay == overlay {
+            if current == Some(target) && r.smart_ms == smart_ms && r.overlay == overlay {
                 r.events.insert(trigger);
             }
         } else {

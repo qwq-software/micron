@@ -1,7 +1,7 @@
 use super::*;
 pub(super) fn exposure_editor(ed: Editor, i: usize, is_text: bool) -> View {
     let open = signal(false);
-    let spec = move || ed.get(i).style.exposure.unwrap_or_default();
+    let spec = move || ed.get(i).style.exposure.clone().unwrap_or_default();
     let flag = move |name, field: fn(&mut document::Exposure) -> &mut bool| {
         toggle(
             name,
@@ -113,6 +113,7 @@ pub(super) fn typography(ed: Editor, i: usize) -> View {
         view()
             .gap(px(10.))
             .child(dropdown(ed, i, "Font family", Layer::family))
+            .child(font_panel::advanced(ed, i))
             .child(
                 row()
                     .gap(px(8.))
@@ -213,7 +214,11 @@ pub(crate) fn font_menu(ed: Editor) -> View {
         !ids.is_empty()
             && ids.iter().all(|&i| {
                 let l = ed.get(i);
-                value(n) == if weight { l.weight() } else { l.font_size }
+                if weight {
+                    value(n) == l.weight()
+                } else {
+                    value(n) as f32 == l.font_px()
+                }
             })
     });
     menu::choices(ed, entries, selected, move |n| {
@@ -221,7 +226,7 @@ pub(crate) fn font_menu(ed: Editor) -> View {
             if weight {
                 l.set_weight(value(n))
             } else {
-                l.font_size = value(n)
+                l.set_font_px(value(n) as f32)
             }
         })
     })
@@ -300,6 +305,7 @@ pub(super) fn draw_typography(ed: Editor, i: usize) -> View {
         view()
             .gap(px(8.))
             .child(dropdown(ed, i, "Font family", Layer::family))
+            .child(font_panel::advanced(ed, i))
             .child(
                 pair()
                     .child(

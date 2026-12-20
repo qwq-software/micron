@@ -51,15 +51,39 @@ pub(super) fn read(n: &V, l: &mut Layer, blobs: &[Vec<u8>]) -> Result<()> {
         };
         edges.push([end()?, end()?]);
     }
-    for _ in 0..nr {
+    // FIG can reuse the same edges in several loops. Walking the network
+    // once loses their multiplicity, so resolve odd winding before tracing.
+    let odd = field(n, "fillGeometry")
+        .as_array()
+        .is_some_and(|g| !g.is_empty() && g.iter().all(|v| str_at(v, "windingRule") == "ODD"));
+    let mut parity = vec![0; if odd { ns } else { 0 }];
+    let mut any_boundary = false;
+    for region in 1..=nr {
+        let mut boundary = 0usize;
         word(&mut input)?;
         for _ in 0..word(&mut input)? {
             for _ in 0..word(&mut input)? {
-                if word(&mut input)? as usize >= ns {
+                let edge = word(&mut input)? as usize;
+                if edge >= ns {
                     return Err(INVALID);
+                }
+                if odd {
+                    if parity[edge] == region {
+                        parity[edge] = 0;
+                        boundary -= 1;
+                    } else {
+                        parity[edge] = region;
+                        boundary += 1;
+                    }
                 }
             }
         }
+        // Each region is filled independently. Preserve the stroke skeleton.
+        any_boundary |= boundary > 0;
+    }
+    if odd && nr > 0 && !any_boundary {
+        l.filled = false;
+        l.style.paints.retain(|p| p.kind != 0);
     }
     if !input.is_empty() {
         return Err(INVALID);
@@ -104,7 +128,17 @@ pub(super) fn read(n: &V, l: &mut Layer, blobs: &[Vec<u8>]) -> Result<()> {
             }
         }
     }
-    let unit = |(x, y): (f32, f32)| (x.clamp(0., 1.), y.clamp(0., 1.));
+    // Tiny and degenerate networks occupy only part of the minimum layer
+    // box. In particular, keep a zero-height dashed line on its centerline.
+    let raw = field(n, "size");
+    let sx = num(raw, "x", 1.).clamp(0., 1.);
+    let sy = num(raw, "y", 1.).clamp(0., 1.);
+    let unit = |(x, y): (f32, f32)| {
+        (
+            x.clamp(0., 1.) * sx + (1. - sx) * 0.5,
+            y.clamp(0., 1.) * sy + (1. - sy) * 0.5,
+        )
+    };
     if paths.is_empty() {
         l.points = vertices.into_iter().map(unit).collect()
     } else if paths.len() == 1 {
@@ -148,8 +182,8 @@ pub(super) fn read(n: &V, l: &mut Layer, blobs: &[Vec<u8>]) -> Result<()> {
                 }
                 ring.push(point(q));
             }
-            if ring.len() == 2 {
-                ring.push(ring[0])
+            if ring.first() != ring.last() {
+                l.style.explicit_contours = true;
             }
             rings.push(ring);
         }
@@ -223,7 +257,7 @@ pub(super) fn encode(l: &Layer, ends: [u32; 2]) -> Result<Vec<u8>> {
                     .iter()
                     .map(|&[x, y]| (x as f32, y as f32))
                     .collect::<Vec<_>>(),
-                true,
+                l.contour_closed(ring),
             )?;
         }
     } else {
@@ -247,4 +281,38 @@ pub(super) fn encode(l: &Layer, ends: [u32; 2]) -> Result<Vec<u8>> {
         }
     }
     Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
+}
+
+#[test]
+fn repeated_odd_loops_cancel_fill_but_not_stroke() {
+    use super::write::obj;
+    for (rule, repeats, filled) in [
+        ("ODD", 1, true),
+        ("ODD", 2, false),
+        ("ODD", 3, true),
+        ("NONZERO", 2, true),
+    ] {
+        let mut l = Layer::new("outline", 0);
+        l.kind = 3;
+        l.filled = true;
+        l.stroke = true;
+        l.points = vec![(0., 0.), (1., 0.), (1., 1.), (0., 1.), (0., 0.)];
+        let mut blob = encode(&l, [0; 2]).unwrap();
+        let offset = blob.len() - 24;
+        blob[offset..offset + 4].copy_from_slice(&u32::to_le_bytes(repeats));
+        for _ in 1..repeats {
+            blob.extend([4u32, 3, 2, 1, 0].into_iter().flat_map(u32::to_le_bytes));
+        }
+        let n = obj([
+            (
+                "fillGeometry",
+                V::Array(vec![obj([("windingRule", V::Enum(rule))])]),
+            ),
+            ("vectorData", obj([("vectorNetworkBlob", V::Uint(0))])),
+        ]);
+        l.points.clear();
+        read(&n, &mut l, &[blob]).unwrap();
+        assert_eq!(l.filled, filled);
+        assert!(l.stroke && l.closed_outline());
+    }
 }

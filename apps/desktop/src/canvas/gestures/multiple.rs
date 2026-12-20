@@ -20,7 +20,7 @@ pub(crate) fn transformed(l: &Layer, from: Bounds, to: Bounds, axis: usize) -> f
 
 fn commit(ed: Editor, from: Bounds, to: Bounds) {
     let ids = ed.branch_of(ed.movable_selection());
-    ed.modify_indexed(ids, |_, l| {
+    ed.resize_selection_layers(ids, |_, l| {
         let values: [f64; 4] = std::array::from_fn(|a| transformed(l, from, to, a));
         l.translate_precise(values[0] - l.exact(0), values[1] - l.exact(1));
         for a in 0..2 {

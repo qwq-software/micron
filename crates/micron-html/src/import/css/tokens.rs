@@ -59,6 +59,7 @@ impl Tokens {
                 }
             }
             self.values.push(document::Variable {
+                formula: None,
                 id,
                 name,
                 collection: "CSS".into(),

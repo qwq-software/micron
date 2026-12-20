@@ -11,24 +11,32 @@ pub(super) fn theme_action(ed: Editor, mode: &'static str, title: &'static str) 
 fn theme(ed: Editor, mode: &str) {
     let Some(selected) = active(ed) else { return };
     let vars = ed.vars.get();
-    let mut changes = vec![];
-    for i in ed.order.get() {
-        let l = ed.get(i);
-        let Some(id) = l.bindings.get("Fill") else {
-            continue;
-        };
-        let Some(old) = vars
-            .iter()
-            .find(|v| v.id == *id && v.collection == selected)
-        else {
-            continue;
-        };
-        if let Some(v) = vars.iter().find(|v| {
-            v.collection == old.collection && v.group == mode && v.name == old.name && v.id != *id
-        }) {
-            changes.push((i, v))
+    // Build the two lookups once. Keep the first match for duplicate names.
+    use std::collections::HashMap;
+    let mut sources = HashMap::new();
+    let mut targets = HashMap::new();
+    for var in vars
+        .iter()
+        .filter(|v| v.collection == selected && v.property() == "Fill")
+    {
+        sources.insert(var.id, var.name.as_str());
+        if var.group == mode {
+            targets.entry(var.name.as_str()).or_insert(var);
         }
     }
+    let changes = ed.layers.with(|ls| {
+        ed.order.with(|order| {
+            order
+                .iter()
+                .filter_map(|&i| {
+                    let id = ls.get(i)?.bindings.get("Fill")?;
+                    let name = sources.get(id)?;
+                    let target = *targets.get(*name)?;
+                    (target.id != *id).then_some((i, target))
+                })
+                .collect::<Vec<_>>()
+        })
+    });
     if changes.is_empty() {
         return;
     }

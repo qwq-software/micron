@@ -10,7 +10,7 @@ mod modes;
 pub(crate) use modes::activate;
 use modes::{modes_bar, selection_modes, theme_action};
 
-const GROUPS: [&str; 10] = [
+const GROUPS: [&str; 12] = [
     "All",
     "Radius",
     "Stroke",
@@ -21,6 +21,8 @@ const GROUPS: [&str; 10] = [
     "Line Height",
     "Dark",
     "Light",
+    "Duration",
+    "Easing",
 ];
 #[cfg(test)]
 pub fn defaults() -> Vec<Variable> {
@@ -28,6 +30,7 @@ pub fn defaults() -> Vec<Variable> {
         .into_iter()
         .enumerate()
         .map(|(id, value)| Variable {
+            formula: None,
             collection: "Collection 1".into(),
             id: id as u64,
             group: "Radius".into(),
@@ -162,7 +165,9 @@ fn insert(ed: Editor, filter: Filter, color: Option<&str>, custom: Option<&str>)
             n += 1;
             name = format!("Variable {n}");
         }
-        let initial = if matches!(group, "Dark" | "Light") {
+        let initial = if group == "Easing" {
+            "ease"
+        } else if matches!(group, "Dark" | "Light") {
             color.unwrap_or("FFFFFF")
         } else {
             "0"
@@ -176,6 +181,7 @@ fn insert(ed: Editor, filter: Filter, color: Option<&str>, custom: Option<&str>)
         vs.insert(
             0,
             Variable {
+                formula: None,
                 collection,
                 modes,
                 alias: None,
@@ -231,10 +237,7 @@ pub(crate) trait VariableBinding {
 }
 impl VariableBinding for Variable {
     fn write(&self, l: &mut Layer, mode: Option<&str>) {
-        // Inactive mode values include the resolved alias chain for that mode.
-        let value = mode
-            .and_then(|key| self.modes.as_ref()?.other.get(key))
-            .map_or(self.value.as_str(), |(v, _)| v.as_str());
+        let value = self.value_in_mode(mode);
         let n = value.parse::<i32>().unwrap_or_default().clamp(0, 10000);
         match self.property() {
             "Fill" => {
@@ -348,6 +351,10 @@ fn apply(ed: Editor, v: &Variable) {
     }
     let modes = selection_modes_by_id(ed, &ids);
     ed.modify_indexed(ids, |i, l| {
+        if matches!(v.property(), "Duration" | "Easing") {
+            let r = l.interaction.get_or_insert_with(Default::default);
+            r.smart_ms.get_or_insert(300);
+        }
         if v.property() == "Space" {
             l.style.distribute = false;
         }
@@ -367,7 +374,7 @@ fn propagate(ed: Editor, old: &[Variable], vars: Vec<Variable>) {
     let changed: std::collections::HashMap<_, _> = old
         .iter()
         .zip(&vars)
-        .filter(|(a, b)| a.value != b.value)
+        .filter(|(a, b)| a.value != b.value || a.modes != b.modes)
         .map(|(_, v)| (v.id, v))
         .collect();
     let mut affected = false;
@@ -404,6 +411,10 @@ fn propagate(ed: Editor, old: &[Variable], vars: Vec<Variable>) {
 pub(crate) fn detach_changes(l: &mut Layer, before: &Layer) {
     let weight = l.weight();
     let height = l.exact(3);
+    if l.bindings.is_empty() {
+        return;
+    }
+    let l = &mut **l;
     l.bindings.retain(|key, id| {
         before.bindings.get(key) != Some(id)
             || match key.as_str() {
@@ -419,6 +430,10 @@ pub(crate) fn detach_changes(l: &mut Layer, before: &Layer) {
                 "Font Size" => before.font_size == l.font_size,
                 "Stroke" => (before.stroke, before.style.weight) == (l.stroke, l.style.weight),
                 "Line Height" => before.style.line_height == l.style.line_height,
+                "Duration" | "Easing" => {
+                    l.interaction.as_ref().and_then(|r| r.smart_ms)
+                        == before.interaction.as_ref().and_then(|r| r.smart_ms)
+                }
                 "Space" => before.gap == l.gap && !l.style.distribute,
                 _ => false,
             }
@@ -426,16 +441,28 @@ pub(crate) fn detach_changes(l: &mut Layer, before: &Layer) {
 }
 // Direct edits override only the corresponding bound property.
 pub(crate) trait LayerBindings {
-    fn override_fields(&mut self, change: impl FnOnce(&mut Layer));
+    fn override_fields(&mut self, change: impl FnOnce(&mut Layer)) {
+        self.override_with_runs(None, change);
+    }
+    fn override_with_runs(
+        &mut self,
+        runs: Option<Vec<document::Run>>,
+        change: impl FnOnce(&mut Layer),
+    );
 }
 impl LayerBindings for Layer {
-    fn override_fields(&mut self, change: impl FnOnce(&mut Layer)) {
+    fn override_with_runs(
+        &mut self,
+        runs: Option<Vec<document::Run>>,
+        change: impl FnOnce(&mut Layer),
+    ) {
         let old = (!self.bindings.is_empty()
             || self.source.is_some()
             || self.master_part.is_some()
             || self.library_link.is_some())
         .then(|| self.clone());
-        let previous_content = (!self.style.runs.is_empty()).then(|| self.content.clone());
+        let previous_content =
+            (runs.is_none() && !self.style.runs.is_empty()).then(|| self.content.clone());
         // A free path edit breaks the parametric relationship. Never regenerate
         // an edited outline from stale polygon or arc settings.
         let primitive = (self.style.radial.is_some() || self.style.arc.is_some()).then(|| {
@@ -457,8 +484,11 @@ impl LayerBindings for Layer {
             self.kind = 3;
             self.radius = 0;
         }
-        if let Some(previous_content) = previous_content {
-            advanced::adjust_runs(&mut self.style.runs, &previous_content, &self.content)
+        if let Some(runs) = runs {
+            self.style.runs = runs;
+        } else if let Some(previous_content) = previous_content {
+            let data = &mut **self;
+            advanced::adjust_runs(&mut data.style.runs, &previous_content, &data.content)
         }
         if let Some(old) = &old {
             detach_changes(self, old)

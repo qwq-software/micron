@@ -145,20 +145,8 @@ impl Images {
                     ])
                 })
                 .collect();
-            let (sin, cos) = (s.gradient_angle as f32).to_radians().sin_cos();
             let (w, h) = (l.exact(2) as f32, l.exact(3) as f32);
-            let span = if s.gradient == 1 {
-                w * cos.abs() + h * sin.abs()
-            } else {
-                w.hypot(h)
-            };
-            let (a, b, c, d) = (
-                cos * w / span,
-                sin * h / span,
-                -sin * w / span,
-                cos * h / span,
-            );
-            let transform = matrix([a, b, (1. - a - b) / 2., c, d, (1. - c - d) / 2.]);
+            let transform = matrix(s.gradient_matrix(w, h));
             fills.push(obj([
                 ("type", Enum(kind)),
                 ("stops", V::Array(stops)),
@@ -184,7 +172,7 @@ impl Images {
         }
         n.insert("fillPaints", V::Array(fills));
         n.insert("strokePaints", V::Array(strokes));
-        n.insert("strokeWeight", Float(s.weight as f32));
+        n.insert("strokeWeight", Float(s.stroke_width()));
         n.insert("strokeAlign", Enum(POSITIONS[s.stroke_position]));
         n.insert("strokeJoin", Enum(JOINS[s.stroke_join]));
         let mut effects = vec![];
@@ -228,9 +216,8 @@ impl Images {
 
 pub(super) struct Assets<'a> {
     files: HashMap<&'a str, &'a [u8]>,
-    decoded: HashMap<String, Bitmap>,
+    decoded: micron_document::bitmaps::BitmapCache<[u8; 20], { 256 << 20 }>,
     movies: HashMap<String, std::sync::Arc<[u8]>>,
-    pixels: usize,
 }
 impl<'a> Assets<'a> {
     pub(super) fn new(files: &'a [(String, Vec<u8>)]) -> Self {
@@ -239,31 +226,23 @@ impl<'a> Assets<'a> {
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.as_slice()))
                 .collect(),
-            decoded: HashMap::new(),
+            decoded: Default::default(),
             movies: HashMap::new(),
-            pixels: 0,
         }
     }
     fn image(&mut self, p: &V) -> Result<Bitmap> {
         let V::Bytes(hash) = field(field(p, "image"), "hash") else {
             return Err(INVALID);
         };
-        if hash.len() != 20 {
-            return Err(INVALID);
-        }
-        let key = hex(hash);
-        if let Some(b) = self.decoded.get(&key) {
-            return Ok(b.clone());
-        }
-        let b = Bitmap::load(self.files.get(key.as_str()).ok_or(INVALID)?)?;
-        self.pixels += b.pixels.len();
-        if self.pixels > 256 << 20 {
-            return Err("FIG document too complex");
-        }
-        self.decoded.insert(key, b.clone());
-        Ok(b)
+        let key: [u8; 20] = hash.as_slice().try_into().map_err(|_| INVALID)?;
+        let files = &self.files;
+        self.decoded
+            .get_or_decode(key, "FIG document too complex", |budget| {
+                budget.load(files.get(hex(&key).as_str()).ok_or(INVALID)?)
+            })
     }
-    pub(super) fn apply(&mut self, n: &V, l: &mut Layer) -> Result<()> {
+    pub(super) fn apply(&mut self, n: &V, layer: &mut Layer) -> Result<()> {
+        let l = &mut **layer;
         let s = &mut l.style;
         let blend = str_at(n, "blendMode");
         if !matches!(blend, "" | "PASS_THROUGH") {
@@ -324,7 +303,7 @@ impl<'a> Assets<'a> {
                 l.stroke = visible;
                 s.stroke_color = color(c)?;
                 s.stroke_alpha = (opacity * num(c, "a", 1.) * 100.).round() as i32;
-                s.weight = (num(n, "strokeWeight", 1.).round() as i32).clamp(1, 200);
+                s.set_stroke_width(num(n, "strokeWeight", 1.));
                 s.stroke_position = POSITIONS
                     .iter()
                     .position(|&x| x == str_at(n, "strokeAlign"))
@@ -374,45 +353,48 @@ impl<'a> Assets<'a> {
                 }
                 "GRADIENT_LINEAR" | "GRADIENT_RADIAL" => {
                     let stops = field(p, "stops").as_array().ok_or(INVALID)?;
-                    let [first, middle @ .., last] = stops.as_slice() else {
-                        return Err(INVALID);
-                    };
-                    if middle.len() > 32 {
+                    if !(2..=34).contains(&stops.len()) {
                         return Err(UNSUPPORTED);
                     }
-                    let alpha = num(field(first, "color"), "a", 1.);
-                    if stops
+                    let stops = stops
                         .iter()
-                        .any(|v| num(field(v, "color"), "a", 1.) != alpha)
-                    {
-                        s.stop_alpha = stops
-                            .iter()
-                            .map(|v| {
-                                let a = num(field(v, "color"), "a", 1.);
-                                if !(0.0..=1.0).contains(&a) {
-                                    return Err(INVALID);
-                                }
-                                Ok((a * 100.).round() as u8)
-                            })
-                            .collect::<Result<Vec<_>>>()?;
-                        s.alpha = (opacity * 100.).round() as i32;
-                    } else {
-                        s.alpha = (opacity * alpha * 100.).round() as i32;
-                    }
-                    l.fill = color(field(first, "color"))?;
-                    s.end_color = color(field(last, "color"))?;
+                        .map(|v| {
+                            let a = num(field(v, "color"), "a", 1.);
+                            let pos = num(v, "position", 0.);
+                            if !(0.0..=1.0).contains(&a) || !pos.is_finite() {
+                                return Err(INVALID);
+                            }
+                            Ok((
+                                (pos.clamp(0., 1.) * 100.).round() as u8,
+                                color(field(v, "color"))?,
+                                (a * 100.).round() as u8,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    l.fill = s
+                        .import_gradient_stops(&stops, opacity)
+                        .ok_or(UNSUPPORTED)?;
                     s.gradient = if kind == "GRADIENT_LINEAR" { 1 } else { 2 };
-                    for stop in middle {
-                        s.stops.push((
-                            (100. * num(stop, "position", 0.)).round() as u8,
-                            color(field(stop, "color"))?,
-                        ));
-                    }
                     let t = field(p, "transform");
-                    s.gradient_angle = (num(t, "m01", 0.) / l.h as f32)
-                        .atan2(num(t, "m00", 1.) / l.w as f32)
+                    let matrix = [
+                        num(t, "m00", 1.),
+                        num(t, "m01", 0.),
+                        num(t, "m02", 0.),
+                        num(t, "m10", 0.),
+                        num(t, "m11", 1.),
+                        num(t, "m12", 0.),
+                    ];
+                    s.gradient_angle = (matrix[1] / l.h.max(1) as f32)
+                        .atan2(matrix[0] / l.w.max(1) as f32)
                         .to_degrees()
                         .round() as i32;
+                    let space = micron_document::document::GradientSpace {
+                        matrix,
+                        initial_angle: s.gradient_angle,
+                    };
+                    if space.valid() {
+                        s.gradient_space = Some(space);
+                    }
                 }
                 _ => return Err(UNSUPPORTED),
             }
@@ -446,7 +428,7 @@ impl<'a> Assets<'a> {
             }
             stack.push(e);
         }
-        l.apply_effect_style(&stack);
+        layer.apply_effect_style(&stack);
         Ok(())
     }
 }

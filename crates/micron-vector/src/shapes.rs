@@ -173,7 +173,8 @@ pub fn arc(l: &mut Layer, start: i32, sweep: i32, inner: i32) {
         l.points.push((0.5, 0.5));
     }
     if l.points.last() != l.points.first() {
-        l.points.push(l.points[0]);
+        let first = l.points[0];
+        l.points.push(first);
     }
     if !curves.is_empty() {
         l.style.curves = Some(curves)

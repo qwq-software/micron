@@ -7,7 +7,10 @@ pub(crate) fn mode(ed: Editor, i: usize) {
         }
         ed.popup.set("");
         ed.motion.stop();
-        ed.ui.inspect.plugins.set(false);
+        ed.ui
+            .inspect
+            .tab
+            .set(crate::interface::menu::InspectTab::Properties);
         ed.ui.inspect.focus.set(None);
         if i == DEV {
             ed.tab.set(0);
@@ -79,20 +82,73 @@ fn palette_width(mode: usize) -> f32 {
             })
             .sum::<f32>()
 }
+const MODE_NAMES: [&str; 4] = ["Draw", "Design", "Motion", "Dev Mode"];
+const MODE_ICONS: [&str; 4] = [
+    glyph!("scribble"),
+    glyph!("mode-design"),
+    glyph!("mode-motion"),
+    glyph!("code"),
+];
+fn compact_modes(ed: Editor) -> bool {
+    let available = ed.canvas_width();
+    available > 0. && available < 16. + palette_width(ed.motion.mode.get())
+}
+fn actual_width(ed: Editor) -> f32 {
+    palette_width(ed.motion.mode.get()) - if compact_modes(ed) { 122. - 48. } else { 0. }
+}
+pub(crate) fn mode_picker(ed: Editor) -> View {
+    let width = 144.;
+    chrome::dark(width)
+        .absolute()
+        .left(px(
+            (ed.cursor.get().0 - width + 48.).clamp(6., (window().width.0 - width - 6.).max(6.))
+        ))
+        .bottom(move || {
+            px(if ed.motion.active() {
+                ed.motion.strip.height() + 68.
+            } else {
+                71.
+            })
+        })
+        .children(MODE_NAMES.iter().enumerate().map(move |(i, &name)| {
+            chrome::entry(name)
+                .test_id(&format!("tool-false-{i}"))
+                .on_press(move || {
+                    if ed.motion.mode.get() == i {
+                        ed.popup.set("")
+                    } else {
+                        mode(ed, i)
+                    }
+                })
+                .child(spacer())
+                .when(i == ed.motion.mode.get(), |v| {
+                    v.child(icon(glyph!("check"), 14., PAPER))
+                })
+        }))
+}
 fn modes(ed: Editor) -> View {
-    row().gap(px(2.)).children(
-        [
-            glyph!("scribble"),
-            glyph!("mode-design"),
-            glyph!("mode-motion"),
-            glyph!("code"),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(move |(i, src)| {
+    if compact_modes(ed) {
+        let i = ed.motion.mode.get();
+        return button()
+            .flex_row()
+            .gap(px(4.))
+            .w(px(44.))
+            .h(px(28.))
+            .test_id("compact-modes")
+            .tooltip(tip(MODE_NAMES[i]))
+            .on_press(move |e: &PressEvent| {
+                ed.cursor.set((e.page_position.x.0 - e.position.x.0, 0.));
+                ed.popup.set("Palette modes")
+            })
+            .child(icon(MODE_ICONS[i], 17., 0x007aff))
+            .child(down());
+    }
+    row()
+        .gap(px(2.))
+        .children(MODE_ICONS.into_iter().enumerate().map(move |(i, src)| {
             button()
                 .test_id(&format!("tool-false-{i}"))
-                .tooltip(tip(["Draw", "Design", "Motion", "Dev Mode"][i]))
+                .tooltip(tip(MODE_NAMES[i]))
                 .w(px(28.))
                 .h(px(28.))
                 .on_press(move || {
@@ -109,8 +165,7 @@ fn modes(ed: Editor) -> View {
                         .when(active, |v| v.bg(rgb(tone(PAPER))).shadow_xs())
                         .child(icon(src, 17., if active { 0x007aff } else { MUTED }))
                 }))
-        }),
-    )
+        }))
 }
 fn ink_group(ed: Editor) -> View {
     let line = || view().w(px(1.)).h(px(48.)).bg(rgb(tone(LINE)));
@@ -271,8 +326,8 @@ fn tools(ed: Editor, mode: usize) -> View {
                                 .w(px(32.))
                                 .h(px(32.))
                                 .rounded(px(6.))
-                                .when(active, |v| v.bg(rgb(0x0d99ff)))
-                                .child(icon(src, 22., if active { PAPER } else { INK }))
+                                .when(active, |v| v.bg(rgb(theme::PRIMARY)))
+                                .child(icon(src, 21., if active { PAPER } else { MUTED }))
                         })),
                 )
                 .when(dropdown(mode, i), |v| {
@@ -293,7 +348,7 @@ fn tools(ed: Editor, mode: usize) -> View {
                                 ed.cursor.set((e.page_position.x.0 - e.position.x.0, 0.));
                                 ed.popup.set(MENUS[i]);
                             })
-                            .child(down()),
+                            .child(icon(glyph!("chevron-down"), 9., MUTED)),
                     )
                 })
         }))
@@ -519,9 +574,7 @@ pub(crate) fn toolbar(ed: Editor) -> View {
         // Keep the palette centered on wide windows and inside the canvas on narrower ones.
         .left(move || {
             px(
-                if ed.left_width().max(ed.right_width()) * 2.
-                    + palette_width(ed.motion.mode.get())
-                    + 16.
+                if ed.left_width().max(ed.right_width()) * 2. + actual_width(ed) + 16.
                     > window().width.0
                 {
                     ed.left_width() - ed.right_width()
@@ -550,7 +603,7 @@ pub(crate) fn toolbar(ed: Editor) -> View {
                             .p(px(6.))
                             .rounded(px(12.))
                             .bg(rgb(tone(PAPER)))
-                            .shadow_md()
+                            .shadow_xs()
                             .child(
                                 button()
                                     .test_id("Exit focus")
@@ -575,7 +628,7 @@ pub(crate) fn toolbar(ed: Editor) -> View {
                             .mb(px(8.))
                             .rounded(px(13.))
                             .bg(rgb(tone(PAPER)))
-                            .shadow_md()
+                            .shadow_xs()
                             .child(matching_button(ed)),
                         DRAW => ed.brush().map_or_else(view, |b| brush_bar(ed, b)),
                         _ if matches!(ed.tool.get(), 10 | 15) => {
@@ -590,11 +643,11 @@ pub(crate) fn toolbar(ed: Editor) -> View {
             row()
                 .test_id("tool-palette")
                 .scale(move || {
-                    let width = palette_width(ed.motion.mode.get());
+                    let width = actual_width(ed);
                     ((ed.canvas_width() - 16.) / width).clamp(0.45, 1.)
                 })
                 .rounded(px(13.))
-                .shadow_md()
+                .shadow_xs()
                 .bg(rgb(tone(PAPER)))
                 .h(px(48.))
                 .px(px(8.))
@@ -614,7 +667,7 @@ pub(crate) fn toolbar(ed: Editor) -> View {
                         .rounded(px(5.))
                         .p(px(2.))
                         .gap(px(2.))
-                        .child(modes(ed)),
+                        .child(dynamic(move || modes(ed))),
                 ),
         )
 }
@@ -755,7 +808,7 @@ fn draw_selection(ed: Editor) -> View {
         .mb(px(8.))
         .bg(rgb(tone(PAPER)))
         .rounded(px(13.))
-        .shadow_md()
+        .shadow_xs()
         .child(when(move || has_matches(ed), move || matching_button(ed)))
         .child(tool("Create component", glyph!("components"), |e| {
             context::run(e, "Create component")

@@ -7,7 +7,7 @@ pub(crate) const LINE: u32 = 0xe6e6e6;
 pub(crate) const PAPER: u32 = 0xffffff;
 pub(crate) const GRAY: u32 = 0xf5f5f5;
 pub(crate) const BLUE: u32 = 0x0d99ff;
-pub(crate) const SELECT: u32 = 0xe5f4ff;
+pub(crate) const SELECT: u32 = 0xe4f2ff;
 // Floating menus use light labels in both themes.
 pub(crate) const MENU_BG: u32 = 0x1f1f21;
 pub(crate) const MENU_ACTIVE: u32 = 0x124977;
@@ -38,20 +38,140 @@ pub(crate) fn row() -> View {
 pub(crate) fn center() -> View {
     view().items_center().justify_center()
 }
+// Keep the entire heading clickable, with hover feedback at the trailing edge.
+pub(crate) fn inspector_fold_parts(open: impl Fn() -> bool + 'static) -> (View, View) {
+    let hovered = signal(false);
+    let header = row()
+        .h(px(theme::SECTION))
+        .flex_shrink_0()
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false));
+    let caret = feedback(center())
+        .w(px(16.))
+        .h(px(16.))
+        .flex_shrink_0()
+        .rounded(px(theme::RADIUS))
+        .bg(move || rgb(tone(if hovered.get() { theme::HOVER } else { PAPER })))
+        .child(dynamic(move || {
+            icon(
+                glyph!("chevron-down"),
+                10.,
+                if hovered.get() { INK } else { MUTED },
+            )
+            .rotate(deg(if open() { 180. } else { 0. }))
+        }));
+    (header, caret)
+}
+
+pub(crate) fn trailing_fold(open: bool) -> (View, View) {
+    inspector_fold_parts(move || open)
+}
+
+pub(crate) fn inspector_fold(
+    name: &'static str,
+    open: impl Fn() -> bool + 'static,
+    title: Text,
+) -> View {
+    let (header, caret) = inspector_fold_parts(open);
+    header
+        .child(title.number_of_lines(1).flex_1())
+        .child(caret.test_id(&format!("fold-{name}")))
+}
+
+pub(crate) fn inspector_heading(name: &'static str, open: Signal<bool>) -> View {
+    inspector_fold(name, move || open.get(), bold(name)).on_press(move || open.update(|v| *v = !*v))
+}
+
+pub(crate) fn list_more(
+    expanded: bool,
+    remaining: Option<usize>,
+    click: impl Fn() + 'static,
+) -> View {
+    let mut item = button()
+        .flex_row()
+        .h(px(theme::CONTROL))
+        .gap(px(6.))
+        .px(px(6.))
+        .on_press(click)
+        .child(
+            icon(glyph!("chevron-down"), 14., MUTED).rotate(deg(if expanded { 180. } else { 0. })),
+        )
+        .child(
+            label(if expanded { "Show less" } else { "Show more" }).text_color(rgb(tone(MUTED))),
+        );
+    if let Some(n) = remaining.filter(|_| !expanded) {
+        item = item.child(
+            text(n.to_string())
+                .text_size(px(11.))
+                .text_color(rgb(tone(MUTED))),
+        );
+    }
+    item.child(spacer())
+}
+
 pub(crate) fn spacer() -> View {
     view().flex_1()
 }
-pub(crate) fn label(s: &'static str) -> Text {
-    text(tr(s))
+fn label_style(value: Text) -> Text {
+    value
         .font_family("Inter")
         .text_size(px(11.))
         .text_color(rgb(tone(INK)))
 }
+pub(crate) fn label(s: &'static str) -> Text {
+    label_style(text(tr(s)))
+}
+pub(crate) fn heading_text(value: Text) -> Text {
+    label_style(value).font_weight(FontWeight::MEDIUM)
+}
 pub(crate) fn bold(s: &'static str) -> Text {
-    label(s).font_weight(FontWeight::MEDIUM)
+    heading_text(text(tr(s)))
 }
 pub(crate) fn divider() -> View {
     view().h(px(1.)).bg(rgb(tone(LINE))).flex_shrink_0()
+}
+/// Shared two-way switch for the inspector scope and property display.
+pub(crate) fn inspector_switch(
+    value: Signal<bool>,
+    choices: [(&'static str, &'static str); 2],
+    prefix: &'static str,
+    stretch: bool,
+) -> View {
+    row()
+        .rounded(px(6.))
+        .bg(rgb(tone(GRAY)))
+        .p(px(2.))
+        .children(
+            choices
+                .into_iter()
+                .enumerate()
+                .map(move |(i, (title, hint))| {
+                    let selected = i == 1;
+                    center()
+                        .test_id(&format!("{prefix}{title}"))
+                        .tooltip(tip(hint))
+                        .when(stretch, |b| b.flex_1())
+                        .h(px(22.))
+                        .rounded(px(4.))
+                        .on_press(move || value.set(selected))
+                        .child(dynamic(move || {
+                            let on = value.get() == selected;
+                            center()
+                                .h(px(22.))
+                                .px(px(7.))
+                                .when(stretch, |b| b.w_full())
+                                .rounded(px(4.))
+                                .when(on, |v| v.bg(rgb(tone(PAPER))).shadow_xs())
+                                .child(
+                                    label(title).number_of_lines(1).text_color(rgb(tone(if on {
+                                        INK
+                                    } else {
+                                        MUTED
+                                    }))),
+                                )
+                        }))
+                }),
+        )
 }
 pub(crate) fn outline() -> View {
     row()
@@ -65,19 +185,19 @@ pub(crate) fn feedback(v: View) -> View {
 }
 pub(crate) fn button() -> View {
     feedback(center())
-        .rounded(px(5.))
-        .hover(|s| s.bg(rgb(tone(0xeeeeee))))
-        .active(|s| s.opacity(0.65))
+        .rounded(px(6.))
+        .hover(|s| s.bg(rgb(tone(theme::HOVER))))
+        .active(|s| s.bg(rgb(tone(theme::FIELD_HOVER))))
 }
 // Filled actions keep white text and icons throughout pointer interaction.
 pub(crate) fn primary_surface(v: View) -> View {
     feedback(v)
-        .bg(rgb(BLUE))
-        .hover(|s| s.bg(rgb(0x0085e5)))
-        .active(|s| s.bg(rgb(0x0075cc)))
+        .bg(rgb(theme::PRIMARY))
+        .hover(|s| s.bg(rgb(theme::PRIMARY_HOVER)))
+        .active(|s| s.bg(rgb(theme::PRIMARY_PRESSED)))
 }
 pub(crate) fn primary_button() -> View {
-    primary_surface(center().rounded(px(5.)))
+    primary_surface(center().rounded(px(6.)))
 }
 pub(crate) fn down() -> Svg {
     icon(glyph!("chevron-down"), 10., INK)
@@ -180,4 +300,74 @@ mod inspector_icons {
             }
         }
     }
+}
+
+pub(crate) fn inspector_choices<const N: usize>(
+    value: Signal<usize>,
+    names: [&'static str; N],
+    prefix: &'static str,
+) -> View {
+    row()
+        .rounded(px(6.))
+        .bg(rgb(tone(GRAY)))
+        .p(px(2.))
+        .children(names.into_iter().enumerate().map(move |(n, title)| {
+            button()
+                .flex_1()
+                .h(px(22.))
+                .rounded(px(4.))
+                .test_id(&format!("{prefix}{title}"))
+                .tooltip(tip(title))
+                .bg(move || rgb(tone(if value.get() == n { PAPER } else { GRAY })))
+                .on_press(move || value.set(n))
+                .child(
+                    label(title)
+                        .number_of_lines(1)
+                        .text_color(move || rgb(tone(if value.get() == n { INK } else { MUTED }))),
+                )
+        }))
+}
+
+pub(crate) fn check_color(rank: u8) -> u32 {
+    match rank {
+        1 => 0xd92d20,
+        2 => 0xe08a13,
+        _ => 0x2684ff,
+    }
+}
+
+pub(crate) fn result_pager(page: Signal<usize>, pages: usize) -> View {
+    if pages <= 1 {
+        return view();
+    }
+    let current = move || page.get().min(pages - 1);
+    let arrow = move |previous: bool| {
+        button()
+            .w(px(24.))
+            .h(px(24.))
+            .rounded(px(5.))
+            .hover(|s| s.bg(rgb(tone(GRAY))))
+            .tooltip(tip(if previous {
+                "Previous result"
+            } else {
+                "Next result"
+            }))
+            .on_press(move || page.set((current() + if previous { pages - 1 } else { 1 }) % pages))
+            .child(
+                icon(glyph!("chevron-right"), 14., INK).rotate(deg(if previous {
+                    180.
+                } else {
+                    0.
+                })),
+            )
+    };
+    row()
+        .gap(px(4.))
+        .child(arrow(true))
+        .child(
+            text(move || format!("{} / {pages}", current() + 1))
+                .text_size(px(11.))
+                .text_color(rgb(tone(MUTED))),
+        )
+        .child(arrow(false))
 }

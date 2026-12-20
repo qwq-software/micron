@@ -50,6 +50,10 @@ impl Editor {
         if self.minimized.get() || self.preview.get() {
             return 0.;
         }
+        self.expanded_left_width()
+    }
+    // Keep child geometry stable while the outer sidebar clip closes.
+    pub(crate) fn expanded_left_width(self) -> f32 {
         let (pref, min) = self.left_pref();
         pref.get()
             .min((window().width.0 - self.right_width() - 360.).max(min))

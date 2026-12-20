@@ -6,44 +6,10 @@ pub fn centerline(l: &Layer) -> Vec<Point> {
     let (w, h) = (l.w as f64, l.h as f64);
     let mut pts = Vec::new();
     if !l.points.is_empty() {
-        let mut add = |x: f32, y: f32| pts.push([x as f64 * w, y as f64 * h]);
-        add(l.points[0].0, l.points[0].1);
-        for (i, pair) in l.points.windows(2).enumerate() {
-            let (x, y) = pair[0];
-            let (u, v) = pair[1];
-            let curve = l.style.curves.as_ref().and_then(|c| c.get(&i));
-            let steps = if l.points.len() > 8192 {
-                1
-            } else if curve.is_some() || l.points.len() < 32 {
-                (8192 / l.points.len()).min(32)
-            } else {
-                1
-            };
-            for j in 1..=steps {
-                let t = j as f32 / steps as f32;
-                let s = 1. - t;
-                if let Some(&[a, b, c, d]) = curve {
-                    let cubic = |x: f32, a: f32, c: f32, u: f32| {
-                        s * s * s * x + 3. * s * s * t * a + 3. * s * t * t * c + t * t * t * u
-                    };
-                    add(cubic(x, a, c, u), cubic(y, b, d, v))
-                } else {
-                    add(s * x + t * u, s * y + t * v)
-                }
-            }
-        }
-
-        if l.closed_outline() {
-            let from = *pts.last().unwrap();
-            let to = pts[0];
-            for j in 1..=32 {
-                let t = j as f64 / 32.;
-                pts.push([
-                    from[0] + (to[0] - from[0]) * t,
-                    from[1] + (to[1] - from[1]) * t,
-                ]);
-            }
-        }
+        return crate::path::subpaths(l, 0..l.points.len())
+            .next()
+            .map(|path| sample_path(l, path))
+            .unwrap_or_default();
     } else if l.kind == 7 {
         for j in 0..128 {
             let (sin, cos) = (j as f64 * TAU / 128.).sin_cos();
@@ -79,6 +45,43 @@ pub fn centerline(l: &Layer) -> Vec<Point> {
     pts
 }
 
+fn sample_path(l: &Layer, path: crate::path::Subpath<'_>) -> Vec<Point> {
+    let (w, h) = (l.w as f64, l.h as f64);
+    let mut pts = Vec::new();
+    let mut add = |x: f32, y: f32| pts.push([x as f64 * w, y as f64 * h]);
+    let first = path.first();
+    add(first.0, first.1);
+    for ((x, y), (u, v), curve) in path.segments() {
+        let steps = if l.points.len() > 8192 {
+            1
+        } else if curve.is_some() || l.points.len() < 32 {
+            (8192 / l.points.len()).min(32)
+        } else {
+            1
+        };
+        for j in 1..=steps {
+            let t = j as f32 / steps as f32;
+            let (px, py) = crate::geometry::interpolate((x, y), (u, v), curve, t);
+            add(px, py);
+        }
+    }
+
+    if l.closed_outline() {
+        let from = *pts.last().unwrap();
+        let to = pts[0];
+        for j in 1..=32 {
+            let t = j as f64 / 32.;
+            pts.push([
+                from[0] + (to[0] - from[0]) * t,
+                from[1] + (to[1] - from[1]) * t,
+            ]);
+        }
+    }
+
+    pts.dedup_by(|a, b| distance(*a, *b) < 1e-6);
+    pts
+}
+
 fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
@@ -93,8 +96,20 @@ pub fn profiled_stroke(l: &Layer) -> Option<Vec<Point>> {
     if !l.stroke || !l.supports_profile() || l.style.width_profile == 0 {
         return None;
     }
+    profile(l, centerline(l), false)
+}
+
+/// Keep the inner and outer outlines independent, with the same width stops.
+pub fn profiled_strokes(l: &Layer) -> Option<impl Iterator<Item = Vec<Point>> + '_> {
+    let first = profiled_stroke(l)?;
+    let rest = crate::path::subpaths(l, 0..l.points.len())
+        .skip(1)
+        .filter_map(move |path| profile(l, sample_path(l, path), true));
+    Some(std::iter::once(first).chain(rest))
+}
+
+fn profile(l: &Layer, mut pts: Vec<Point>, hole: bool) -> Option<Vec<Point>> {
     let closed = l.closed_outline();
-    let mut pts = centerline(l);
     if pts.len() < 2 {
         return None;
     }
@@ -145,7 +160,11 @@ pub fn profiled_stroke(l: &Layer) -> Option<Vec<Point>> {
             .map(|p| p[0][0] * p[1][1] - p[1][0] * p[0][1])
             .sum::<f64>();
         let fraction = l.style.stroke_position as f64 * 0.5;
-        if area < 0. { fraction } else { 1. - fraction }
+        if (area < 0.) != hole {
+            fraction
+        } else {
+            1. - fraction
+        }
     } else {
         0.5
     };
@@ -171,7 +190,7 @@ pub fn profiled_stroke(l: &Layer) -> Option<Vec<Point>> {
         };
         let dot = (prev[0] * next[0] + prev[1] * next[1]).clamp(-1., 1.);
         let turn = prev[0] * next[1] - prev[1] * next[0];
-        let width = l.style.weight as f64 * l.style.width_at(length / total);
+        let width = f64::from(l.style.stroke_width()) * l.style.width_at(length / total);
         for (edge, factor) in edges.iter_mut().zip([inside, inside - 1.]) {
             let d = width * factor;
             let mut push = |x: f64, y: f64| edge.push([p[0] + d * x, p[1] + d * y]);

@@ -120,7 +120,7 @@ impl Editor {
             || self.ancestors_match(slot, |_, l| l.locked)
             || !target
                 .master_part
-                .is_some_and(|id| self.get(id).style.exposure.is_some_and(|e| e.slot))
+                .is_some_and(|id| self.get(id).style.exposure.as_ref().is_some_and(|e| e.slot))
         {
             return;
         }

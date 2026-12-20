@@ -1,47 +1,5 @@
 use super::*;
-
-fn search_pattern(query: &str, case: bool, whole: bool) -> Option<regex::Regex> {
-    if query.is_empty() || query.len() > 1024 {
-        return None;
-    }
-    let mut pattern = regex::escape(query);
-    if whole {
-        pattern = format!(r"\b{pattern}\b");
-    }
-    regex::RegexBuilder::new(&pattern)
-        .case_insensitive(!case)
-        .build()
-        .ok()
-}
-fn category(l: &Layer) -> usize {
-    if l.instance {
-        4
-    } else if l.component {
-        3
-    } else if l.style.bitmap.is_some() {
-        5
-    } else if l.kind == 4 {
-        1
-    } else if l.is_group || matches!(l.kind, 1 | 5) {
-        2
-    } else if matches!(l.kind, 2 | 3 | 7 | 9..=15) {
-        6
-    } else {
-        7
-    }
-}
-#[test]
-fn find_literals_preserve_case_and_words() {
-    let re = search_pattern("A.b", false, true).unwrap();
-    assert!(re.is_match("a.B!"));
-    assert!(!re.is_match("aa.b"));
-    assert!(!re.is_match("axb"));
-    assert!(
-        !search_pattern("Hello", true, false)
-            .unwrap()
-            .is_match("hello")
-    );
-}
+use editor::find::{self, Scope};
 pub(super) fn file(ed: Editor) -> View {
     let expanded = ed.open_layers;
     let delivery_open = signal(true);
@@ -65,99 +23,148 @@ pub(super) fn file(ed: Editor) -> View {
     let filters = signal(false);
     let replace = ed.layer_replace;
     let replacement = signal(String::new());
-    let case = signal(false);
-    let whole = signal(false);
-    let kind = signal(0usize);
-    let query = signal(String::new());
-    let filtering = move || !query.with(String::is_empty) || kind.get() != 0;
-    #[derive(Clone)]
-    struct Pattern(Option<regex::Regex>, bool);
-    impl PartialEq for Pattern {
-        fn eq(&self, other: &Self) -> bool {
-            self.1 == other.1
-                && self.0.as_ref().map(regex::Regex::as_str)
-                    == other.0.as_ref().map(regex::Regex::as_str)
-        }
-    }
-    let pattern = computed(move || {
-        Pattern(
-            search_pattern(&query.get(), case.get(), whole.get()),
-            case.get(),
-        )
-    });
+    let find::Search {
+        case,
+        whole,
+        kind,
+        scope,
+        query,
+        pattern,
+        ..
+    } = ed.find;
+    let filtering = move || search.get() && ed.find.active();
     // Geometry and paint are not structural inputs. Do not rebuild or sort
     // sibling lists when scrubbing a property on an unrelated layer.
-    let ranks = computed(move || {
-        ed.layers.with(|ls| {
-            ls.iter()
-                .map(|l| (l.style.container, l.style.rank))
-                .collect::<Vec<_>>()
-        })
-    });
+    // Layer IDs are document-wide. Build sidebar order once across pages.
+    // Its ordering differs from paint order for absolute and flow children.
+    let ranks = computed(move || ed.changes.with(|m| m.revisions[1]));
     let index: ChildIndex = computed(move || {
+        ranks.get();
         let mut map = std::collections::HashMap::<usize, Vec<usize>>::new();
-        if filtering() {
-            return map;
-        }
-        let page = ed.page.get();
         ed.hierarchy.with(|tree| {
             ed.order.with(|order| {
                 for &i in order.iter().rev() {
-                    if let Some(&(p, Some(parent))) = tree.get(i)
-                        && p == page
+                    if let Some(&(page, Some(parent))) = tree.get(i)
+                        && tree.get(parent).is_some_and(|p| p.0 == page)
                     {
                         map.entry(parent).or_default().push(i)
                     }
                 }
             })
         });
-        ranks.with(|r| {
+        ed.layers.with_untracked(|ls| {
             for (&parent, children) in &mut map {
-                if r[parent].0 {
-                    children.sort_by_key(|&j| r[j].1)
+                if ls[parent].style.container {
+                    children.sort_by_key(|&j| ls[j].style.rank)
                 }
             }
         });
         map
     });
+    let by_page = computed(move || {
+        let mut roots = std::collections::HashMap::<usize, Vec<usize>>::new();
+        ed.hierarchy.with(|tree| {
+            ed.order.with(|order| {
+                for &i in order.iter().rev() {
+                    if let Some(&(page, None)) = tree.get(i) {
+                        roots.entry(page).or_default().push(i);
+                    }
+                }
+            })
+        });
+        roots
+    });
     let roots = computed(move || {
-        let page = ed.page.get();
-        let empty = query.with(String::is_empty);
-        let filter = kind.get();
-        ed.order.with(|order| {
-            if !filtering() {
-                ed.hierarchy.with(|tree| {
-                    order
-                        .iter()
-                        .rev()
-                        .copied()
-                        .filter(|&i| tree.get(i) == Some(&(page, None)))
-                        .collect::<Vec<_>>()
-                })
-            } else {
-                let re = pattern.get().0;
-                ed.layers.with(|ls| {
-                    order
-                        .iter()
-                        .rev()
-                        .copied()
-                        .filter(|&i| {
-                            ls.get(i).is_some_and(|l| {
-                                l.page == page
-                                    && (filter == 0 || category(l) == filter)
-                                    && (empty
-                                        || re.as_ref().is_some_and(|re| {
-                                            re.is_match(&l.name)
-                                                || (l.kind == 4 && re.is_match(&l.content))
-                                        }))
-                            })
-                        })
-                        .collect()
-                })
+        if filtering() {
+            return Vec::new();
+        }
+        by_page.with(|pages| pages.get(&ed.page.get()).cloned().unwrap_or_default())
+    });
+    let positions = computed(move || ed.find.ids.with(|ids| find::Positions::new(ids)));
+    let results = ed.find.results;
+    let cursor = signal(None::<usize>);
+    let querying = move || search.get() && !query.with(String::is_empty);
+    let current = computed(move || {
+        if !filtering() {
+            return None;
+        }
+        let selected = ed.selected.get()?;
+        results.with(|r| {
+            if querying()
+                && let Some(pos) = cursor.get()
+                && r.id(pos) == Some(selected)
+            {
+                return Some(pos);
             }
+            let i = positions.with(|p| p.position(&r.ids, Some(selected)))?;
+            r.first_row(i)
         })
     });
+    let open_row = move |pos: usize| {
+        if let Some(id) = results.with(|r| r.id(pos)) {
+            batch(|| {
+                cursor.set(Some(pos));
+                ed.focus(id);
+            });
+        }
+    };
+    let navigate = move |forward: bool| {
+        if querying() {
+            let n = results.with(|r| r.len);
+            if n > 0 {
+                let pos = match (current.get(), forward) {
+                    (Some(i), true) => (i + 1) % n,
+                    (Some(i), false) => (i + n - 1) % n,
+                    (None, true) => 0,
+                    (None, false) => n - 1,
+                };
+                open_row(pos);
+            }
+        } else if filtering()
+            && let Some(id) = ed
+                .find
+                .ids
+                .with(|ids| positions.with(|p| p.step(ids, ed.selected.get(), forward)))
+        {
+            ed.focus(id);
+        }
+    };
+    let apply = move |all: bool| {
+        let Some(re) = pattern.get().0 else {
+            return;
+        };
+        let pos = current.get().unwrap_or(0);
+        let chosen = if all {
+            None
+        } else {
+            let Some(hit) = results.with(|r| ed.layers.with(|ls| r.hit(pos, ls, &re))) else {
+                ed.notify("No results");
+                return;
+            };
+            Some(hit)
+        };
+        let value = replacement.get();
+        let ids = if all { ed.find.ids.get() } else { Vec::new() };
+        if let Err(reason) = find::replace(ed, &ids, scope.get(), &re, &value, chosen) {
+            ed.notify(reason);
+            return;
+        }
+        if let Some(old) = chosen {
+            // Skip matches inside the newly inserted value, including a replacement
+            // that contains the original query. Wrap only at the end of the list.
+            let next = results.with(|r| {
+                ed.layers
+                    .with(|ls| r.resume(pos, old, value.len(), ls, &re))
+            });
+            open_row(next);
+        } else {
+            cursor.set(None);
+        }
+    };
     let rows = computed(move || {
+        if filtering() {
+            return ed.find.ids.get();
+        }
         roots.with(|roots| index.with(|map| expanded.with(|open| visible_rows(roots, map, open))))
     });
 
@@ -173,12 +180,12 @@ pub(super) fn file(ed: Editor) -> View {
                     button()
                         .test_id("Handoff list")
                         .flex_row()
-                        .mx(px(4.))
-                        .my(px(4.))
-                        .pl(px(8.))
-                        .pr(px(12.))
+                        .mx(px(8.))
+                        .my(px(8.))
+                        .px(px(8.))
                         .gap(px(8.))
-                        .h(px(32.))
+                        .h(px(24.))
+                        .rounded(px(5.))
                         .on_press(move || ed.popup.set("Handoff list"))
                         .child(
                             center()
@@ -258,13 +265,18 @@ pub(super) fn file(ed: Editor) -> View {
                             .flex_1()
                             .auto_focus(true)
                             .test_id("query")
+                            .value(move || query.get())
+                            .on_submit(move |_: &str| navigate(true))
                             .placeholder(tr("Search layers"))
                             .h(px(24.))
                             .px(px(8.))
                             .rounded(px(5.))
                             .bg(rgb(tone(GRAY)))
                             .text_size(px(11.))
-                            .on_change(move |s: &str| query.set(s.into()))
+                            .on_change(move |s: &str| {
+                                cursor.set(None);
+                                query.set(s.into());
+                            })
                     }),
                 )
                 .child(when(move || !search.get(), spacer))
@@ -291,8 +303,10 @@ pub(super) fn file(ed: Editor) -> View {
                             search.update(|v| *v = !*v);
                             filters.set(false);
                             kind.set(0);
+                            scope.set(Scope::Both);
                             replace.set(false);
                             replacement.set(String::new());
+                            cursor.set(None);
                             query.set(String::new())
                         })
                         .child(dynamic(move || {
@@ -329,17 +343,46 @@ pub(super) fn file(ed: Editor) -> View {
                 )),
         )
         .child(when(
-            move || replace.get(),
+            move || search.get(),
             move || {
-                row()
+                row().px(px(12.)).pb(px(8.)).gap(px(2.)).children(
+                    [
+                        (Scope::Both, "All"),
+                        (Scope::Names, "Name"),
+                        (Scope::Text, "Text content"),
+                    ]
+                    .into_iter()
+                    .map(move |(target, title)| {
+                        button()
+                            .test_id(&format!("Find in {title}"))
+                            .h(px(24.))
+                            .flex_1()
+                            .rounded(px(5.))
+                            .bg(move || rgb(tone(if scope.get() == target { GRAY } else { PAPER })))
+                            .on_press(move || {
+                                cursor.set(None);
+                                scope.set(target);
+                            })
+                            .child(label(title).text_color(move || {
+                                rgb(tone(if scope.get() == target { INK } else { MUTED }))
+                            }))
+                    }),
+                )
+            },
+        ))
+        .child(when(
+            move || search.get() && replace.get() && find::writable(ed),
+            move || {
+                view()
                     .px(px(12.))
                     .pb(px(8.))
                     .gap(px(6.))
                     .child(
                         input()
                             .test_id("Replacement")
+                            .on_submit(move |_: &str| apply(false))
                             .value(move || replacement.get())
-                            .flex_1()
+                            .w_full()
                             .h(px(24.))
                             .rounded(px(5.))
                             .bg(rgb(tone(GRAY)))
@@ -350,53 +393,30 @@ pub(super) fn file(ed: Editor) -> View {
                             .on_change(move |s: &str| replacement.set(s.into())),
                     )
                     .child(
-                        button()
-                            .test_id("Replace match")
-                            .tooltip(tip("Replace match"))
-                            .h(px(24.))
-                            .px(px(6.))
-                            .child(label("Replace"))
-                            .on_press(move || {
-                                let Some(re) = pattern.get().0 else {
-                                    return;
-                                };
-                                let Some(id) = roots.with(|ids| {
-                                    ed.selected
-                                        .get()
-                                        .filter(|i| ids.contains(i))
-                                        .or_else(|| ids.first().copied())
-                                }) else {
-                                    return;
-                                };
-                                let l = ed.get(id);
-                                if l.locked || ed.ancestors_match(id, |_, p| p.locked) {
-                                    return;
-                                }
-                                let content = l.kind == 4 && re.is_match(&l.content);
-                                let old = if content { &l.content } else { &l.name };
-                                let value = re
-                                    .replace(old, regex::NoExpand(&replacement.get()))
-                                    .into_owned();
-                                if value == *old
-                                    || value.len() > if content { 65536 } else { 512 }
-                                    || (!content && value.trim().is_empty())
-                                {
-                                    return;
-                                }
-                                ed.edit(id, |l| {
-                                    if content {
-                                        advanced::adjust_runs(
-                                            &mut l.style.runs,
-                                            &l.content,
-                                            &value,
-                                        );
-                                        l.content = value
-                                    } else {
-                                        l.name = value
-                                    }
-                                });
-                                ed.focus(id);
-                            }),
+                        row()
+                            .gap(px(6.))
+                            .child(
+                                button()
+                                    .flex_1()
+                                    .test_id("Replace match")
+                                    .tooltip(tip("Replace match"))
+                                    .h(px(24.))
+                                    .px(px(6.))
+                                    .child(label("Replace"))
+                                    .on_press(move || apply(false)),
+                            )
+                            .child(
+                                button()
+                                    .flex_1()
+                                    .test_id("Replace all")
+                                    .tooltip(tip("Replace all"))
+                                    .h(px(24.))
+                                    .px(px(6.))
+                                    .rounded(px(5.))
+                                    .bg(rgb(tone(GRAY)))
+                                    .child(label("Replace all"))
+                                    .on_press(move || apply(true)),
+                            ),
                     )
             },
         ))
@@ -524,7 +544,11 @@ pub(super) fn file(ed: Editor) -> View {
                                 .dev_updates
                                 .last()
                                 .map(|u| comments::relative_time(u.time))
-                                .unwrap_or_else(|| tr(menu::delivery::status(&l)).to_owned());
+                                .unwrap_or_else(|| {
+                                    menu::delivery::status(ed, &l)
+                                        .map(|s| tr(&s.name).to_owned())
+                                        .unwrap_or_default()
+                                });
                             button()
                                 .test_id(&format!("ready-layer-{i}"))
                                 .h(px(80.))
@@ -543,7 +567,10 @@ pub(super) fn file(ed: Editor) -> View {
                                     ed.ui.inspect.focus.set(None);
                                     ed.reveal_layer(i);
                                     ed.focus(i);
-                                    ed.ui.inspect.plugins.set(false);
+                                    ed.ui
+                                        .inspect
+                                        .tab
+                                        .set(crate::interface::menu::InspectTab::Properties);
                                 })
                                 .child(
                                     center()
@@ -573,7 +600,7 @@ pub(super) fn file(ed: Editor) -> View {
                                         .flex_1()
                                         .gap(px(5.))
                                         .child(
-                                            text(l.name)
+                                            text(l.name.clone())
                                                 .number_of_lines(1)
                                                 .text_size(px(11.))
                                                 .text_color(rgb(tone(INK))),
@@ -581,7 +608,12 @@ pub(super) fn file(ed: Editor) -> View {
                                         .child(
                                             row()
                                                 .gap(px(4.))
-                                                .child(icon(glyph!("clock"), 12., MUTED))
+                                                .child(icon(
+                                                    glyph!("clock"),
+                                                    12.,
+                                                    menu::delivery::status(ed, &l)
+                                                        .map_or(MUTED, |s| s.color),
+                                                ))
                                                 .child(
                                                     text(date)
                                                         .text_size(px(11.))
@@ -608,13 +640,63 @@ pub(super) fn file(ed: Editor) -> View {
                 .child(when(
                     move || search.get(),
                     move || {
-                        text(move || format!("{}", rows.with(Vec::len)))
-                            .text_size(px(11.))
-                            .ml(px(6.))
-                            .text_color(rgb(tone(MUTED)))
+                        text(move || {
+                            if !filtering() {
+                                return rows.with(Vec::len).to_string();
+                            }
+                            results.with(|r| {
+                                if r.len == 0 {
+                                    return tr("No results").to_owned();
+                                }
+                                if let Some(i) = current.get() {
+                                    return format!("{} / {}", i + 1, r.len);
+                                }
+                                r.len.to_string()
+                            })
+                        })
+                        .text_size(px(11.))
+                        .ml(px(6.))
+                        .text_color(rgb(tone(MUTED)))
                     },
                 ))
                 .child(spacer())
+                .child(when(
+                    move || search.get() && filtering(),
+                    move || {
+                        row()
+                            .child(
+                                button()
+                                    .test_id("Select search results")
+                                    .tooltip(tip("Select matching layers"))
+                                    .h(px(24.))
+                                    .w(px(24.))
+                                    .child(icon(glyph!("squares-selected"), 16., INK))
+                                    .on_press(move || {
+                                        let ids = ed.find.ids.get();
+                                        if !ids.is_empty() {
+                                            cursor.set(None);
+                                            ed.select(ids);
+                                        }
+                                    }),
+                            )
+                            .children(
+                                [(false, "Previous result"), (true, "Next result")]
+                                    .into_iter()
+                                    .map(move |(forward, title)| {
+                                        button()
+                                            .test_id(title)
+                                            .tooltip(tip(title))
+                                            .h(px(24.))
+                                            .w(px(24.))
+                                            .on_press(move || navigate(forward))
+                                            .child(
+                                                icon(glyph!("chevron-down"), 14., INK)
+                                                    .rotate(deg(if forward { 0. } else { 180. })),
+                                            )
+                                    }),
+                            )
+                    },
+                ))
                 .child(
                     button()
                         .test_id("Collapse layers")
@@ -635,15 +717,39 @@ pub(super) fn file(ed: Editor) -> View {
         .child(divider())
         .child(
             when(
-                move || rows.with(Vec::len) > 128,
+                move || filtering() || rows.with(Vec::len) > 48,
                 move || {
                     // Keep hit testing and shift-selection on the whole tree. Recycled
                     // cells must release old rename, hover, and drag handlers by ID.
                     use ui::element::ListLayout;
+                    let viewport = ui::element::element_ref();
+                    ui::element::effect(move || {
+                        if let Some(pos) = current.get() {
+                            viewport.scroll_to_index(
+                                pos as u32,
+                                ui::geometry::Percentage(0.5),
+                                px(0.),
+                                false,
+                            );
+                        } else if filtering() {
+                            // Reset stale offsets when a different query has no selected hit.
+                            ed.find.ids.with(|_| ());
+                            viewport.scroll_to_offset(px(0.), false);
+                        }
+                    });
                     ui::element::list(
-                        move || rows.with(Vec::len),
+                        move || {
+                            if querying() {
+                                results.with(|r| r.len)
+                            } else {
+                                rows.with(Vec::len)
+                            }
+                        },
                         move |at| {
                             let identity = computed(move || {
+                                if querying() {
+                                    return None;
+                                }
                                 let id = rows.with(|ids| ids.get(at.index()).copied())?;
                                 let depth = ed.hierarchy.with(|tree| {
                                     let mut depth = 0;
@@ -664,17 +770,41 @@ pub(super) fn file(ed: Editor) -> View {
                                 Some((id, depth))
                             });
                             dynamic(move || {
+                                if querying() {
+                                    let pos = at.index();
+                                    let preview = results.with(|r| {
+                                        pattern.with(|p| {
+                                            ed.layers.with(|ls| {
+                                                let hit = r.hit(pos, ls, p.0.as_ref()?)?;
+                                                Some((hit.text, hit.excerpt(ls.get(hit.id)?)?))
+                                            })
+                                        })
+                                    });
+                                    let Some((is_text, (before, matched, after))) = preview else {
+                                        return view();
+                                    };
+                                    return match_row(
+                                        pos, is_text, before, matched, after, current, open_row,
+                                    );
+                                }
                                 identity.get().map_or_else(view, |(id, depth)| {
                                     layer(ed, id, expanded, depth, false, index, rows)
                                 })
                             })
                         },
                     )
+                    .element_ref(&viewport)
                     .test_id("Layer viewport")
                     .flex_1()
                     .estimated_item_size(px(interaction::ROW_HEIGHT))
                     .content_padding_x(px(8.))
-                    .key_at(move |pos| rows.with(|list| list.get(pos).copied()))
+                    .key_at(move |pos| {
+                        if querying() {
+                            (true, Some(pos))
+                        } else {
+                            (false, rows.with(|list| list.get(pos).copied()))
+                        }
+                    })
                 },
             )
             .otherwise(move || {
@@ -729,7 +859,15 @@ pub(super) fn file(ed: Editor) -> View {
                                         .rounded(px(5.))
                                         .hover(|v| v.bg(rgb(MENU_ACTIVE)))
                                         .on_press(move || {
+                                            // Find and Replace share the same occurrence list.
+                                            // Keep the selected range within a repeated layer name.
+                                            if n >= 2 {
+                                                cursor.set(None);
+                                            }
                                             match n {
+                                                1 if !find::writable(ed) => {
+                                                    ed.notify("Read-only preview")
+                                                }
                                                 0 | 1 => replace.set(n == 1),
                                                 10 => case.update(|v| *v = !*v),
                                                 11 => whole.update(|v| *v = !*v),
@@ -758,4 +896,60 @@ pub(super) fn file(ed: Editor) -> View {
                     )
             },
         ))
+}
+
+fn match_row(
+    pos: usize,
+    is_text: bool,
+    before: String,
+    matched: String,
+    after: String,
+    current: ui::element::Memo<Option<usize>>,
+    open: impl Fn(usize) + 'static,
+) -> View {
+    let active = move || current.get() == Some(pos);
+    row()
+        .test_id(&format!("Find result {pos}"))
+        .h(px(interaction::ROW_HEIGHT))
+        .px(px(6.))
+        .gap(px(6.))
+        .rounded(px(5.))
+        .overflow_hidden()
+        .bg(move || rgb(tone(if active() { SELECT } else { PAPER })))
+        .hover(|s| s.bg(rgb(tone(GRAY))))
+        .on_press(move || open(pos))
+        .child(
+            label(if is_text { "Text content" } else { "Name" })
+                .text_size(px(10.))
+                .text_color(rgb(tone(MUTED))),
+        )
+        .child(
+            row()
+                .flex_1()
+                .overflow_hidden()
+                .child(
+                    text(before)
+                        .text_size(px(11.))
+                        .number_of_lines(1)
+                        .text_color(rgb(tone(INK))),
+                )
+                .child(
+                    view()
+                        .rounded(px(3.))
+                        .px(px(1.))
+                        .bg(move || rgb(if active() { BLUE } else { 0xffdf89 }))
+                        .child(
+                            text(matched)
+                                .number_of_lines(1)
+                                .text_size(px(11.))
+                                .text_color(move || rgb(if active() { PAPER } else { 0x362500 })),
+                        ),
+                )
+                .child(
+                    text(after)
+                        .number_of_lines(1)
+                        .text_size(px(11.))
+                        .text_color(rgb(tone(INK))),
+                ),
+        )
 }

@@ -333,19 +333,24 @@ pub(super) fn layer(
             .with(|ls| ls.get(i).map(Symbol::from).unwrap_or_default())
     });
     let visible = computed(move || ed.layers.with(|ls| ls.get(i).is_some_and(|l| l.visible)));
-    let comp = move || {
-        let layer = symbol.get();
-        layer.component || layer.instance
-    };
-    let in_component =
-        computed(move || comp() || ed.ancestors_match(i, |_, l| l.component || l.instance));
+    let mode = computed(move || ed.layers.with(|ls| ls.get(i)?.variable_mode.clone()));
+    // Component descendants are ordinary rows. Avoid walking every ancestor for their ink.
     let color = move || {
-        if active() {
-            if in_component.get() { PURPLE } else { INK }
-        } else if in_component.get() {
-            0xc4ace7
+        symbol.with(|s| {
+            if s.component || s.instance {
+                PURPLE
+            } else if active() {
+                INK
+            } else {
+                MUTED
+            }
+        })
+    };
+    let selected_bg = move || {
+        if ed.motion.mode.get() == 3 {
+            if theme::is_dark() { 0x164531 } else { 0xd9ebe1 }
         } else {
-            0xbbbbbb
+            SELECT
         }
     };
     view()
@@ -381,7 +386,7 @@ pub(super) fn layer(
                     row()
                         .h(px(24.))
                         .rounded(px(5.))
-                        .pl(px(4. + depth.min(5) as f32 * interaction::INDENT))
+                        .pl(px(4. + interaction::indent(depth)))
                         .on_mouse_enter(move |_: &MouseEvent| {
                             hover.set(true);
                             ed.ui.hover.set(Some(i))
@@ -395,15 +400,11 @@ pub(super) fn layer(
                                 return rgb(tone(PAPER));
                             }
                             rgb(tone(if nesting() || active() {
-                                if ed.motion.mode.get() == 3 {
-                                    if theme::is_dark() { 0x164531 } else { 0xd9ebe1 }
-                                } else {
-                                    SELECT
-                                }
+                                selected_bg()
                             } else if nested.get() {
                                 return rgba((tone(SELECT) << 8) | 0x88);
                             } else if hover.get() {
-                                GRAY
+                                theme::HOVER
                             } else {
                                 PAPER
                             }))
@@ -447,7 +448,7 @@ pub(super) fn layer(
                                             layer_icon(symbol.get(), color())
                                                 .test_id(&format!("layer-icon-{i}"))
                                         }))
-                                        .child(rename(ed, i, false, ed.get(i).name))
+                                        .child(rename(ed, i, false, ed.get(i).name.clone()))
                                 },
                             )
                             .otherwise(move || {
@@ -511,16 +512,44 @@ pub(super) fn layer(
                                         .number_of_lines(1)
                                         .text_color(
                                             move || {
-                                                rgb(tone(if in_component.get() {
-                                                    PURPLE
-                                                } else {
-                                                    INK
-                                                }))
+                                                rgb(tone(
+                                                    if symbol.with(|s| s.component && !s.instance) {
+                                                        PURPLE
+                                                    } else {
+                                                        INK
+                                                    },
+                                                ))
                                             },
                                         ),
                                     )
                             }),
                         )
+                        .child(when(
+                            move || {
+                                ed.renaming.get() != Some(i)
+                                    && !hover.get()
+                                    && mode.with(Option::is_some)
+                                    && ed.layers.with(|ls| {
+                                        ls.get(i).is_some_and(|l| l.visible && !l.locked)
+                                    })
+                            },
+                            move || {
+                                center()
+                                    .test_id(&format!("layer-mode-{i}"))
+                                    .rounded(px(4.))
+                                    .h(px(16.))
+                                    .max_w(px(60.))
+                                    .px(px(4.))
+                                    .mr(px(4.))
+                                    .bg(rgb(tone(theme::FIELD)))
+                                    .child(
+                                        text(move || mode.get().unwrap_or_default())
+                                            .text_size(px(10.))
+                                            .number_of_lines(1)
+                                            .text_color(rgb(tone(MUTED))),
+                                    )
+                            },
+                        ))
                         .child(when(
                             move || {
                                 ed.renaming.get() != Some(i)
@@ -533,7 +562,13 @@ pub(super) fn layer(
                                 row()
                                     .absolute()
                                     .right(px(2.))
-                                    .bg(move || rgb(tone(if active() { SELECT } else { GRAY })))
+                                    .bg(move || {
+                                        rgb(tone(if active() {
+                                            selected_bg()
+                                        } else {
+                                            theme::HOVER
+                                        }))
+                                    })
                                     .children([false, true].into_iter().map(move |eye| {
                                         button()
                                             .w(px(24.))
@@ -577,7 +612,7 @@ pub(super) fn layer(
                 .pointer_events(PointerEvents::None)
                 .top(px(2.))
                 .h(px(interaction::ROW_HEIGHT - 4.))
-                .left(px(depth.min(5) as f32 * interaction::INDENT))
+                .left(px(interaction::indent(depth)))
                 .right(px(0.))
                 .rounded(px(5.))
                 .border_1()

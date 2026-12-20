@@ -577,7 +577,14 @@ fn editable_svg_gradient_axes_and_disconnected_strokes() {
         assert_eq!((l.fill, l.style.end_color), (0x112233, 0xaabbcc));
         assert_eq!(l.style.stops, [(40, 0xff0000)]);
         assert_eq!(d.layers[3].style.gradient, 2);
-        assert_eq!(d.layers[3].style.stops, [(71, 0)]);
+        assert!(d.layers[3].style.stops.is_empty());
+        let [a, _, _, b, x, y] = d.layers[3].style.gradient_to_layer(60., 60.);
+        assert!(
+            (a - 60.).abs() < 0.001
+                && (b - 60.).abs() < 0.001
+                && x.abs() < 0.001
+                && y.abs() < 0.001
+        );
         let line = &d.layers[4];
         assert_eq!(
             (
@@ -620,5 +627,43 @@ fn typography_computed_units_and_gradient_hard_edges() {
         let ramp = d.layers.iter().find(|l| l.style.gradient == 1).unwrap();
         assert_eq!(ramp.style.gradient_angle, 0);
         assert_eq!(ramp.style.stops, [(30, 0xff0000), (30, 0xff), (65, 0xff)]);
+    }
+}
+
+#[test]
+fn imported_ellipses_keep_offset_and_stop_opacity() {
+    for input in [
+        r#"<div style="width:100px;height:100px;background:radial-gradient(ellipse 79% 40% at 33% 24%, white 10%,rgba(0,0,255,0.5) 60%,transparent)"></div>"#,
+        r##"<svg width="100" height="100" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="g" gradientTransform="matrix(1.58 0 0 0.8 -0.46 -0.16)"><stop offset="10%" stop-color="white"/><stop offset="60%" stop-color="blue" stop-opacity=".5"/><stop offset="1" stop-opacity="0"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"##,
+    ] {
+        let doc = import(input.as_bytes()).unwrap();
+        let html = crate::export::encode(&doc.layers, 1, "HTML", None).unwrap();
+        let reopened = import(&html).unwrap();
+        for d in [&doc, &reopened] {
+            let l = d.layers.iter().find(|l| l.style.gradient == 2).unwrap();
+            assert_eq!(l.style.stop_alpha, [100, 100, 50, 0]);
+            assert_eq!(l.style.stops, [(10, 0xffffff), (60, 0xff)]);
+            let [a, _, _, b, _, _] = l.style.gradient_to_layer(100., 100.);
+            let (x, y) = l.style.gradient_center(100., 100.);
+            assert!(
+                (a - 158.).abs() < 0.001
+                    && (b - 80.).abs() < 0.001
+                    && (x - 33.).abs() < 0.001
+                    && (y - 24.).abs() < 0.001
+            );
+        }
+    }
+}
+
+#[test]
+fn dashed_svg_reopens_as_an_editable_stroke() {
+    let doc=import(br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><path d="M2 2 L72 44" fill="none" stroke="red" stroke-width="0.75" stroke-dasharray="3 2" stroke-linecap="round"/></svg>"##).unwrap();
+    let page = crate::export::encode(&doc.layers, 1, "HTML", None).unwrap();
+    let reopened = import(&page).unwrap();
+    for d in [&doc, &reopened] {
+        let l = d.layers.iter().find(|l| l.stroke).unwrap();
+        assert_eq!(l.style.stroke_dash.as_deref(), Some([3, 2].as_slice()));
+        assert_eq!(l.style.stroke_width(), 0.75);
+        assert_eq!(l.style.cap, 1);
     }
 }

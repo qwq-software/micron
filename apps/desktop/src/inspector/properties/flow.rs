@@ -30,9 +30,17 @@ pub(super) fn dropdown(
         .tooltip(tip(menu))
         .on_press(move |e: &PressEvent| paint::open(ed, e, menu))
         .child(
-            text(move || tr(get(&ed.get(i))))
-                .text_size(px(11.))
-                .text_color(rgb(tone(INK))),
+            text(move || {
+                let l = ed.get(i);
+                if menu == "Font family" {
+                    l.font_name().to_owned()
+                } else {
+                    tr(get(&l)).to_owned()
+                }
+            })
+            .number_of_lines(1)
+            .text_size(px(11.))
+            .text_color(rgb(tone(INK))),
         )
         .child(spacer())
         .child(down())
@@ -278,9 +286,12 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                             "Last on top"
                         }
                     }))
-                    .child(option("Individual padding", separate, move || {
-                        expanded.set(Some(!separate()))
-                    }))
+                    .child(
+                        inspector_fold("Individual padding", separate, label("Individual padding"))
+                            .test_id("Individual padding")
+                            .h(px(theme::CONTROL))
+                            .on_press(move || expanded.set(Some(!separate()))),
+                    )
                     .child(when(separate, move || {
                         view()
                             .gap(px(5.))
@@ -296,10 +307,9 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                                             "Padding left",
                                         ][a],
                                         ["Top", "Right", "Bottom", "Left"][a],
-                                        move |l| l.style.insets.unwrap_or([l.style.padding; 4])[a],
+                                        move |l| l.style.padding_edges()[a],
                                         move |l, n| {
-                                            let mut edges =
-                                                l.style.insets.unwrap_or([l.style.padding; 4]);
+                                            let mut edges = l.style.padding_edges();
                                             edges[a] = n;
                                             l.set_padding_edges(edges);
                                         },

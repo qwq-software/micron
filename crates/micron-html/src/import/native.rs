@@ -79,13 +79,7 @@ pub(super) fn layout(l: &mut Layer, s: &Style, b: &Layout, parent_flow: usize) {
             d.maybe_resolve(None, |_, _| 0.)
                 .map_or(0, |v| (v + edges[a]).round().clamp(0., 100000.) as i32)
         };
-        l.style.minimum[a] = fixed(min);
-        let hi = fixed(max);
-        l.style.maximum[a] = if hi > 0 {
-            hi.max(l.style.minimum[a])
-        } else {
-            0
-        };
+        l.style.set_axis_limits(a, fixed(min), fixed(max));
     }
     if s.position != Position::Absolute
         && matches!(parent_flow, 1 | 2)
@@ -122,7 +116,7 @@ pub(super) fn layout(l: &mut Layer, s: &Style, b: &Layout, parent_flow: usize) {
     };
     let x = gap(s.gap.width, b.size.width);
     let y = gap(s.gap.height, b.size.height);
-    (l.gap, l.style.gap_y) = if vertical { (y, x) } else { (x, y) };
+    [l.gap, l.style.gap_y] = l.flow_axes([x, y]);
     let (p, r) = (b.padding, b.border);
     l.style.insets = Some(
         [
@@ -145,9 +139,6 @@ pub(super) fn layout(l: &mut Layer, s: &Style, b: &Layout, parent_flow: usize) {
         AlignItems::END | AlignItems::FLEX_END => 2,
         _ => 0,
     };
-    l.style.alignment = if vertical {
-        main * 3 + cross
-    } else {
-        cross * 3 + main
-    };
+    let xy = l.flow_axes([main, cross]);
+    l.style.set_alignment_xy(xy);
 }

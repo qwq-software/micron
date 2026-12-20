@@ -63,75 +63,35 @@ pub(crate) fn expanded(ed: Editor) -> View {
     let Some(l) = ed.layers.with_untracked(|ls| ls.get(i).cloned()) else {
         return view();
     };
-    let Some(sheet) = l.style.sheet else {
+    let Some(sheet) = l.style.sheet.clone() else {
         return view();
     };
     let id = l.archive_id;
     match sheet {
-        CanvasSheet::Code(source) if source.is_empty() => {
-            let choice = signal(None);
-            view()
-                .absolute()
-                .size_full()
-                .bg(rgb(tone(PAPER)))
-                .child(dynamic(move || {
-                    if let Some(format) = choice.get() {
-                        let source = if format == Format::Wgsl { EXAMPLE } else { "" };
-                        return editing(ed, i, id, l.name.clone(), format, source.into());
-                    }
-                    let option = move |format, name, svg, file| {
-                        button()
-                            .test_id(name)
-                            .w(px(136.))
-                            .h(px(104.))
-                            .gap(px(6.))
-                            .border_1()
-                            .border_color(rgb(tone(LINE)))
-                            .hover(|v| v.bg(rgb(tone(SELECT))).border_color(rgb(tone(BLUE))))
-                            .on_press(move || choice.set(Some(format)))
-                            .child(icon(svg, 22., BLUE))
-                            .child(bold(name))
-                            .child(text(file).text_size(px(11.)).text_color(rgb(tone(MUTED))))
-                    };
-                    center()
-                        .flex_1()
-                        .gap(px(16.))
-                        .child(bold("Build with code"))
-                        .child(
-                            row()
-                                .gap(px(12.))
-                                .child(option(
-                                    Format::Html,
-                                    "HTML + CSS",
-                                    glyph!("file"),
-                                    "index.html",
-                                ))
-                                .child(option(
-                                    Format::Wgsl,
-                                    "Shader",
-                                    glyph!("braces"),
-                                    "shader.wgsl",
-                                )),
-                        )
-                        .child(
-                            button()
-                                .test_id("Cancel sheet")
-                                .px(px(14.))
-                                .h(px(28.))
-                                .on_press(move || ed.dismiss_popup())
-                                .child(label("Cancel")),
-                        )
-                }))
-        }
-        CanvasSheet::Code(source) => editing(ed, i, id, l.name, Format::Html, source),
-        CanvasSheet::Wgsl(source) => editing(ed, i, id, l.name, Format::Wgsl, source),
-        CanvasSheet::Spec(source) => editing(ed, i, id, l.name, Format::Markdown, source),
+        CanvasSheet::Code(source) => editing(ed, i, id, l.name.clone(), Format::Html, source),
+        CanvasSheet::Spec(source) => editing(ed, i, id, l.name.clone(), Format::Markdown, source),
     }
 }
 
 fn editing(ed: Editor, i: usize, id: u64, name: String, format: Format, source: String) -> View {
     let code = format != Format::Markdown;
     let buffer = signal(SharedString::from(source));
+    // Only splice the active buffer into the page on a tab change, preview or save.
+    let page = signal(SharedString::from(""));
+    let active = signal(CodeFile::Html);
+    let combined = move || {
+        active
+            .get_untracked()
+            .write(&page.get_untracked(), &buffer.get_untracked())
+    };
+    let switch = move |file: CodeFile| {
+        if active.get_untracked() != file {
+            let html = combined();
+            buffer.set(SharedString::from(file.read(&html).to_owned()));
+            page.set(html.into());
+            active.set(file);
+        }
+    };
     let project = ed.archive_id.get_untracked();
     let show_preview = signal(false);
     let reload = signal(0_u64);
@@ -139,17 +99,18 @@ fn editing(ed: Editor, i: usize, id: u64, name: String, format: Format, source: 
     let close = move || ed.dismiss_popup();
     let save_close = move || {
         if ed.archive_id.get() == project {
-            save(ed, i, id, format.wrap(buffer.get().to_string()));
+            save(ed, i, id, format.wrap(combined()));
         }
         close()
     };
     let open_file = move || {
-        import(ed, format, move |s| {
+        import(ed, format, move |file, s| {
             if ed.popup.get() == "Sheet editor"
                 && ed.archive_id.get() == project
                 && ed.selected.get() == Some(i)
                 && ed.get(i).archive_id == id
             {
+                switch(file);
                 buffer.set(s.into());
                 show_preview.set(false);
             }
@@ -273,7 +234,7 @@ fn editing(ed: Editor, i: usize, id: u64, name: String, format: Format, source: 
                     .test_id("Browser view")
                     .child(dynamic(move || {
                         let revision = reload.get();
-                        let source = buffer.get();
+                        let source = combined();
                         if source.trim().is_empty() {
                             center()
                                 .flex_1()
@@ -286,7 +247,7 @@ fn editing(ed: Editor, i: usize, id: u64, name: String, format: Format, source: 
                                         .child(label(format.open_label())),
                                 )
                         } else {
-                            preview(ed, &source, format == Format::Wgsl, revision)
+                            preview(&source, revision)
                         }
                     }))
             } else {
@@ -306,46 +267,60 @@ fn editing(ed: Editor, i: usize, id: u64, name: String, format: Format, source: 
                         .gap(px(8.))
                         .border_b_1()
                         .border_color(rgb(tone(LINE)))
-                        .child(icon(
-                            if format == Format::Wgsl {
-                                glyph!("braces")
-                            } else {
-                                glyph!("file")
-                            },
-                            14.,
-                            MUTED,
-                        ))
-                        .child(label(if format == Format::Wgsl {
-                            "shader.wgsl"
-                        } else {
-                            "index.html"
-                        })),
+                        .children(
+                            [
+                                (CodeFile::Html, "index.html"),
+                                (CodeFile::Css, "style.css"),
+                                (CodeFile::Js, "script.js"),
+                            ]
+                            .into_iter()
+                            .map(move |(file, title)| {
+                                button()
+                                    .test_id(title)
+                                    .h(px(26.))
+                                    .px(px(8.))
+                                    .flex_shrink_0()
+                                    .bg(move || {
+                                        rgb(tone(if active.get() == file { GRAY } else { PAPER }))
+                                    })
+                                    .on_press(move || switch(file))
+                                    .child(label(title))
+                            }),
+                        ),
                 )
             })
             .child(if code {
-                let wgsl = format == Format::Wgsl;
                 view()
                     .test_id("Code editor")
                     .flex_1()
                     .w_full()
                     .overflow_hidden()
-                    .child(
+                    .child(dynamic(move || {
+                        let file = active.get();
                         nsh_base::editor()
-                            .language(if wgsl { "wgsl" } else { "html" })
+                            .language(match file {
+                                CodeFile::Html => "html",
+                                CodeFile::Css => "css",
+                                CodeFile::Js => "js",
+                            })
                             .font_family("JetBrains Mono")
                             .font_size(px(13.))
                             .line_height(px(21.))
                             .auto_focus(true)
                             .line_numbers(true)
                             .indent_guides(true)
-                            .tab_size(if wgsl { 4u32 } else { 2u32 })
+                            .tab_size(2u32)
                             .auto_indent(true)
                             .folding(true)
                             .active_line(true)
                             .value(move || buffer.get())
-                            .on_change(move |s: &SharedString| buffer.set(s.clone()))
-                            .size_full(),
-                    )
+                            .on_change(move |s: &SharedString| {
+                                if active.get_untracked() == file {
+                                    buffer.set(s.clone())
+                                }
+                            })
+                            .size_full()
+                    }))
             } else {
                 view().items_center().flex_1().child(
                     view().w_full().max_w(px(816.)).flex_1().p(px(46.)).child(

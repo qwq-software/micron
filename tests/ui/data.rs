@@ -11,6 +11,7 @@ pub fn variables() -> Vec<document::Variable> {
     .into_iter()
     .enumerate()
     .map(|(id, (group, name, value))| document::Variable {
+        formula: None,
         collection: "Collection 1".into(),
         modes: None,
         alias: None,

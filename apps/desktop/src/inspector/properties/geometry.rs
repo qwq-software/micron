@@ -31,7 +31,7 @@ pub(super) fn grid_tracks(ed: Editor, i: usize) -> View {
     for (a, id) in ["Column tracks", "Row tracks"].into_iter().enumerate() {
         let invalid = signal(false);
         let value = move || {
-            ed.get(i).style.tracks.unwrap_or_default()[a]
+            ed.get(i).style.tracks.clone().unwrap_or_default()[a]
                 .iter()
                 .map(|&t| {
                     if t < 0 {

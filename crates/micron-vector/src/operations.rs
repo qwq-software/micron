@@ -5,6 +5,9 @@ pub enum Operation {
     Simplify(u8),
     Bend(usize, Option<[f32; 4]>),
 }
+pub fn tolerance(w: f64, h: f64, detail: u8) -> f64 {
+    w.hypot(h) * 0.05 * (1. - detail.min(100) as f64 / 100.).powi(2)
+}
 impl Operation {
     pub fn apply(self, source: &Layer) -> Result<Layer, &'static str> {
         if source.locked || source.instance || source.style.bitmap.is_some() {
@@ -95,7 +98,7 @@ impl Operation {
                     return Ok(source.clone());
                 }
                 let (w, h) = (l.exact(2) as f32, l.exact(3) as f32);
-                let tol = w.hypot(h) * 0.05 * (1. - detail as f32 / 100.).powi(2);
+                let tol = tolerance(w as f64, h as f64, detail);
                 let xy = |i: usize| {
                     let p = l.points[i];
                     (p.0 * w, p.1 * h)
@@ -103,7 +106,7 @@ impl Operation {
                 let last = l.points.len() - 1;
                 let indices = simplify_indices(
                     l.points.len(),
-                    tol as f64,
+                    tol,
                     |i| {
                         let (x, y) = xy(i);
                         (x as f64, y as f64)

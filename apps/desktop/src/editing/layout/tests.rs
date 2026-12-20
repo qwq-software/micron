@@ -270,26 +270,6 @@ fn between_uses_only_visible_flow_members() {
     assert_eq!((ls[1].x, ls[1].y, ls[2].y), (70, 73, 143));
 }
 #[test]
-fn wrap_words_cjk_and_graphemes() {
-    let count = |s: &str| s.graphemes(true).count() as i32;
-    assert_eq!(
-        wrap("one two three", 6, usize::MAX, count),
-        ["one", "two", "three"]
-    );
-    assert_eq!(wrap("设计UI", 2, usize::MAX, count), ["设计", "UI"]);
-    assert_eq!(wrap("a👩‍💻bc", 2, usize::MAX, count), ["a👩‍💻", "bc"]);
-    assert_eq!(wrap("", 2, usize::MAX, count), [""]);
-    let calls = std::cell::Cell::new(0);
-    let text = "设计👩‍💻 ".repeat(200);
-    let limited = wrap(&text, 3, 2, |s| {
-        calls.set(calls.get() + 1);
-        count(s)
-    });
-    assert_eq!(limited, ["设计👩‍💻", "设计👩‍💻"]);
-    assert!(calls.get() < 20);
-}
-
-#[test]
 fn implicit_grid_matches_explicit_tracks_with_fractional_alignment() {
     let mut ls = tree();
     ls[0].flow = 3;
@@ -448,23 +428,6 @@ fn cross_fill_rewrap_does_not_reuse_previous_full_height_or_width() {
 }
 
 #[test]
-fn locked_limits_pair_both_axes_and_preserve_unlocked_limits() {
-    let mut l = tree().remove(1);
-    l.style.lock_ratio = true;
-    set_dimension(&mut l, 0, 83.5, true);
-    set_limit(&mut l, 1, false, 25);
-    assert_eq!(l.style.minimum, [50, 25]);
-    set_limit(&mut l, 0, true, 40);
-    assert_eq!(l.style.minimum, [40, 20]);
-    assert_eq!(l.style.maximum, [40, 20]);
-    set_limit(&mut l, 1, true, 0);
-    assert_eq!(l.style.maximum, [0, 0]);
-    l.style.lock_ratio = false;
-    set_limit(&mut l, 0, false, 0);
-    assert_eq!(l.style.minimum, [0, 20]);
-}
-
-#[test]
 fn linked_dimensions_keep_fractional_ratio_and_respect_both_limits() {
     let mut l = tree().remove(1);
     l.style.sizing = [Fill, Hug];
@@ -585,4 +548,74 @@ fn fractional_frame_constraints_keep_local_offsets_and_reverse_cleanly() {
         [ls[2].exact(2), ls[2].exact(1), ls[2].exact(3)],
         [40.125, 80., 20.25]
     );
+}
+
+#[test]
+fn gap_handles_cover_all_vertical_gaps_inside_padding() {
+    let mut ls = tree();
+    ls.push(ls[1].clone());
+    ls[0].style.container = true;
+    ls[0].flow = 1;
+    ls[0].gap = 8;
+    ls[0].style.insets = Some([4, 10, 4, 10]);
+    solve(&mut ls, &[0, 1, 2, 3], []);
+    let g = gap_marks(&ls, 0, &[1, 2, 3]);
+    assert!(g[0].is_empty());
+    assert_eq!(g[1].len(), 2);
+    assert_eq!(g[1][0].size, [280., 8.]);
+    assert_eq!(g[1][1].center, [150., 56.]);
+}
+
+#[test]
+fn resize_branch_matches_full_layout_and_skips_other_roots() {
+    let mut ls = tree();
+    ls[0].style.container = true;
+    ls[0].flow = 2;
+    ls[0].gap = 12;
+    ls[1].style.sizing[0] = Fill;
+    ls[0].w = 400;
+    let mut other = Layer::new("other", 0);
+    other.kind = 1;
+    other.w = 50;
+    other.style.minimum[0] = 400;
+    ls.push(other);
+    let parents = ls.iter().map(|l| (l.page, l.parent)).collect::<Vec<_>>();
+    let index = crate::tree::index_pages(&parents, &[3, 0, 1, 2], &Default::default());
+    let mut expected = ls.clone();
+    solve(&mut expected, &[0, 1, 2], [(0, 300., 100.)]);
+    solve_root(&mut ls, &index, 0, 0, Some((0, 300., 100.)));
+    assert!(ls == expected);
+    assert_eq!(ls[1].w, 348);
+    assert_eq!(ls[3].w, 50);
+}
+
+#[test]
+fn font_auto_size_cache_tracks_indent_constraints_and_content() {
+    let runtime = ui::element::Runtime::default();
+    let _guard = runtime.enter();
+    let mut l = Layer::new("Label", 0);
+    l.style.typography.no_kerning = true;
+    l.kind = 4;
+    l.style.sizing = [Hug; 2];
+    l.content = "AV".into();
+    l.measure_label();
+    let base = l.w;
+    l.style.typography.indent = 17;
+    l.measure_label();
+    assert_eq!(l.w, base + 17);
+    l.content = "AV AV AV".into();
+    l.measure_label();
+    assert!(l.w > base + 17);
+    l.style.maximum[0] = base + 17;
+    l.measure_label();
+    assert_eq!(l.w, base + 17);
+    assert!(l.h > l.leading());
+    l.style.maximum[0] = 0;
+    l.content = "AV".into();
+    l.measure_label();
+    assert_eq!(l.w, base + 17);
+    assert!((l.exact(3) - f64::from(l.leading_px())).abs() < 0.001);
+    let measured = [l.exact(2), l.exact(3)];
+    l.measure_label();
+    assert_eq!(measured, [l.exact(2), l.exact(3)]);
 }

@@ -20,7 +20,7 @@ pub struct Target {
 
     ids: Vec<usize>,
 }
-fn writable(ed: Editor) -> bool {
+pub(crate) fn writable(ed: Editor) -> bool {
     ed.project_open.get() && !ed.preview.get()
 }
 pub fn context(
@@ -60,8 +60,7 @@ pub fn context(
                 item["kind"]=json!(match sheet {
                     CanvasSheet::Spec(_) => "Spec",
                     CanvasSheet::Code(s) if s.is_empty() => "Code",
-                    CanvasSheet::Code(_) => "HTML + CSS",
-                    CanvasSheet::Wgsl(_) => "WGSL",
+                    CanvasSheet::Code(_) => "HTML + CSS + JS",
                 });
             }
             if l.target.is_some() || l.interaction.is_some() {
@@ -495,7 +494,7 @@ fn prototype_agent_scoped_navigation() {
         assert_eq!(ed.get(0).target, None);
         bridge::execute(ed, &ed.plan.get()).unwrap();
         assert_eq!(ed.get(0).target, Some(1));
-        assert_eq!(ed.get(0).interaction.unwrap().smart_ms, Some(250));
+        assert_eq!(ed.get(0).interaction.clone().unwrap().smart_ms, Some(250));
         ed.history(false);
         assert_eq!(ed.get(0).target, None);
         assert!(ed.get(0).interaction.is_none());

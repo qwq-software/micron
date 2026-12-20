@@ -6,15 +6,13 @@ pub(super) fn panel(ed: Editor) -> View {
     let query = signal(String::new());
     let filter = signal(0usize);
     let menu = signal(false);
-    let tools = signal(false);
     view()
         .test_id("Dev plugins")
         .pb(px(24.))
         .child(
             row()
                 .h(px(40.))
-                .pl(px(16.))
-                .pr(px(8.))
+                .px(px(16.))
                 .gap(px(8.))
                 .child(icon(glyph!("search"), 14., MUTED))
                 .child(
@@ -25,52 +23,9 @@ pub(super) fn panel(ed: Editor) -> View {
                         .text_color(rgb(tone(INK)))
                         .text_size(px(11.))
                         .on_change(move |s: &str| query.set(s.to_owned())),
-                )
-                .child(
-                    button()
-                        .test_id("Plugin options")
-                        .tooltip(tip("More"))
-                        .w(px(24.))
-                        .h(px(24.))
-                        .child(icon(glyph!("plugin-options"), 16., INK))
-                        .on_press(move || {
-                            menu.set(false);
-                            tools.update(|v| *v = !*v)
-                        }),
                 ),
         )
         .child(divider())
-        .child(when(
-            move || tools.get(),
-            move || {
-                let mut options = view().px(px(8.)).py(px(4.)).child(
-                    button()
-                        .test_id("Dev run file")
-                        .h(px(28.))
-                        .items_start()
-                        .px(px(8.))
-                        .on_press(move || {
-                            tools.set(false);
-                            chrome::run(ed, "Run plugin…")
-                        })
-                        .child(label("Run plugin…")),
-                );
-                if ed.catalog.configured {
-                    options = options.child(
-                        button()
-                            .h(px(28.))
-                            .items_start()
-                            .px(px(8.))
-                            .on_press(move || {
-                                tools.set(false);
-                                ed.catalog.import(ed)
-                            })
-                            .child(label("Import plugin…")),
-                    );
-                }
-                options.child(divider())
-            },
-        ))
         .child(
             row().px(px(8.)).pt(px(12.)).child(
                 outline()
@@ -79,10 +34,7 @@ pub(super) fn panel(ed: Editor) -> View {
                     .px(px(8.))
                     .gap(px(10.))
                     .hover(|v| v.bg(rgb(tone(GRAY))))
-                    .on_press(move || {
-                        tools.set(false);
-                        menu.update(|v| *v = !*v)
-                    })
+                    .on_press(move || menu.update(|v| *v = !*v))
                     .child(dynamic(move || label(FILTERS[filter.get()])))
                     .child(down()),
             ),

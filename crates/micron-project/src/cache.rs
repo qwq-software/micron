@@ -3,12 +3,12 @@
 use super::*;
 type DigestKey = [u8; 32];
 type Member = (DigestKey, Vec<u8>);
-type CachedJson = (DigestKey, Arc<Vec<u8>>);
-static MEMBERS: LazyLock<Mutex<HashMap<String, CachedJson>>> = LazyLock::new(Mutex::default);
-pub(super) fn json(out: &mut Writer, path: &str, bytes: &[u8]) -> io::Result<()> {
+type CachedMember = (DigestKey, Arc<Vec<u8>>);
+static MEMBERS: LazyLock<Mutex<HashMap<String, CachedMember>>> = LazyLock::new(Mutex::default);
+pub(super) fn compressed(out: &mut Writer, path: &str, bytes: &[u8]) -> io::Result<()> {
     let opts = SimpleFileOptions::default()
         .last_modified_time(zip::DateTime::default())
-        .compression_method(CompressionMethod::Deflated)
+        .compression_method(CompressionMethod::Zstd)
         .compression_level(Some(1));
     if bytes.len() < 1024 {
         out.start_file(
@@ -19,7 +19,12 @@ pub(super) fn json(out: &mut Writer, path: &str, bytes: &[u8]) -> io::Result<()>
         )?;
         return out.write_all(bytes);
     }
-    let key: DigestKey = digest(bytes);
+    // A font path is already derived from SHA-256 by the writer.
+    let key: DigestKey = if path.ends_with(".font") {
+        digest(path.as_bytes())
+    } else {
+        digest(bytes)
+    };
     // Cache by exact input digest even for large, mostly unchanged pages.
     // Never hold the shared cache lock while compressing or copying a member.
     let cached = MEMBERS
@@ -42,7 +47,9 @@ pub(super) fn json(out: &mut Writer, path: &str, bytes: &[u8]) -> io::Result<()>
             // Component-heavy designs can churn through hundreds of small
             // members between two saves. Retain expensive page members first.
             if map.len() >= 512 {
-                map.retain(|name, _| name.starts_with("pages/"));
+                map.retain(|name, _| {
+                    name.starts_with("pages/") || name.ends_with(".font") || name == "tree.kiwi"
+                });
             }
             if map.len() >= 512
                 || map.values().map(|(_, v)| v.len()).sum::<usize>() + data.len() > LIMIT

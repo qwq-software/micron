@@ -129,6 +129,25 @@ pub(super) fn apply_override(l: &mut Layer, v: &V) -> Result<()> {
     Ok(())
 }
 
+fn place_part(part: &mut Layer, world: Transform, [w, h]: [f64; 2], scale: f64) -> Result<()> {
+    if !scale.is_finite() {
+        return Err(INVALID);
+    }
+    world.place(part, w, h)?;
+    if scale != 1. {
+        let scaled = |n: i32| (n as f64 * scale).round() as i32;
+        if part.stroke {
+            let width = part.style.stroke_width() * scale as f32;
+            part.style.set_stroke_width(width);
+        }
+        part.radius = scaled(part.radius);
+        if part.kind == 4 {
+            part.scale_text_metrics(scale as f32);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn expand(
     d: &mut Document,
     instances: Vec<(usize, Id, &V)>,
@@ -140,18 +159,35 @@ pub(super) fn expand(
     let children = children(d);
     let mut extra = HashMap::new();
     let mut overrides = HashMap::new();
-    for &(i, reference, symbol) in &instances {
+    let mut scales = HashMap::new();
+    let mut geometry = HashMap::new();
+    for &(i, reference, node) in &instances {
+        let symbol = field(node, "symbolData");
+        let scale = f64::from(num(symbol, "uniformScaleFactor", 1.));
+        if !scale.is_finite() || scale <= 0. {
+            return Err(INVALID);
+        }
+        if scale != 1. {
+            scales.insert(i, scale);
+        }
         if let Some(&source) = indices.get(&reference) {
             if !d.layers[source].component {
                 return Err(INVALID);
             }
             d.layers[i].source = Some(source);
         }
-        for v in field(symbol, "symbolOverrides")
+        let explicit = field(symbol, "symbolOverrides")
             .as_array()
             .into_iter()
             .flatten()
-        {
+            .map(|v| (v, false));
+        let derived = field(node, "derivedSymbolData")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| v.get("size").is_some() || v.get("transform").is_some())
+            .map(|v| (v, true));
+        for (v, computed) in explicit.chain(derived) {
             let Some(ids) = field(field(v, "guidPath"), "guids").as_array() else {
                 continue;
             };
@@ -165,7 +201,12 @@ pub(super) fn expand(
             else {
                 continue;
             };
-            if path.len() == 1 && Some(path[0]) == d.layers[i].source {
+            if computed {
+                geometry
+                    .entry(i)
+                    .or_insert_with(HashMap::new)
+                    .insert(path, v);
+            } else if path.len() == 1 && Some(path[0]) == d.layers[i].source {
                 apply_override(&mut d.layers[i], v)?;
             } else {
                 overrides
@@ -183,10 +224,10 @@ pub(super) fn expand(
             continue;
         }
         let mut parts = vec![];
-        let mut pending = vec![(source, i, vec![i], 0)];
-        while let Some((original, copy, path, depth)) = pending.pop() {
-            let dx = d.layers[copy].exact(0) - d.layers[original].exact(0);
-            let dy = d.layers[copy].exact(1) - d.layers[original].exact(1);
+        let mut pending = vec![(source, i, vec![i], 0, scales.get(&i).copied().unwrap_or(1.))];
+        while let Some((original, copy, path, depth, scale)) = pending.pop() {
+            let parent = Transform::layer(&d.layers[copy]);
+            let inverse = Transform::layer(&d.layers[original]).inverse();
             for &j in &children[original] {
                 if d.layers.len() >= MAX_LAYERS || depth >= 100 {
                     return Err("FIG document too complex");
@@ -199,11 +240,31 @@ pub(super) fn expand(
                 part.parent = Some(copy);
                 part.page = d.layers[i].page;
                 part.master_part = Some(j);
-                part.translate_precise(dx, dy);
+                let mut local = inverse.compose(Transform::layer(&part));
+                let mut size = [part.exact(2), part.exact(3)];
                 let mut target = path.clone();
                 target.push(j);
                 // Inner defaults first, enclosing instance overrides last.
+                // An inner instance's resolved geometry is in its own coordinates.
+                // Apply only enclosing scales to a resolved size or translation.
+                let mut factor = scale;
+                let mut size_factor = scale;
+                let mut position_factor = scale;
                 for pos in (0..path.len()).rev() {
+                    factor /= scales.get(&path[pos]).copied().unwrap_or(1.);
+                    if let Some(v) = geometry
+                        .get(&path[pos])
+                        .and_then(|m| m.get(&target[pos + 1..]))
+                    {
+                        if let Some(s) = v.get("size") {
+                            size = [num(s, "x", 0.) as f64, num(s, "y", 0.) as f64];
+                            size_factor = factor;
+                        }
+                        if v.get("transform").is_some() {
+                            local = Transform::read(v);
+                            position_factor = factor;
+                        }
+                    }
                     if let Some(v) = overrides
                         .get(&path[pos])
                         .and_then(|m| m.get(&target[pos + 1..]))
@@ -211,11 +272,25 @@ pub(super) fn expand(
                         apply_override(&mut part, v)?;
                     }
                 }
+                local.0[2] *= position_factor;
+                local.0[5] *= position_factor;
+                place_part(
+                    &mut part,
+                    parent.compose(local),
+                    size.map(|v| v * size_factor),
+                    scale,
+                )?;
                 let k = d.layers.len();
                 if let Some(master) = part.source {
-                    pending.push((master, k, target, depth + 1));
+                    pending.push((
+                        master,
+                        k,
+                        target,
+                        depth + 1,
+                        scale * scales.get(&j).copied().unwrap_or(1.),
+                    ));
                 } else if !children[j].is_empty() {
-                    pending.push((j, k, path.clone(), depth + 1));
+                    pending.push((j, k, path.clone(), depth + 1, scale));
                 }
                 d.layers.push(part);
                 parts.push(k);
@@ -309,4 +384,95 @@ fn large_component_exchange() {
         PARTS * COPIES
     );
     assert!(export(&reopened).unwrap() == bytes);
+}
+
+#[test]
+fn instance_rotation_places_the_part_about_the_master_center() {
+    let mut master = Layer::new("Master", 0);
+    master.kind = 1;
+    master.component = true;
+    master.w = 40;
+    master.h = 20;
+    let mut part = Layer::new("Mark", 0);
+    part.kind = 2;
+    part.w = 4;
+    part.h = 6;
+    part.parent = Some(0);
+    let mut instance = master.clone();
+    instance.component = false;
+    instance.instance = true;
+    instance.source = Some(0);
+    instance.angle = 90;
+    instance.x = 100;
+    let mut d = Document::blank();
+    let mut inherited = part.clone();
+    inherited.parent = Some(2);
+    inherited.master_part = Some(1);
+    inherited.x = 125;
+    inherited.y = -11;
+    inherited.angle = 90;
+    d.layers = vec![master, part, instance, inherited];
+    d.order = vec![0, 1, 2, 3];
+    let back = import(&export(&d).unwrap()).unwrap();
+    let mark = &back.layers[3];
+    assert_eq!((mark.x, mark.y, mark.angle), (125, -11, 90));
+}
+
+#[test]
+fn scaled_nested_instances_use_resolved_local_coordinates() {
+    use kiwi::Value::Float;
+    use write::{id, matrix, obj};
+    let mut doc = Document::blank();
+    let mut master = Layer::new("Preview", 0);
+    master.kind = 1;
+    master.component = true;
+    master.w = 390;
+    master.h = 307;
+    let mut copy = master.clone();
+    copy.component = false;
+    copy.instance = true;
+    copy.w = 156;
+    copy.x = 100;
+    let mut group = Layer::new("Offset", 0);
+    group.parent = Some(0);
+    group.x = -220;
+    group.w = 832;
+    let mut nested = copy.clone();
+    nested.parent = Some(1);
+    nested.x = 62;
+    let mut inner = master.clone();
+    inner.x = 1200;
+    let mut path = Layer::new("Arc", 0);
+    path.x = 1210;
+    path.w = 30;
+    path.parent = Some(4);
+    path.stroke = true;
+    path.style.set_stroke_width(3.);
+    let mut label = path.clone();
+    label.x = 1200;
+    doc.layers = vec![master, group, nested, copy, inner, path, label];
+    doc.order = (0..7).collect();
+    let data = |scale| obj([("symbolData", obj([("uniformScaleFactor", Float(scale))]))]);
+    let root = data(0.4);
+    let child = obj([(
+        "derivedSymbolData",
+        V::Array(vec![obj([
+            ("guidPath", obj([("guids", V::Array(vec![id(6)]))])),
+            ("size", obj([("x", Float(20.)), ("y", Float(10.))])),
+            ("transform", matrix([1., 0., 5., 0., 1., 2.])),
+        ])]),
+    )]);
+    expand(
+        &mut doc,
+        vec![(3, (0, 0), &root), (2, (0, 4), &child)],
+        &HashMap::from([((0, 0), 0), ((0, 4), 4), ((0, 6), 6)]),
+    )
+    .unwrap();
+    let arc = &doc.layers[9];
+    assert!((arc.exact(0) - 128.8).abs() < 0.002);
+    assert_eq!(arc.w, 12);
+    assert_eq!(arc.style.stroke_width(), 1.2);
+    let label = &doc.layers[10];
+    assert!((label.exact(0) - 126.8).abs() < 0.002);
+    assert_eq!((label.w, label.h), (8, 4));
 }

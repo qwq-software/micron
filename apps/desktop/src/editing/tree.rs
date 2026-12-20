@@ -1,5 +1,60 @@
 use crate::*;
 
+// Reuse the nearby drop targets across pointer samples. Keep original paint
+// order and let drop_parent perform the exact path, clipping and slot tests.
+pub(crate) struct DropWindow {
+    key: (usize, u64),
+    center: [f64; 2],
+    radius: f64,
+    ids: Vec<usize>,
+    lanes: Option<(usize, Vec<Vec<usize>>)>,
+}
+
+impl DropWindow {
+    fn candidates<'a>(
+        slot: &'a mut Option<Self>,
+        ed: Editor,
+        ls: &[Layer],
+        x: f64,
+        y: f64,
+    ) -> &'a [usize] {
+        let key = (ed.page.get(), ed.changes.with(|m| m.serial));
+        if slot.as_ref().is_none_or(|cache| {
+            cache.key != key
+                || (x - cache.center[0]).abs().max((y - cache.center[1]).abs()) > cache.radius
+        }) {
+            let radius = 128. / f64::from(ed.zoom_factor());
+            let mut ids = slot.take().map_or_else(Vec::new, |cache| cache.ids);
+            ids.clear();
+            let order = ed.nearby([
+                (x - radius) as f32,
+                (y - radius) as f32,
+                (x + radius) as f32,
+                (y + radius) as f32,
+            ]);
+            ids.extend(order.into_iter().filter(|&id| {
+                let l = &ls[id];
+                if !matches!(l.kind, 1 | 5) && l.master_part.is_none() {
+                    return false;
+                }
+                let [left, top, right, bottom] = layout::world_edges(l);
+                left <= x + radius
+                    && top <= y + radius
+                    && right >= x - radius
+                    && bottom >= y - radius
+            }));
+            *slot = Some(Self {
+                key,
+                center: [x, y],
+                radius,
+                ids,
+                lanes: None,
+            });
+        }
+        &slot.as_ref().unwrap().ids
+    }
+}
+
 // Resolve each parent chain once, even when children precede their parents
 // in stacking order. A provisional false also bounds malformed cycles.
 pub(crate) fn subtree_mask(
@@ -74,44 +129,149 @@ fn paint_order(parents: &[(usize, Option<usize>)], order: &[usize], page: usize)
 }
 // A frame and its descendants form a single stacking context. The document's
 // flat order determines sibling order, not a child's rank against other frames.
+#[cfg(test)]
 pub fn ranked_order(
     parents: &[(usize, Option<usize>)],
     order: &[usize],
     page: usize,
     ranks: &std::collections::BTreeMap<usize, usize>,
 ) -> Vec<usize> {
-    let mut children = vec![Vec::new(); parents.len()];
+    index_pages(parents, order, ranks)
+        .pages
+        .remove(&page)
+        .unwrap_or_default()
+}
+
+// Paint order is depth-first. Store a half-open interval per active layer so
+// subtree moves and single selections never walk unrelated ancestor chains.
+#[derive(PartialEq)]
+pub(crate) struct PageIndex {
+    pub pages: std::collections::HashMap<usize, Vec<usize>>,
+    spans: Vec<(usize, usize)>,
+}
+impl PageIndex {
+    // Resolve the page once per batch instead of hashing it for every layer.
+    pub(crate) fn paint_rank(&self, page: usize) -> impl Fn(usize) -> usize + '_ {
+        let order = self.pages.get(&page).map(Vec::as_slice).unwrap_or_default();
+        move |id| {
+            if let Some(&(a, b)) = self.spans.get(id)
+                && a < b
+                && b <= order.len()
+                && order[a] == id
+            {
+                a
+            } else {
+                usize::MAX
+            }
+        }
+    }
+
+    pub fn span(&self, page: usize, id: usize) -> Option<(usize, usize)> {
+        (!self.branch(page, id).is_empty()).then(|| self.spans[id])
+    }
+    pub fn contains(&self, page: usize, root: usize, id: usize) -> bool {
+        if self.branch(page, root).is_empty() || self.branch(page, id).is_empty() {
+            return false;
+        }
+        let (a, b) = self.spans[root];
+        (a..b).contains(&self.spans[id].0)
+    }
+    pub fn branch(&self, page: usize, id: usize) -> &[usize] {
+        let Some(&(a, b)) = self.spans.get(id) else {
+            return &[];
+        };
+        self.pages
+            .get(&page)
+            .and_then(|v| v.get(a..b))
+            .filter(|v| v.first() == Some(&id))
+            .unwrap_or_default()
+    }
+}
+pub(crate) fn index_pages(
+    parents: &[(usize, Option<usize>)],
+    order: &[usize],
+    ranks: &std::collections::BTreeMap<usize, usize>,
+) -> PageIndex {
+    // Flat sibling links replace a Vec allocation for every non-leaf. Walk
+    // backwards when pushing onto the stack so absolute slots remain fixed.
+    let mut links = vec![(usize::MAX, usize::MAX); parents.len()];
     let mut stack = Vec::new();
-    for &i in order.iter().rev() {
+    for &i in order {
         let Some(&(p, parent)) = parents.get(i) else {
             continue;
         };
-        if p != page {
-            continue;
-        }
+        let page = p;
         if let Some(j) = parent.filter(|&j| parents.get(j).is_some_and(|l| l.0 == page)) {
-            children[j].push(i);
+            links[i].1 = links[j].0;
+            links[j].0 = i;
         } else {
             stack.push(i);
         }
     }
-    let mut out = Vec::with_capacity(order.len());
+    stack.reverse();
+    let mut roots = Vec::with_capacity(order.len());
+    let mut flow = Vec::new();
+    let mut slots = Vec::new();
     while let Some(i) = stack.pop() {
-        out.push(i);
-        if !ranks.is_empty() && children[i].len() > 1 {
-            let mut flow: Vec<_> = children[i]
-                .iter()
-                .filter_map(|&j| Some((*ranks.get(&j)?, j)))
-                .collect();
+        roots.push(i);
+        let mut j = links[i].0;
+        // Consume each sibling list once, including malformed cyclic input.
+        links[i].0 = usize::MAX;
+        while j != usize::MAX {
+            if let Some(&rank) = ranks.get(&j) {
+                slots.push(stack.len());
+                flow.push((rank, j));
+            }
+            stack.push(j);
+            j = std::mem::replace(&mut links[j].1, usize::MAX);
+        }
+        if flow.len() > 1 {
             flow.sort_by_key(|&(rank, _)| rank);
-            let slots = children[i].iter_mut().filter(|j| ranks.contains_key(*j));
-            for (slot, (_, j)) in slots.zip(flow) {
-                *slot = j;
+            for (&slot, &(_, id)) in slots.iter().zip(&flow) {
+                stack[slot] = id;
             }
         }
-        stack.append(&mut children[i]);
+        flow.clear();
+        slots.clear();
     }
-    out
+    let mut pages = std::collections::HashMap::<usize, Vec<usize>>::new();
+    let mut spans = vec![(0, 0); parents.len()];
+    for group in roots.chunk_by(|&i, &j| parents[i].0 == parents[j].0) {
+        let page = pages.entry(parents[group[0]].0).or_default();
+        for (pos, &id) in (page.len()..).zip(group) {
+            spans[id] = (pos, pos + 1);
+        }
+        page.extend_from_slice(group);
+    }
+    for ids in pages.values() {
+        for &id in ids.iter().rev() {
+            if let Some(p) = parents[id].1
+                && let Some(&(start, end)) = spans.get(p)
+                && ids.get(start) == Some(&p)
+            {
+                spans[p].1 = end.max(spans[id].1);
+            }
+        }
+    }
+    PageIndex { pages, spans }
+}
+
+#[test]
+fn page_spans_do_not_include_neighbours_or_inactive_slots() {
+    let parents = [
+        (0, None),
+        (1, None),
+        (0, Some(0)),
+        (0, Some(2)),
+        (0, None),
+        (0, Some(0)),
+    ];
+    let index = index_pages(&parents, &[3, 0, 1, 2, 4], &Default::default());
+    assert_eq!(index.branch(0, 0), [0, 2, 3]);
+    assert_eq!(index.branch(0, 2), [2, 3]);
+    assert_eq!(index.branch(1, 1), [1]);
+    assert!(index.branch(1, 0).is_empty());
+    assert!(index.branch(0, 5).is_empty());
 }
 #[test]
 fn stacking_switch_keeps_absolute_slots_subtrees_and_layout_ranks() {
@@ -202,19 +362,38 @@ impl Editor {
         if roots.is_empty() {
             return Vec::new();
         }
-        let mask = self.branch_mask(roots);
-        self.stacking.with(|ids| {
-            ids.iter()
-                .copied()
-                .filter(|&i| mask[i] == Some(true))
-                .collect()
+        if let [id] = roots.as_slice() {
+            return self
+                .page_index
+                .with(|index| index.branch(self.page.get(), *id).to_vec());
+        }
+        self.page_index.with(|index| {
+            let page = self.page.get();
+            let Some(order) = index.pages.get(&page) else {
+                return Vec::new();
+            };
+            let mut spans: Vec<_> = roots
+                .into_iter()
+                .filter(|&id| !index.branch(page, id).is_empty())
+                .map(|id| index.spans[id])
+                .collect();
+            spans.sort_unstable();
+            let mut out = Vec::new();
+            let mut end = 0;
+            for (a, b) in spans {
+                if b > end {
+                    out.extend_from_slice(&order[a.max(end)..b]);
+                    end = b;
+                }
+            }
+            out
         })
     }
     pub(crate) fn slot_room(self, j: usize, incoming: usize) -> bool {
         let Some(spec) = self
             .get(j)
             .master_part
-            .and_then(|m| self.get(m).style.exposure)
+            .and_then(|m| self.get(m).style.exposure.clone())
             .filter(|e| e.slot)
         else {
             return false;
@@ -326,29 +505,38 @@ impl Editor {
         if dx == 0. && dy == 0. {
             return;
         }
-        let ids: Vec<_> = self
-            .page_ids()
-            .into_iter()
-            .filter(|&j| self.ancestors_match(j, |p, _| p == i))
-            .collect();
-        self.layers.update(|ls| {
-            for j in ids {
-                ls[j].translate_precise(dx, dy)
-            }
+        let ids = self.page_index.with(|index| {
+            let branch = index.branch(self.page.get(), i);
+            branch.get(1..).unwrap_or_default().to_vec()
         });
+        if !ids.is_empty() {
+            self.layers.update(|ls| {
+                for j in ids {
+                    ls[j].translate_precise(dx, dy)
+                }
+            });
+        }
     }
     pub fn children_of(self, i: usize) -> Vec<usize> {
-        self.layers.with(|ls| {
-            let mut children: Vec<_> = self
-                .page_ids()
-                .into_iter()
-                .rev()
-                .filter(|&j| ls[j].parent == Some(i))
-                .collect();
-            if ls.get(i).is_some_and(|l| l.style.container) {
-                children.sort_by_key(|&j| ls[j].style.rank)
-            }
-            children
+        self.page_index.with(|index| {
+            self.layers.with(|ls| {
+                let page = self.page.get();
+                let mut children = Vec::new();
+                // Skip each child's descendants during pointer-driven reordering.
+                if let Some((a, b)) = index.span(page, i) {
+                    let mut pos = a + 1;
+                    while pos < b {
+                        let child = index.pages[&page][pos];
+                        children.push(child);
+                        pos = index.spans[child].1.max(pos + 1);
+                    }
+                    children.reverse();
+                }
+                if ls.get(i).is_some_and(|l| l.style.container) {
+                    children.sort_by_key(|&j| ls[j].style.rank)
+                }
+                children
+            })
         })
     }
     // Keep original IDs until paste, when we know the destination page and live parents.
@@ -541,8 +729,10 @@ impl Editor {
     // of children inside a frame, group, or component.
     pub(crate) fn nudge_sections(self) {
         let roots = self.roots();
-        let moving = self.branch_mask(roots.clone());
-        let page = self.page_ids();
+        // A keyboard step only needs sections at the moved centre. For
+        // multi-selection amortize the subtree mask over all candidates.
+        let moving = (roots.len() > 1).then(|| self.branch_mask(roots.clone()));
+        let page = self.page.get();
         let changes = self.layers.with(|ls| {
             roots
                 .iter()
@@ -556,10 +746,27 @@ impl Editor {
                     }
                     let x = l.exact(0) + l.exact(2) / 2.;
                     let y = l.exact(1) + l.exact(3) / 2.;
-                    let parent = page.iter().rev().copied().find(|&p| {
-                        ls[p].kind == 5
-                            && moving[p] != Some(true)
-                            && self.accepts_child(p, &ls[p], x, y)
+                    let parent = self.page_index.with(|index| {
+                        let candidates;
+                        let order = if roots.len() == 1 {
+                            let (cx, cy) = (x as f32, y as f32);
+                            candidates = self.nearby([cx - 1., cy - 1., cx + 1., cy + 1.]);
+                            candidates.as_slice()
+                        } else {
+                            index
+                                .pages
+                                .get(&page)
+                                .map(Vec::as_slice)
+                                .unwrap_or_default()
+                        };
+                        order.iter().rev().copied().find(|&p| {
+                            ls[p].kind == 5
+                                && self.accepts_child(p, &ls[p], x, y)
+                                && !moving.as_ref().map_or_else(
+                                    || index.contains(page, id, p),
+                                    |mask| mask[p] == Some(true),
+                                )
+                        })
                     });
                     (parent != l.parent).then_some((id, parent))
                 })
@@ -578,6 +785,108 @@ impl Editor {
             }
         }
     }
+    fn drop_parent(self, i: usize, l: &Layer, x: f64, y: f64, order: &[usize]) -> Option<usize> {
+        self.layers.with(|ls| {
+            self.page_index.with(|index| {
+                let page = self.page.get();
+
+                order.iter().rev().copied().find(|&j| {
+                    (l.kind != 5 || ls[j].kind == 5)
+                        && !index.contains(page, i, j)
+                        && (self.accepts_child(j, &ls[j], x, y)
+                            || (ls[j].master_part.is_some()
+                                && gestures::drop_hit(&ls[j], x, y)
+                                && self.slot_target(j, &[i])
+                                && !self.ancestors_match(j, |_, a| {
+                                    a.clip && !gestures::drop_hit(a, x, y)
+                                })))
+                })
+            })
+        })
+    }
+
+    // Use the same target and insertion rules for the drag marker and commit.
+    pub(crate) fn insertion(
+        self,
+        p: usize,
+        i: usize,
+        x: f64,
+        y: f64,
+    ) -> (Vec<usize>, usize, [f32; 4]) {
+        let children = self.children_of(p);
+        self.layers
+            .with(|ls| insertion(ls, p, i, &children, [x, y]))
+    }
+
+    pub(crate) fn insertion_hint(
+        self,
+        i: usize,
+        delta: [f64; 2],
+        frames: &mut Option<DropWindow>,
+    ) -> Option<[f32; 4]> {
+        self.layers.with(|ls| {
+            let l = ls.get(i)?;
+            if l.style.absolute
+                || l.locked
+                || l.master_part.is_some()
+                || l.parent.is_some_and(|p| ls[p].is_group)
+            {
+                return None;
+            }
+            let x = l.exact(0) + l.exact(2) * 0.5 + delta[0];
+            let y = l.exact(1) + l.exact(3) * 0.5 + delta[1];
+            let nearby = DropWindow::candidates(frames, self, ls, x, y);
+            let p = self.drop_parent(i, l, x, y, nearby)?;
+            if !ls[p].style.container {
+                return None;
+            }
+            let cache = &mut frames.as_mut()?.lanes;
+            if cache.as_ref().is_none_or(|(id, _)| *id != p) {
+                let axis = ls[p].flow_axes([0, 1])[0];
+                *cache = Some((p, layout::reorder_lanes(ls, p, &self.children_of(p), axis)));
+            }
+            Some(insertion_marker(ls, p, i, &cache.as_ref()?.1, [x, y]).1)
+        })
+    }
+    // Free frames use document coordinates. Only the moved subtree can
+    // inherit a new mode. Flow, wrapping groups and component slots may
+    // resize other branches and must still run the dependency solver.
+    fn free_reparent(self, branch: &[usize], parents: [Option<usize>; 2]) -> bool {
+        self.layers.with(|ls| {
+            let page = self.page.get();
+            let independent = |l: &Layer| {
+                l.page == page
+                    && !l.component
+                    && !l.instance
+                    && l.master_part.is_none()
+                    && l.source.is_none()
+                    && !l.is_group
+            };
+            if branch.is_empty()
+                || !branch.iter().all(|&id| {
+                    let l = &ls[id];
+                    independent(l) && l.kind != 5 && l.bindings.is_empty()
+                })
+            {
+                return false;
+            }
+            for mut next in parents {
+                for _ in 0..ls.len() {
+                    let Some(id) = next else { break };
+                    let Some(p) = ls.get(id) else { return false };
+                    if !independent(p) || p.style.container {
+                        return false;
+                    }
+                    next = p.parent;
+                }
+                if next.is_some() {
+                    return false;
+                }
+            }
+            true
+        })
+    }
+
     pub fn drop_selection(self) {
         let ids = self.ids();
         let [i] = ids.as_slice() else {
@@ -590,23 +899,9 @@ impl Editor {
             self.relayout(None);
             return;
         }
-        let branch = self.branch_mask(vec![i]);
         let (x, y) = (l.exact(0) + l.exact(2) / 2., l.exact(1) + l.exact(3) / 2.);
-        let parent = self.layers.with(|ls| {
-            self.stacking.with(|order| {
-                order.iter().rev().copied().find(|&j| {
-                    (l.kind != 5 || ls[j].kind == 5)
-                        && branch[j] != Some(true)
-                        && (self.accepts_child(j, &ls[j], x, y)
-                            || (ls[j].master_part.is_some()
-                                && gestures::drop_hit(&ls[j], x, y)
-                                && self.slot_target(j, &ids)
-                                && !self.ancestors_match(j, |_, a| {
-                                    a.clip && !gestures::drop_hit(a, x, y)
-                                })))
-                })
-            })
-        });
+        let nearby = self.nearby([x as f32 - 1., y as f32 - 1., x as f32 + 1., y as f32 + 1.]);
+        let parent = self.drop_parent(i, &l, x, y, &nearby);
         // Moving a root in free space already translated its entire subtree.
         // No parent layout, slot ownership or inherited mode changed.
         if parent.is_none() && l.parent.is_none() {
@@ -615,7 +910,21 @@ impl Editor {
             }
             return;
         }
+        // A translation within a free frame changes neither sizing nor
+        // sibling order. Keep sections, components and groups on the full path.
+        if parent == l.parent
+            && l.kind != 5
+            && !l.component
+            && !l.instance
+            && !self.ancestors_match(i, |_, p| {
+                p.is_group || p.style.container || p.component || p.instance || p.kind == 5
+            })
+        {
+            return;
+        }
         if parent != l.parent {
+            let branch = self.branch_of(vec![i]);
+            let free = self.free_reparent(&branch, [l.parent, parent]);
             self.layers.update(|ls| {
                 ls[i].parent = parent;
                 if parent.is_some_and(|j| ls[j].master_part.is_some()) {
@@ -627,22 +936,41 @@ impl Editor {
                     }
                 }
             });
-            // A detached frame must also land above existing canvas roots.
-            self.order.update(|o| {
-                let moved: Vec<_> = o
-                    .iter()
-                    .copied()
-                    .filter(|&j| branch[j] == Some(true))
-                    .collect();
-                o.retain(|&j| branch[j] != Some(true));
-                o.extend(moved);
-            });
+            // DFS follows layout rank. Preserve original stacking order
+            // inside the branch when bringing it to the front.
+            if self
+                .order
+                .with(|o| branch.len() != 1 || o.last() != Some(&i))
+            {
+                self.order.update(|o| {
+                    if branch.len() == 1 {
+                        o.retain(|&id| id != i);
+                        o.push(i);
+                        return;
+                    }
+                    let mut member = vec![false; self.layers.with(Vec::len)];
+                    for id in branch {
+                        member[id] = true;
+                    }
+                    let mut moved = Vec::new();
+                    o.retain(|&id| {
+                        if member[id] {
+                            moved.push(id);
+                        }
+                        !member[id]
+                    });
+                    o.extend(moved);
+                });
+            }
             if let Some(p) = parent {
                 self.open_layers.update(|v| {
                     if !v.contains(&p) {
                         v.push(p)
                     }
                 });
+            }
+            if free {
+                return;
             }
         }
         if l.kind == 5 {
@@ -652,28 +980,26 @@ impl Editor {
             && !l.style.absolute
             && self.get(p).style.container
         {
-            let vertical = self.get(p).flow == 1;
-            let mut siblings = self.children_of(p);
-            siblings.retain(|&j| j != i);
-            let at = siblings
-                .iter()
-                .position(|&j| {
-                    let child = self.get(j);
-                    if vertical {
-                        y < child.exact(1) + child.exact(3) / 2.
-                    } else {
-                        x < child.exact(0) + child.exact(2) / 2.
-                    }
-                })
-                .unwrap_or(siblings.len());
+            let (mut siblings, at, _) = self.insertion(p, i, x, y);
             siblings.insert(at, i);
             self.layers.update(|ls| {
                 for (rank, j) in siblings.into_iter().enumerate() {
-                    ls[j].style.rank = rank
+                    if ls[j].style.rank != rank {
+                        ls[j].style.rank = rank;
+                    }
                 }
             });
+            if l.parent == Some(p) && l.kind != 5 {
+                return self.relayout_local(i, None);
+            }
         }
-        self.relayout(None);
+        if l.kind == 5 || parent == l.parent {
+            // Sections may also adopt siblings outside the two parent chains.
+            self.relayout(None);
+        } else {
+            self.sync_tree(Some([l.parent, parent]));
+            self.layout_page(None);
+        }
     }
 }
 
@@ -688,4 +1014,218 @@ fn subtree_preserves_nested_selection_in_reverse_order() {
     assert!(mask[1025..].iter().all(|v| *v == Some(false)));
     layers[2047].parent = Some(2046);
     assert!(subtree_mask(&layers, []).iter().all(|v| *v == Some(false)));
+}
+
+// Pick the closest wrap line or grid row before comparing main-axis centers.
+// Rank remains in logical order, independent of paint order or absolute slots.
+fn insertion(
+    ls: &[Layer],
+    p: usize,
+    i: usize,
+    children: &[usize],
+    point: [f64; 2],
+) -> (Vec<usize>, usize, [f32; 4]) {
+    let f = &ls[p];
+    let [a, _] = f.flow_axes([0, 1]);
+    let lanes = layout::reorder_lanes(ls, p, children, a);
+    let mut siblings = children.to_vec();
+    siblings.retain(|&j| j != i);
+    let (target, marker) = insertion_marker(ls, p, i, &lanes, point);
+    let at = target.map_or(siblings.len(), |(id, after)| {
+        siblings.iter().position(|&j| j == id).unwrap() + usize::from(after)
+    });
+    (siblings, at, marker)
+}
+
+fn insertion_marker(
+    ls: &[Layer],
+    p: usize,
+    i: usize,
+    lanes: &[Vec<usize>],
+    point: [f64; 2],
+) -> (Option<(usize, bool)>, [f32; 4]) {
+    let f = &ls[p];
+    let [a, b] = f.flow_axes([0, 1]);
+    let mut best = None;
+    for line in lanes {
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut left = None;
+        let mut right = None;
+        for &j in line {
+            let l = &ls[j];
+            if j == i || l.style.absolute || !l.visible {
+                continue;
+            }
+            low = low.min(l.exact(b));
+            high = high.max(l.exact(b) + l.exact(2 + b));
+            if point[a] < l.exact(a) + l.exact(2 + a) * 0.5 {
+                right.get_or_insert(j);
+            } else {
+                left = Some(j);
+            }
+        }
+        let Some(id) = right.or(left) else { continue };
+        let dist = (low - point[b]).max(point[b] - high).max(0.);
+        let edge = match (left, right) {
+            (Some(l), Some(r)) => (ls[l].exact(a) + ls[l].exact(a + 2) + ls[r].exact(a)) * 0.5,
+            (_, Some(r)) => ls[r].exact(a),
+            _ => ls[id].exact(a) + ls[id].exact(a + 2),
+        };
+        if best.is_none_or(|(d, ..): (f64, usize, bool, f64, f64, f64)| dist < d) {
+            best = Some((dist, id, right.is_none(), edge, low, high));
+        }
+    }
+    let [t, r, bottom, l] = f.style.padding_edges();
+    let (at, edge, lo, hi) = if let Some((_, id, after, edge, lo, hi)) = best {
+        (Some((id, after)), edge, lo, hi)
+    } else {
+        let [x, y] = [f.exact(0) + l as f64, f.exact(1) + t as f64];
+        let [edge, lo] = f.flow_axes([x, y]);
+        (
+            None,
+            edge,
+            lo,
+            lo + (f.exact(b + 2) - [l + r, t + bottom][b] as f64).max(1.),
+        )
+    };
+    let [x, y] = f.flow_axes([edge, lo]);
+    let [w, h] = f.flow_axes([0., (hi - lo).max(1.)]);
+    (at, [x as f32, y as f32, w as f32, h as f32])
+}
+
+#[test]
+fn insert_uses_wrapped_row_and_skips_absolute_items() {
+    let mut ls = vec![Layer::new("item", 0); 6];
+    ls[0].flow = 2;
+    ls[0].style.container = true;
+    ls[0].style.wrap = true;
+    ls[0].w = 110;
+    ls[0].gap = 10;
+    for j in 1..=5 {
+        let l = &mut ls[j];
+        l.w = 50;
+        l.h = 30;
+        l.x = ((j - 1) % 2) as i32 * 60;
+        l.y = ((j - 1) / 2) as i32 * 40;
+    }
+    ls[5].style.absolute = true;
+    let (_, at, line) = insertion(&ls, 0, 99, &[1, 2, 3, 4, 5], [51., 52.]);
+    assert_eq!((at, line), (3, [55., 40., 0., 30.]));
+    ls[0].flow = 1;
+    ls[0].style.wrap = false;
+    let (_, at, line) = insertion(&ls, 0, 99, &[1, 3, 5], [10., 38.]);
+    assert_eq!((at, line), (1, [0., 35., 50., 0.]));
+}
+
+#[test]
+fn free_drop_keeps_stacking_and_rejects_layout_dependencies() {
+    let runtime = ui::element::Runtime::default();
+    let _guard = runtime.enter();
+    let (owner, ()) = ui::element::create_root(|| {
+        let ed = Editor::new(None);
+        let mut ls = vec![Layer::new("node", 0); 4];
+        ls[0].kind = 1;
+        ls[1].kind = 1;
+        ls[2].parent = Some(1);
+        ls[0].x = 0;
+        ls[0].y = 0;
+        ls[0].w = 500;
+        ls[0].h = 500;
+        ls[1].x = 20;
+        ls[1].y = 20;
+        ed.layers.set(ls);
+        ed.order.set(vec![0, 1, 2, 3]);
+        ed.page.set(0);
+        ed.select(vec![1]);
+        let free = || ed.free_reparent(&[1, 2], [None, Some(0)]);
+        assert!(free());
+        ed.drop_selection();
+        assert_eq!(ed.get(1).parent, Some(0));
+        assert_eq!(ed.order.get(), vec![0, 3, 1, 2]);
+        ed.layers.update(|ls| ls[0].style.container = true);
+        assert!(!free());
+        ed.layers.update(|ls| {
+            ls[0].style.container = false;
+            ls[0].component = true;
+        });
+        assert!(!free());
+        ed.layers.update(|ls| {
+            ls[0].component = false;
+            ls[2].source = Some(3);
+        });
+        assert!(!free());
+    });
+    owner.dispose();
+}
+
+#[test]
+fn cached_drop_targets_match_full_search_across_moves_and_edits() {
+    let runtime = ui::element::Runtime::default();
+    let _guard = runtime.enter();
+    let (owner, ()) = ui::element::create_root(|| {
+        let ed = Editor::new(None);
+        let mut ls = vec![Layer::new("frame", 0); 401];
+        for (i, l) in ls.iter_mut().enumerate() {
+            l.kind = 1;
+            l.x = i as i32 * 70;
+            l.y = 0;
+            l.w = 100;
+            l.h = 100;
+            l.angle = (i % 3) as i32 * 15;
+        }
+        ed.layers.set(ls);
+        ed.order.set((0..401).collect());
+        ed.page.set(0);
+        let mut slot = None;
+        let mut check = |x| {
+            ed.layers.with(|ls| {
+                let nearby = DropWindow::candidates(&mut slot, ed, ls, x, 50.);
+                assert!(nearby.len() < 20);
+                let hit = |order: &[usize]| ed.drop_parent(0, &ls[0], x, 50., order);
+                assert_eq!(hit(nearby), ed.stacking.with(|ids| hit(ids)));
+            })
+        };
+        ed.set_zoom(100);
+        for x in (0..14000).step_by(39) {
+            check(x as f64);
+        }
+        check(120.);
+        ed.layers.update(|ls| ls[200].x = 100);
+        check(120.);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn dense_nudge_uses_topmost_eligible_section_and_can_leave_it() {
+    let runtime = ui::element::Runtime::default();
+    let _guard = runtime.enter();
+    let (owner, ()) = ui::element::create_root(|| {
+        let ed = Editor::new(None);
+        let mut layers = vec![Layer::new("distant", 0); 320];
+        for (i, layer) in layers.iter_mut().enumerate() {
+            layer.x = 10000 + i as i32 * 100;
+            layer.y = 0;
+            layer.w = 20;
+            layer.h = 20;
+        }
+        layers[0].x = 0;
+        for section in &mut layers[1..=3] {
+            section.kind = 5;
+            section.x = 100;
+            section.w = 200;
+            section.h = 100;
+        }
+        layers[3].locked = true;
+        ed.layers.set(layers);
+        ed.order.set((0..320).collect());
+        ed.page.set(0);
+        ed.select(vec![0]);
+        ed.nudge(110., 0.);
+        assert_eq!(ed.get(0).parent, Some(2));
+        ed.nudge(-110., 0.);
+        assert_eq!(ed.get(0).parent, None);
+    });
+    owner.dispose();
 }

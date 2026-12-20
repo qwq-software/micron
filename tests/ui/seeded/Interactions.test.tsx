@@ -377,28 +377,23 @@ test("panel dividers keep drawing aligned and do not edit the document", async (
   expect(await draw(500)).toEqual(initial);
 });
 
-test("responsive frame uses independent insets, limits and absolute positioning",async()=>{
+test("responsive frame uses independent insets and absolute positioning",async()=>{
  const app=await open("..",{...desktop,height:1550});
  const set=async(id:string,value:string)=>{
   await app.clear("id:"+id);await app.type("id:"+id,value);await app.submit("id:"+id);
  };
  await app.press("id:add-page");
- await app.keyboard.press("f");await app.press("id:canvas",{position:{x:100,y:100}});
- await app.keyboard.press("r");await app.press("id:canvas",{position:{x:130,y:130}});
- await app.press("id:expand-4");await app.press("id:layer-4");
- await app.press("id:Horizontal");await app.press("id:Individual padding");
+ await app.keyboard.press("r");await app.press("id:canvas",{position:{x:100,y:100}});
+ await app.keyboard.press("shift+a");
+ await app.press("id:Horizontal");await set("Width","320");await set("Height","240");await app.press("id:Individual padding");
  await set("Padding left","19");await set("Padding right","11");await set("Padding top","8");
- await app.press("id:layer-5");
+ if (!app.count("id:layer-4")) await app.press("id:expand-5");
+ await app.press("id:layer-4");
  expect(app.value("id:X")).toEqual("19");expect(app.value("id:Y")).toEqual("8");
  await app.press("id:Width sizing");await app.press("Fill container");
  expect(app.value("id:Width")).toEqual("290");
- await app.press("id:Size limits");await set("Max width","170");
- expect(app.value("id:Width")).toEqual("170");
- await app.press("id:layer-4");await app.press("id:layer-5");
- expect(app.value("id:Max width")).toEqual(null);
- expect(app.value("id:Width")).toEqual("170");
- await app.press("id:Size limits");
- expect(app.value("id:Max width")).toEqual("170");
+ await app.press("id:layer-5");await app.press("id:layer-4");
+ expect(app.value("id:Width")).toEqual("290");
  await app.press("id:Absolute position");await set("X","48");
  expect(app.value("id:X")).toEqual("48");
  await app.press("id:Absolute position");
@@ -420,7 +415,7 @@ test("duplicate in place keeps an external prototype target and its keyframe",as
  expect(app.value("id:X")).toEqual("400");
 });
 
-test("text width cap wraps mixed content and keeps numeric weight in CSS",async()=>{
+test("fixed text width wraps mixed content and keeps numeric weight in CSS",async()=>{
  const app=await open("..",{...desktop,height:1450});
  const set=async(id:string,value:string)=>{
   await app.clear("id:"+id);await app.type("id:"+id,value);await app.submit("id:"+id);
@@ -429,7 +424,7 @@ test("text width cap wraps mixed content and keeps numeric weight in CSS",async(
  await app.type("id:inline-text","中文 Micron longwordlongword");await app.keyboard.press("escape");
  await app.press("id:Font family");await app.press("id:Font family-1");
  await set("Line height","20");await set("Font weight","500");await set("Letter spacing","2");
- await app.press("id:Size limits");await set("Max width","70");
+ await set("Width","70");
  expect(app.value("id:Width")).toEqual("70");
  expect(Number(app.value("id:Height"))>=60).toEqual(true);
  await app.press("id:tool-false-3");

@@ -1,49 +1,4 @@
 use super::*;
-fn limits(ed: Editor, i: usize) -> View {
-    let expanded = signal(false);
-    view()
-        .gap(px(4.))
-        .child(option(
-            "Size limits",
-            move || expanded.get(),
-            move || expanded.update(|v| *v = !*v),
-        ))
-        .child(when(
-            move || expanded.get(),
-            move || {
-                view()
-                    .gap(px(5.))
-                    .child(caption("Width / Height · 0 removes limit"))
-                    .children([false, true].map(move |max| {
-                        row().gap(px(8.)).children([0, 1].map(move |a| {
-                            let id = if max {
-                                ["Max width", "Max height"]
-                            } else {
-                                ["Min width", "Min height"]
-                            };
-                            number(
-                                ed,
-                                i,
-                                id[a],
-                                if max {
-                                    ["Max W", "Max H"][a]
-                                } else {
-                                    ["Min W", "Min H"][a]
-                                },
-                                move |l| {
-                                    if max {
-                                        l.style.maximum[a]
-                                    } else {
-                                        l.style.minimum[a]
-                                    }
-                                },
-                                move |l, n| layout::set_limit(l, a, max, n),
-                            )
-                        }))
-                    }))
-            },
-        ))
-}
 pub(super) fn layout(ed: Editor, i: usize) -> View {
     let kind = ed.layers.with_untracked(|ls| ls[i].kind);
     let is_text = kind == 4;
@@ -52,31 +7,18 @@ pub(super) fn layout(ed: Editor, i: usize) -> View {
         && ed
             .layers
             .with_untracked(|ls| !ls[i].component && !ls[i].style.container && ls[i].flow == 0);
-    let limits_allowed = !compact
-        || (!ed.motion.active()
-            && (is_text
-                || untracked(|| {
-                    ed.get(i)
-                        .parent
-                        .is_some_and(|id| ed.get(id).style.container)
-                })));
     let linked = computed(move || position::shared(ed, i, |l| l.style.lock_ratio) == Some(true));
     block()
         .child(
             row()
                 .h(px(40.))
-                .child(
-                    text(move || {
-                        if ed.get(i).flow == 0 {
-                            tr("Layout")
-                        } else {
-                            tr("Auto layout")
-                        }
-                    })
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(tone(INK))),
-                )
+                .child(heading_text(text(move || {
+                    if ed.get(i).flow == 0 {
+                        tr("Layout")
+                    } else {
+                        tr("Auto layout")
+                    }
+                })))
                 .child(spacer())
                 .child(when(
                     move || {
@@ -233,34 +175,25 @@ pub(super) fn layout(ed: Editor, i: usize) -> View {
                     },
                     move || smart_fields(ed),
                 ))
-                .when(
-                    limits_allowed && (!is_text || ed.motion.mode.get() != 0),
-                    |v| v.child(limits(ed, i)),
-                )
                 .child(when(
                     move || ed.get(i).flow != 0,
                     move || flow_settings(ed, i),
                 ))
+                .child(when(
+                    move || {
+                        ed.others.with(Vec::is_empty)
+                            && ed
+                                .layers
+                                .with(|ls| ls.get(i).is_some_and(|l| l.kind == 1 && !l.is_group))
+                    },
+                    move || responsive::panel(ed, i),
+                ))
                 .when(!compact && (!is_text || ed.motion.mode.get() != 0), |v| {
-                    v.child(
-                        row()
-                            .h(px(24.))
-                            .gap(px(8.))
-                            .on_press(move || ed.edit(i, |l| l.clip = !l.clip))
-                            .child(
-                                outline()
-                                    .w(px(16.))
-                                    .h(px(16.))
-                                    .rounded(px(2.))
-                                    .bg(rgb(tone(GRAY)))
-                                    .border_color(rgb(0xcccccc))
-                                    .child(when(
-                                        move || ed.get(i).clip,
-                                        || icon(glyph!("check"), 14., INK),
-                                    )),
-                            )
-                            .child(label("Clip content")),
-                    )
+                    v.child(option(
+                        "Clip content",
+                        move || ed.get(i).clip,
+                        move || ed.edit(i, |l| l.clip = !l.clip),
+                    ))
                 }),
         )
 }

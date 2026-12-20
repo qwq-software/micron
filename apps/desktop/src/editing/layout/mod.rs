@@ -1,7 +1,7 @@
 mod fit;
-pub(crate) use fit::{view_bounds, world_edges};
+pub(crate) use fit::{frame_edges, view_bounds, world_edges};
 use micron_document::resize::resize_exact;
-pub(crate) use micron_document::resize::{set_dimension, set_limit};
+pub(crate) use micron_document::resize::set_dimension;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CanvasVisibility {
@@ -16,29 +16,28 @@ use crate::*;
 use self::Size::*;
 pub use crate::document::Size;
 
+pub(crate) fn advances(l: &Layer) -> impl Fn(&str) -> f32 {
+    l.text_advance(|font, text| {
+        fonts::advance(l, font, text).unwrap_or_else(|| measure_text(font, text).0)
+    })
+}
+fn text_height(l: &Layer) -> f64 {
+    let paragraphs = l.paragraphs(&l.content);
+    let lines = paragraphs.iter().map(Vec::len).sum::<usize>();
+    lines as f64 * f64::from(l.leading_px())
+        + paragraphs.len().saturating_sub(1) as f64
+            * f64::from(l.text_px(document::TextMetric::Paragraph))
+}
+
 pub(crate) trait LayerLayout {
-    fn set_padding_edges(&mut self, edges: [i32; 4]);
-    fn auto_gap(&self) -> bool;
     fn set_auto_gap(&mut self, enabled: bool);
-    fn leading(&self) -> i32;
     fn family(&self) -> &'static str;
-    fn weight(&self) -> i32;
     fn set_weight(&mut self, n: i32);
-    fn measurer(&self) -> impl Fn(&str) -> i32;
     fn paragraphs<'a>(&self, name: &'a str) -> Vec<Vec<&'a str>>;
+    fn content_height(&self) -> i32;
     fn measure_label(&mut self);
 }
 impl LayerLayout for Layer {
-    fn set_padding_edges(&mut self, edges: [i32; 4]) {
-        let edges = edges.map(|v| v.clamp(0, 10000));
-        self.style.padding = edges[0];
-        self.style.insets = (edges != [edges[0]; 4]).then_some(edges);
-    }
-    fn auto_gap(&self) -> bool {
-        matches!(self.flow, 1 | 2)
-            && self.style.distribute
-            && self.style.sizing[usize::from(self.flow == 1)] != Hug
-    }
     fn set_auto_gap(&mut self, enabled: bool) {
         let axis = usize::from(self.flow == 1);
         self.style.distribute = enabled && matches!(self.flow, 1 | 2);
@@ -46,74 +45,12 @@ impl LayerLayout for Layer {
             self.style.sizing[axis] = Fixed;
         }
     }
-    fn leading(&self) -> i32 {
-        if self.style.line_height > 0 {
-            self.style.line_height
-        } else {
-            (self.font_size * 6 + 4) / 5
-        }
-    }
     fn family(&self) -> &'static str {
         FONTS[self.style.family]
-    }
-    fn weight(&self) -> i32 {
-        if self.style.font_weight > 0 {
-            self.style.font_weight
-        } else if self.bold {
-            700
-        } else {
-            400
-        }
     }
     fn set_weight(&mut self, n: i32) {
         self.style.font_weight = n.clamp(1, 1000);
         self.bold = self.style.font_weight >= 600;
-    }
-    fn measurer(&self) -> impl Fn(&str) -> i32 {
-        let font = format!("{} {}px {}", self.weight(), self.font_size, self.family());
-        // Wrapping probes many overlapping prefixes. Resolve overlapping styles
-        // once and keep UTF-8 byte boundaries for binary searches in this pass.
-        let spans: Vec<_> = if self.style.runs.is_empty() {
-            vec![]
-        } else {
-            let mut end = 0;
-            advanced::segments(self, &self.content)
-                .into_iter()
-                .map(|(part, run)| {
-                    end += part.len();
-                    (
-                        end,
-                        run.map(|r| {
-                            format!("{} {}px {}", r.weight, self.font_size, FONTS[r.family])
-                        }),
-                    )
-                })
-                .collect()
-        };
-        move |s: &str| {
-            let tracking = if self.style.tracking == 0 {
-                0.
-            } else {
-                s.graphemes(true).count().saturating_sub(1) as f32 * self.style.tracking as f32
-            };
-            let offset = (s.as_ptr() as usize).wrapping_sub(self.content.as_ptr() as usize);
-            let width = if spans.is_empty() || offset.saturating_add(s.len()) > self.content.len() {
-                measure_text(&font, s).0
-            } else {
-                let mut start = 0;
-                let mut width = 0.;
-                for (end, style) in &spans[spans.partition_point(|(end, _)| *end <= offset)..] {
-                    let stop = (*end - offset).min(s.len());
-                    width += measure_text(style.as_ref().unwrap_or(&font), &s[start..stop]).0;
-                    if stop == s.len() {
-                        break;
-                    }
-                    start = stop;
-                }
-                width
-            };
-            (width + tracking).ceil().max(1.) as i32
-        }
     }
     fn paragraphs<'a>(&self, name: &'a str) -> Vec<Vec<&'a str>> {
         let mut remaining = if self.style.max_lines == 0 {
@@ -122,7 +59,7 @@ impl LayerLayout for Layer {
             self.style.max_lines
         };
         let mut paragraphs = Vec::new();
-        let measure = std::cell::LazyCell::new(|| self.measurer());
+        let measure = std::cell::LazyCell::new(|| advances(self));
         for p in name.split('\n') {
             if remaining == 0 {
                 break;
@@ -132,76 +69,112 @@ impl LayerLayout for Layer {
             {
                 vec![p]
             } else {
-                wrap(p, self.w, remaining, &*measure)
+                micron_document::text::wrap_indented(
+                    p,
+                    (self.exact(2) * 1000.).round() as i32,
+                    (self.text_px(document::TextMetric::Indent) * 1000.).round() as i32,
+                    remaining,
+                    |s| (measure(s) * 1000.).round() as i32,
+                )
             };
             remaining -= lines.len();
             paragraphs.push(lines);
         }
         paragraphs
     }
+    fn content_height(&self) -> i32 {
+        text_height(self).ceil() as i32
+    }
     fn measure_label(&mut self) {
+        if !self.style.sizing.contains(&Hug) {
+            return;
+        }
+        let key = AutoKey::new(self);
+        if let Some((w, h)) = key
+            .as_ref()
+            .and_then(|k| AUTO.with(|c| c.borrow().get(k).copied()))
+        {
+            if self.style.sizing[0] == Hug {
+                resize_exact(self, 0, w)
+            }
+            if self.style.sizing[1] == Hug {
+                resize_exact(self, 1, h)
+            }
+            return;
+        }
         if self.style.sizing[0] == Hug {
             let width = self
                 .content
                 .split('\n')
-                .map(self.measurer())
-                .max()
-                .unwrap_or(1);
-            self.resize_axis(0, width);
+                .map(advances(self))
+                .fold(1., f32::max);
+            resize_exact(
+                self,
+                0,
+                f64::from(width + self.text_px(document::TextMetric::Indent)),
+            );
         }
         if self.style.sizing[1] == Hug {
-            let paragraphs = self.paragraphs(&self.content);
-            let lines = paragraphs.iter().map(Vec::len).sum::<usize>() as i32;
-            let extra = self
-                .style
-                .paragraph
-                .saturating_mul(paragraphs.len() as i32 - 1);
-            self.resize_axis(
-                1,
-                self.leading().saturating_mul(lines).saturating_add(extra),
-            );
+            resize_exact(self, 1, text_height(self));
+        }
+        if let Some(key) = key {
+            AUTO.with(|c| {
+                let mut c = c.borrow_mut();
+                if c.len() >= 256 {
+                    c.clear()
+                }
+                c.insert(key, (self.exact(2), self.exact(3)));
+            })
         }
     }
 }
 
 pub use crate::document::FONTS;
-use unicode_segmentation::UnicodeSegmentation;
-
-// Prefer Unicode line breaks. An overlong token may break only between
-// grapheme clusters, keeping combining marks and emoji sequences together.
-fn wrap(s: &str, width: i32, limit: usize, measure: impl Fn(&str) -> i32) -> Vec<&str> {
-    if s.is_empty() || measure(s) <= width {
-        return vec![s];
+// Retain only metric inputs. Never keep whole layers, images or document
+// snapshots alive. Long texts still use the bounded per-pass slice cache.
+#[derive(PartialEq, Eq, Hash)]
+struct AutoKey {
+    content: String,
+    family: usize,
+    weight: i32,
+    size: i32,
+    line: i32,
+    tracking: i32,
+    paragraph: i32,
+    typography: document::Typography,
+    runs: Vec<document::Run>,
+    width: Option<i32>,
+    height: bool,
+    limit: usize,
+    bounds: [[i32; 2]; 2],
+    kind: usize,
+}
+impl AutoKey {
+    fn new(l: &Layer) -> Option<Self> {
+        if l.content.len() > 4096 || l.style.runs.len() > 32 {
+            return None;
+        }
+        let s = &l.style;
+        Some(Self {
+            content: l.content.clone(),
+            family: s.family,
+            weight: l.weight(),
+            size: l.font_size,
+            line: l.leading(),
+            tracking: s.tracking,
+            paragraph: s.paragraph,
+            typography: s.typography.clone(),
+            runs: s.runs.clone(),
+            width: (s.sizing[0] != Hug).then_some((l.exact(2) * 1000.).round() as i32),
+            height: s.sizing[1] == Hug,
+            limit: s.max_lines,
+            bounds: [s.axis_limits(0), s.axis_limits(1)],
+            kind: l.kind,
+        })
     }
-    let breaks: Vec<_> = unicode_linebreak::linebreaks(s).map(|(i, _)| i).collect();
-    let mut ends: Vec<_> = s.grapheme_indices(true).map(|(i, _)| i).collect();
-    ends.push(s.len());
-    let mut rows = vec![];
-    let mut start = 0;
-    let last = ends.len() - 1;
-    while start < last && rows.len() < limit {
-        let fits = |n: usize| measure(s[ends[start]..ends[n]].trim_end()) <= width;
-        let mut low = start + 1;
-        let mut high = (low + 1).min(last);
-        while high < last && fits(high) {
-            low = high;
-            high = (start + 2 * (high - start)).min(last);
-        }
-        while low < high {
-            let mid = (low + high).div_ceil(2);
-            if fits(mid) { low = mid } else { high = mid - 1 }
-        }
-        let k = breaks.partition_point(|&b| b <= ends[low]);
-        if k > 0
-            && breaks[k - 1] > ends[start]
-            && let Ok(n) = ends.binary_search(&breaks[k - 1])
-        {
-            low = n
-        }
-        rows.push(s[ends[start]..ends[low]].trim_end());
-        start = low;
-    }
-    rows
+}
+thread_local! {
+    static AUTO:std::cell::RefCell<std::collections::HashMap<AutoKey,(f64,f64)>>=Default::default();
 }
 
 // Only infer a grid when every cell can be reproduced without moving a layer.
@@ -595,7 +568,11 @@ impl Editor {
         self.relayout_many(previous.map(|(i, w, h)| (i, w as f64, h as f64)))
     }
     pub fn relayout_many(self, previous: impl IntoIterator<Item = (usize, f64, f64)>) {
-        self.sync_tree();
+        self.sync_tree(None);
+        self.layout_page(previous)
+    }
+
+    pub(crate) fn layout_page(self, previous: impl IntoIterator<Item = (usize, f64, f64)>) {
         let ids = self.page_ids();
         // Imported and pasted keyframes can extend a shorter page.
         let last = self.layers.with(|ls| {
@@ -650,23 +627,102 @@ pub(crate) fn solve(
     ids: &[usize],
     previous: impl IntoIterator<Item = (usize, f64, f64)>,
 ) {
-    let mut kids = vec![vec![]; ls.len()];
+    let count = ls.len();
+    solve_with_slots(ls, ids, previous, count, |i| i)
+}
+
+// A DFS branch is contiguous even when document IDs are sparse. Keep layer
+// IDs for flow and constraints, but size both scratch arrays to the branch.
+pub(crate) fn solve_branch(ls: &mut [Layer], idx: &tree::PageIndex, page: usize, root: usize) {
+    solve_root(ls, idx, page, root, None)
+}
+
+// Width changes and text edits share the same compact branch solver.
+pub(crate) fn solve_root(
+    ls: &mut [Layer],
+    idx: &tree::PageIndex,
+    page: usize,
+    root: usize,
+    previous: Option<(usize, f64, f64)>,
+) {
+    let Some((start, end)) = idx.span(page, root) else {
+        return;
+    };
+    let ids = idx.branch(page, root);
+    if ls[root].parent.is_some() {
+        // Imported orphan with a parent on a different page.
+        return solve(ls, ids, previous);
+    }
+    solve_with_slots(ls, ids, previous, end - start, |i| {
+        idx.span(page, i).unwrap().0 - start
+    });
+}
+
+impl Editor {
+    // Only ordinary local frames have a closed set of layout dependencies.
+    // Edits inside components or bound ancestors require full propagation.
+    pub(crate) fn relayout_local(self, i: usize, previous: Option<(usize, f64, f64)>) {
+        let page = self.page.get_untracked();
+        let solved = self.page_index.with_untracked(|idx| {
+            let Some(root) = self.layers.with_untracked(|ls| {
+                let mut root = i;
+                for _ in 0..ls.len() {
+                    let l = ls.get(root)?;
+                    if l.page != page
+                        || l.component
+                        || l.instance
+                        || l.master_part.is_some()
+                        || l.source.is_some()
+                        || !l.bindings.is_empty()
+                    {
+                        return None;
+                    }
+                    match l.parent {
+                        Some(p) => root = p,
+                        None => return Some(root),
+                    }
+                }
+                None
+            }) else {
+                return false;
+            };
+            if !idx.contains(page, root, i) {
+                return false;
+            }
+            self.layers
+                .update(|ls| solve_root(ls, idx, page, root, previous));
+            true
+        });
+        if !solved {
+            self.relayout_many(previous);
+        }
+    }
+}
+
+fn solve_with_slots(
+    ls: &mut [Layer],
+    ids: &[usize],
+    previous: impl IntoIterator<Item = (usize, f64, f64)>,
+    slots: usize,
+    slot: impl Fn(usize) -> usize,
+) {
+    let mut kids = vec![vec![]; slots];
     let mut order = vec![];
     // Keep local offsets and extents fractional through every nesting level.
     let rect = |l: &Layer| std::array::from_fn::<_, 4, _>(|a| l.exact(a));
-    let mut old = vec![[0.; 4]; ls.len()];
+    let mut old = vec![[0.; 4]; slots];
     for &i in ids {
         let l = &ls[i];
-        old[i] = rect(l);
+        old[slot(i)] = rect(l);
         if let Some(p) = l.parent {
-            kids[p].push(i)
+            kids[slot(p)].push(i)
         } else {
             order.push(i)
         }
     }
     for (i, w, h) in previous {
-        old[i][2] = w;
-        old[i][3] = h;
+        old[slot(i)][2] = w;
+        old[slot(i)][3] = h;
     }
     let mut k = 0;
     let mut level_end = order.len();
@@ -674,8 +730,8 @@ pub(crate) fn solve(
     while k < order.len() {
         let i = order[k];
         k += 1;
-        kids[i].sort_by_key(|&j| ls[j].style.rank);
-        order.extend_from_slice(&kids[i]);
+        kids[slot(i)].sort_by_key(|&j| ls[j].style.rank);
+        order.extend_from_slice(&kids[slot(i)]);
         if k == level_end {
             depth += 1;
             level_end = order.len();
@@ -690,15 +746,15 @@ pub(crate) fn solve(
             // Group bounds follow child edits. Reset the baseline so recomputing
             // the group origin does not move its children a second time.
             if ls[i].is_group
-                && !kids[i].is_empty()
-                && (ls[i].exact(2), ls[i].exact(3)) == (old[i][2], old[i][3])
+                && !kids[slot(i)].is_empty()
+                && (ls[i].exact(2), ls[i].exact(3)) == (old[slot(i)][2], old[slot(i)][3])
             {
-                let bounds = fit::extent(kids[i].iter().map(|&j| &ls[j]));
+                let bounds = fit::extent(kids[slot(i)].iter().map(|&j| &ls[j]));
                 let group = &mut ls[i];
                 if let Some(rect) = bounds {
                     set_wrapper_rect(group, rect);
                 }
-                old[i] = rect(group);
+                old[slot(i)] = rect(group);
             }
             for axis in 0..2 {
                 let l = &mut ls[i];
@@ -715,22 +771,22 @@ pub(crate) fn solve(
                 ls[i].measure_label()
             }
             if ls[i].style.container {
-                flow(ls, i, &kids[i], false)
+                flow(ls, i, &kids[slot(i)], false)
             }
         }
         let mut changed = false;
         for &i in &order {
             if ls[i].style.container {
-                flow(ls, i, &kids[i], true)
+                flow(ls, i, &kids[slot(i)], true)
             }
-            let before = old[i];
+            let before = old[slot(i)];
             let after = rect(&ls[i]);
             changed |= before[2..] != after[2..];
-            old[i] = after;
+            old[slot(i)] = after;
             if before == after {
                 continue;
             }
-            for &j in &kids[i] {
+            for &j in &kids[slot(i)] {
                 if ls[i].style.container && ls[j].visible && !ls[j].style.absolute {
                     continue;
                 }
@@ -776,6 +832,8 @@ pub(crate) fn solve(
 // each sibling's limits, then distribute fractional pixels from the end.
 mod arrange;
 use arrange::flow;
-pub(crate) use arrange::{gap_centers, reorder_lanes};
+#[cfg(test)]
+use arrange::gap_centers;
+pub(crate) use arrange::{Gap, gap_marks, reorder_lanes};
 #[cfg(test)]
 mod tests;

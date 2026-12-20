@@ -13,9 +13,20 @@ const NAV: [(&str, &str); 5] = [
     ("Variables", glyph!("nav-vars")),
 ];
 
-fn rail(tab: Signal<usize>, catalog: catalog::Catalog) -> View {
+impl Editor {
+    pub(crate) fn rail_width(self) -> f32 {
+        if self.options.compact_nav.get() {
+            41.
+        } else {
+            57.
+        }
+    }
+}
+fn rail(ed: Editor) -> View {
+    let tab = ed.tab;
+    let catalog = ed.catalog;
     view()
-        .w(px(57.))
+        .w(move || px(ed.rail_width()))
         .border_r_1()
         .border_color(rgb(tone(LINE)))
         .items_center()
@@ -31,9 +42,9 @@ fn rail(tab: Signal<usize>, catalog: catalog::Catalog) -> View {
                         .items_center()
                         .test_id(&format!("rail-{i}"))
                         .tooltip(tip(title))
-                        .w(px(56.))
+                        .w(move || px(ed.rail_width() - 1.))
                         .pt(px(4.))
-                        .h(px(56.))
+                        .h(move || px(ed.rail_width() - 1.))
                         .on_press(move || {
                             catalog.detail.set(None);
                             tab.set(i)
@@ -46,17 +57,20 @@ fn rail(tab: Signal<usize>, catalog: catalog::Catalog) -> View {
                                 .h(px(32.))
                                 .bg(move || rgb(tone(if tab.get() == i { SELECT } else { PAPER })))
                                 .child(dynamic(move || {
-                                    icon(svg, 18., if tab.get() == i { 0x007aff } else { INK })
+                                    icon(svg, 18., if tab.get() == i { 0x007aff } else { MUTED })
                                 })),
                         )
-                        .child(label(title).text_size(px(9.)).mt(px(3.))),
+                        .child(when(
+                            move || !ed.options.compact_nav.get(),
+                            move || label(title).text_size(px(9.)).mt(px(3.)),
+                        )),
                 )
         }))
 }
 pub(crate) fn sidebar(collapsed: Signal<bool>, ed: Editor) -> View {
     let tab = ed.tab;
     view()
-        .w(move || px(ed.left_width()))
+        .w(move || px(ed.expanded_left_width()))
         .flex_shrink_0()
         .border_r_1()
         .border_color(rgb(tone(LINE)))
@@ -65,7 +79,11 @@ pub(crate) fn sidebar(collapsed: Signal<bool>, ed: Editor) -> View {
                 .h(px(65.))
                 .border_b_1()
                 .border_color(rgb(tone(LINE)))
-                .child(center().w(px(57.)).child(chrome::logo(ed)))
+                .child(
+                    center()
+                        .w(move || px(ed.rail_width()))
+                        .child(chrome::logo(ed)),
+                )
                 .child(when(
                     move || !collapsed.get(),
                     move || {
@@ -110,21 +128,12 @@ pub(crate) fn sidebar(collapsed: Signal<bool>, ed: Editor) -> View {
                     },
                 )),
         )
-        .child(
-            view()
-                .flex_row()
-                .flex_1()
-                .child(rail(tab, ed.catalog))
-                .child(when(
-                    move || !collapsed.get(),
-                    move || {
-                        view().overflow_hidden().flex_1().child(dynamic(move || {
-                            let i = tab.get();
-                            if i == 0 { file(ed) } else { panel(ed, i) }
-                        }))
-                    },
-                )),
-        )
+        .child(view().flex_row().flex_1().child(rail(ed)).child(
+            view().overflow_hidden().flex_1().child(dynamic(move || {
+                let i = tab.get();
+                if i == 0 { file(ed) } else { panel(ed, i) }
+            })),
+        ))
 }
 
 fn panel(ed: Editor, index: usize) -> View {

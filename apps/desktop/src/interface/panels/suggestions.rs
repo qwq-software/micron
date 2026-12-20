@@ -50,7 +50,7 @@ fn guide(title: &'static str, cards: &'static [Card]) -> Guide {
     Guide { title, cards }
 }
 const HTML: Guide = Guide {
-    title: "HTML + CSS",
+    title: "HTML + CSS + JS",
     cards: &[(
         "Responsive layout",
         glyph!("code"),
@@ -61,18 +61,6 @@ const HTML: Guide = Guide {
         ],
     )],
 };
-const SHADER: Guide = Guide {
-    title: "Shader",
-    cards: &[(
-        "Light and motion",
-        glyph!("braces"),
-        &[
-            "Write a WGSL gradient",
-            "Animate a glow in WGSL",
-            "Smooth edges in WGSL",
-        ],
-    )],
-};
 pub(super) const START: Guide = Guide {
     title: "What’s next?",
     cards: &[
@@ -80,7 +68,7 @@ pub(super) const START: Guide = Guide {
         (
             "Choose a starting point",
             glyph!("code"),
-            &["Sketch an HTML + CSS card", "Write a WGSL gradient"],
+            &["Sketch an HTML + CSS card"],
         ),
         REVIEW,
     ],
@@ -111,11 +99,10 @@ fn for_layer(l: &Layer) -> Guide {
             &[(
                 "Choose a starting point",
                 glyph!("code"),
-                &["Sketch an HTML + CSS card", "Write a WGSL gradient"],
+                &["Sketch an HTML + CSS card"],
             )],
         ),
         Some(CanvasSheet::Code(_)) => HTML,
-        Some(CanvasSheet::Wgsl(_)) => SHADER,
         None if l.component || l.instance => guide(
             "Component",
             &[
@@ -193,7 +180,6 @@ pub(super) fn current(ed: Editor, workspace: Option<editor::sheets::Format>) -> 
     if let Some(format) = workspace {
         use editor::sheets::Format;
         return match format {
-            Format::Wgsl => SHADER,
             Format::Html => HTML,
             Format::Markdown => spec(),
         };

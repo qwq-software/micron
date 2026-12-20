@@ -1,4 +1,5 @@
 use crate::*;
+mod dynamics;
 mod origin;
 mod presets;
 pub(crate) use origin::panel as origin_panel;
@@ -106,7 +107,9 @@ impl Keyframe for Key {
         }
         let (a, b) = (keys[n - 1], keys[n]);
         let t = (ms - a.ms) as f64 / (b.ms - a.ms) as f64;
-        let t = if let Some(c) = a.curve {
+        let t = if let Some(s) = a.spring {
+            dynamics::response(s, t, (b.ms - a.ms) as f64 / 1000.)
+        } else if let Some(c) = a.curve {
             strip::bezier(c, t)
         } else {
             match a.ease {
@@ -116,6 +119,8 @@ impl Keyframe for Key {
                 _ => t,
             }
         };
+        let travel = |x: i32, y: i32| (x as f64 * (1. - t) + y as f64 * t).round() as i32;
+        let t = t.clamp(0., 1.);
         let mix = |x: i32, y: i32| (x as f64 * (1. - t) + y as f64 * t).round() as i32;
         let rgb = |a: u32, b: u32| {
             [0u32, 8, 16]
@@ -128,6 +133,7 @@ impl Keyframe for Key {
             track: 0,
             ease: 0,
             curve: None,
+            spring: None,
             fill: rgb(a.fill, b.fill),
             stroke_color: rgb(a.stroke_color, b.stroke_color),
             fill_alpha: mix(a.fill_alpha, b.fill_alpha),
@@ -142,20 +148,25 @@ impl Keyframe for Key {
             end_color: rgb(a.end_color, b.end_color),
             gradient_angle: mix(a.gradient_angle, b.gradient_angle),
             corners: std::array::from_fn(|i| mix(a.corners[i], b.corners[i])),
-            x: mix(a.x, b.x),
-            y: mix(a.y, b.y),
-            w: mix(a.w, b.w),
-            h: mix(a.h, b.h),
-            angle: mix(a.angle, b.angle),
+            x: travel(a.x, b.x),
+            y: travel(a.y, b.y),
+            w: travel(a.w, b.w).clamp(1, 100000),
+            h: travel(a.h, b.h).clamp(1, 100000),
+            angle: travel(a.angle, b.angle),
             opacity: mix(a.opacity, b.opacity),
         }
     }
 }
 #[derive(Clone, Copy)]
 pub struct State {
+    clocks: Signal<Arc<HashMap<usize, Vec<[u16; 2]>>>>,
+    pub controls: prototype::controls::Runtime,
     pub runtime: Signal<Arc<HashMap<u64, document::Variable>>>,
     pub mode: Signal<usize>,
     pub variants: Signal<Arc<HashMap<usize, Layer>>>,
+    pub reduced: Signal<bool>,
+    pub all_tracks: Signal<bool>,
+    pub tween_ease: Signal<usize>,
     pub tween: Signal<Tween>,
     pub tween_end: Signal<i32>,
     pub tween_time: Signal<i32>,
@@ -184,9 +195,14 @@ impl State {
     }
     pub fn new() -> Self {
         Self {
+            clocks: signal(Arc::default()),
             runtime: signal(Arc::default()),
+            controls: prototype::controls::Runtime::new(),
             mode: signal(1),
             variants: signal(Arc::default()),
+            reduced: signal(false),
+            all_tracks: signal(false),
+            tween_ease: signal(3),
             tween: signal(Arc::default()),
             tween_time: signal(0),
             tween_end: signal(0),
@@ -220,6 +236,7 @@ impl State {
         self.variants.with(|m| m.get(&i).cloned())
     }
     pub fn animate(self, from: HashMap<usize, (Key, u32)>, ms: u16) {
+        let ms = if self.reduced.get() { 0 } else { ms };
         self.tween.set(if ms == 0 {
             Arc::default()
         } else {
@@ -236,7 +253,12 @@ impl State {
             return fill;
         };
         let t = self.tween_time.get() as f32 / self.tween_end.get() as f32;
-        let t = t * t * (3. - 2. * t);
+        let t = match self.tween_ease.get() {
+            0 => t,
+            1 => t * t,
+            2 => 1. - (1. - t) * (1. - t),
+            _ => t * t * (3. - 2. * t),
+        };
         [0, 8, 16]
             .into_iter()
             .map(|s| {
@@ -267,7 +289,14 @@ impl State {
     }
     pub(crate) fn preview_pose(self, i: usize, l: &Layer) -> Key {
         if self.sample.get() && !l.style.keys.is_empty() {
-            sample_visible(l, self.time.get(), self.muted_tracks(i))
+            // Edit keys in their local clock; compose clocks when presenting.
+            let ms = self.time.get();
+            let local = self.clocks.with(|clocks| {
+                clocks
+                    .get(&i)
+                    .map_or(ms, |stack| dynamics::apply_clocks(stack, ms))
+            });
+            sample_visible(l, local, self.muted_tracks(i))
         } else {
             Key::capture(l, 0)
         }
@@ -320,6 +349,11 @@ pub(crate) fn parent_samples(
     page: Signal<usize>,
 ) -> ui::element::Memo<HashMap<usize, Key>> {
     let parents = computed(move || {
+        // Static drawings never consult parent poses. Subscribe to the
+        // document and page only during animation or prototype playback.
+        if !m.sampling() {
+            return Vec::new();
+        }
         layers.with(|ls| {
             m.variants.with(|variants| {
                 let get = |i: usize| variants.get(&i).or_else(|| ls.get(i));
@@ -340,6 +374,9 @@ pub(crate) fn parent_samples(
     });
     computed(move || {
         parents.with(|ids| {
+            if ids.is_empty() {
+                return HashMap::new();
+            }
             layers.with(|ls| {
                 m.variants.with(|variants| {
                     ids.iter()
@@ -399,7 +436,9 @@ pub fn world_pose(ed: Editor, i: usize) -> Key {
         && let Some((mut from, _)) = m.tween.with(|t| t.get(&i).copied())
     {
         from.ms = 0;
-        from.ease = 3;
+        from.ease = m.tween_ease.get();
+        from.curve = None;
+        from.spring = None;
         pose.ms = end;
         return Key::sample(&[from, pose], m.tween_time.get());
     }
@@ -480,6 +519,7 @@ fn toggle_key(ed: Editor) {
         let mut k = m.pose(l);
         k.ms = time;
         k.curve = None;
+        k.spring = None;
         k.track = m.track.get();
         k.ease = m.ease.get();
         if remove {
@@ -668,21 +708,28 @@ pub(crate) const TRACKS: [&str; 20] = [
 ];
 mod tracks;
 pub use tracks::tracks;
-fn placed(l: &Layer, ms: i32) -> Key {
-    origin::apply(l, sample_layer(l, ms))
+fn placed(layers: &[Layer], l: &Layer, ms: i32) -> Key {
+    origin::apply(l, sample_layer(l, dynamics::local_time(layers, l, ms)))
 }
 pub(crate) fn poses(layers: &[Layer], ms: i32) -> impl Iterator<Item = Key> + '_ {
     // Cache local poses, not composed transforms: each parent rounds separately.
     let mut samples = HashMap::new();
     layers.iter().enumerate().map(move |(i, l)| {
-        let local = samples.get(&i).copied().unwrap_or_else(|| placed(l, ms));
+        let local = samples
+            .get(&i)
+            .copied()
+            .unwrap_or_else(|| placed(layers, l, ms));
         compose_parents(layers, l, local, |j| {
-            *samples.entry(j).or_insert_with(|| placed(&layers[j], ms))
+            *samples
+                .entry(j)
+                .or_insert_with(|| placed(layers, &layers[j], ms))
         })
     })
 }
 pub(crate) fn pose_at(layers: &[Layer], l: &Layer, ms: i32) -> Key {
-    compose_parents(layers, l, placed(l, ms), |j| placed(&layers[j], ms))
+    compose_parents(layers, l, placed(layers, l, ms), |j| {
+        placed(layers, &layers[j], ms)
+    })
 }
 fn compose_parents(
     layers: &[Layer],
@@ -892,6 +939,7 @@ pub(crate) fn choose_track(ed: Editor) -> View {
                                                                 ed.get(i)
                                                                     .style
                                                                     .keys
+                                                                    .clone()
                                                                     .into_iter()
                                                                     .find(|k| {
                                                                         k.track == track

@@ -211,6 +211,10 @@ pub(crate) struct State {
     mine: Signal<bool>,
     last: Signal<Option<Arc<Document>>>,
     draft: Signal<Option<Arc<Document>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pending: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) commit: ui::element::Stored<Option<project::DraftCommit>>,
     due: Signal<u64>,
     failed: Signal<bool>,
     title: Signal<String>,
@@ -229,6 +233,10 @@ impl State {
             mine: signal(false),
             last: signal(None),
             draft: signal(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending: signal(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            commit: ui::element::stored(None),
             due: signal(0),
             failed: signal(false),
             title: signal(String::new()),
@@ -252,7 +260,10 @@ impl State {
             .with(|saved| saved.as_ref().is_some_and(|doc| history::differs(ed, doc)))
     }
     pub fn baseline(self, ed: Editor) {
-        let doc = Arc::new(history::snapshot(ed));
+        self.install_baseline(history::snapshot(ed))
+    }
+    pub(super) fn install_baseline(self, doc: Document) {
+        let doc = Arc::new(doc);
         self.last.set(Some(doc.clone()));
         self.draft.set(Some(doc));
         self.due.set(comments::now().saturating_add(INTERVAL));
@@ -337,6 +348,8 @@ pub(crate) fn show(ed: Editor) {
     }
 }
 fn request(ed: Editor, number: Option<u64>, automatic: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    project::finish_commit(ed);
     let state = ed.ui.versions;
     if state.busy.get() || (!automatic && !state.open.get()) || !ed.popup.get().is_empty() {
         return;
@@ -443,6 +456,8 @@ mod timeline;
 use timeline::name;
 pub(crate) use timeline::panel;
 fn restore(ed: Editor) {
+    #[cfg(not(target_arch = "wasm32"))]
+    project::finish_commit(ed);
     let Some((store, id, doc)) = ed.ui.versions.viewing.get() else {
         return;
     };
@@ -485,14 +500,124 @@ fn restore(ed: Editor) {
         ed.fit(true);
     })
 }
+mod properties;
+fn change_list(ed: Editor, old: Arc<Document>, live: &Document) -> View {
+    let mut slots = live.order.clone();
+    slots.sort_unstable();
+    let expected_layers = live.layers.clone();
+    let current = Arc::new(project::compact(live.clone()));
+    let (summary, rows) = history::change_index(&old, &current);
+    let rows = Arc::new(rows);
+    let report_rows = rows.clone();
+    let report_summary = summary.clone();
+    let latest = current.clone();
+    let same_archive = live.archive_id != 0 && live.archive_id == old.archive_id;
+    let report_old = old.clone();
+    let save = button()
+        .test_id("Export change report")
+        .h(px(26.))
+        .px(px(6.))
+        .on_press(move || {
+            let latest = latest.clone();
+            let items = report_rows.clone();
+            let mut output = report_summary.clone();
+            let previous = report_old.clone();
+            let dialog = ui::file_dialog::SaveDialog::new()
+                .file_name("changes.txt")
+                .filter(ui::file_dialog::FileFilter::new("Text", ["txt"]));
+            ed.spawn(async move {
+                let path = match pick_save_path(dialog).await {
+                    Ok(Some(p)) => p,
+                    Ok(None) => return,
+                    Err(_) => return ed.notify("Save dialog unavailable"),
+                };
+                let result = tokio::task::spawn_blocking(move || {
+                    for item in items.iter() {
+                        output.push('\n');
+                        output.push_str(&item.describe(&previous, &latest));
+                    }
+                    project::write_atomic(&path, output.as_bytes())
+                })
+                .await;
+                ed.notify(if matches!(result, Ok(Ok(()))) {
+                    "Export complete"
+                } else {
+                    "Save failed"
+                });
+            });
+        })
+        .child(label("Export change report"));
+    const PAGE: usize = 24;
+    let page = signal(0usize);
+    let pages = rows.len().div_ceil(PAGE);
+    let list = dynamic(move || {
+        let mut list = view().gap(px(3.)).child(
+            text(summary.clone())
+                .test_id("Version differences")
+                .text_size(px(11.))
+                .text_color(rgb(tone(MUTED))),
+        );
+        for item in rows.iter().skip(page.get() * PAGE).take(PAGE) {
+            let id = item.live();
+            let line = item.describe(&old, &current);
+            let caption = text(line).text_size(px(11.)).text_color(rgb(tone(INK)));
+            if let Some(now) = id
+                && let Some(&slot) = slots.get(now)
+            {
+                let key = current.layers[now].archive_id;
+                list = list.child(
+                    button()
+                        .test_id(&format!("Locate change {slot}"))
+                        .items_start()
+                        .py(px(4.))
+                        .rounded(px(4.))
+                        .hover(|s| s.bg(rgb(tone(GRAY))))
+                        .on_press(move || {
+                            if ed.order.with(|o| o.contains(&slot))
+                                && ed.get(slot).archive_id == key
+                            {
+                                ed.dismiss_popup();
+                                ed.switch(ed.get(slot).page);
+                                ed.select(vec![slot]);
+                                ed.reveal_layer(slot);
+                                ed.fit(false);
+                            }
+                        })
+                        .child(caption),
+                );
+                if same_archive && let Some(prev) = item.previous() {
+                    let expected = expected_layers[slot].clone();
+                    if expected.archive_id == key {
+                        list = list.child(properties::controls(
+                            ed,
+                            slot,
+                            old.layers[prev].clone(),
+                            expected,
+                        ));
+                    }
+                }
+            } else {
+                list = list.child(caption);
+            }
+        }
+        scroll().h(px(132.)).child(list)
+    });
+    let panel = view().child(list).when(pages > 1, |v| {
+        v.child(row().justify_center().child(result_pager(page, pages)))
+    });
+    panel.child(save)
+}
+
+mod compare;
 pub(crate) fn preview(ed: Editor) -> View {
     let Some((_, id, doc)) = ed.ui.versions.viewing.get() else {
         return view().absolute();
     };
     let page = signal(doc.page);
     let confirm = signal(false);
-    let pages = doc.pages.clone();
-    let changes = history::differences(&ed.snapshot(), &doc);
+    let live = ed.snapshot();
+    let changes = change_list(ed, doc.clone(), &live);
+    let (stage, pages) = compare::stage(ed, doc, live, page, signal(0));
     view()
         .absolute()
         .w_full()
@@ -500,28 +625,7 @@ pub(crate) fn preview(ed: Editor) -> View {
         .flex_row()
         .bg(rgb(tone(GRAY)))
         .on_press(|| {})
-        .child(dynamic(move || {
-            let current = page.get();
-            let layers = page_layers(&doc, current);
-            let bg = doc.backgrounds.get(current).cloned();
-            let area = center().flex_1().p(px(24.));
-            if layers.is_empty() {
-                return area.child(label("No visible layers"));
-            }
-            match export::thumbnail(&layers, 1, bg) {
-                Ok((xml, w, h)) => {
-                    let size = window();
-                    let scale = ((size.width.0 - ed.right_width() - 48.).max(1.) / w as f32)
-                        .min((size.height.0 - 48.).max(1.) / h as f32);
-                    area.child(
-                        svg(ImageSrc::svg_markup(&export::preview_markup(xml)))
-                            .w(px(w as f32 * scale))
-                            .h(px(h as f32 * scale)),
-                    )
-                }
-                Err(_) => area.child(label("Version unavailable")),
-            }
-        }))
+        .child(stage)
         .child(
             view()
                 .w(move || px(ed.right_width()))
@@ -534,14 +638,7 @@ pub(crate) fn preview(ed: Editor) -> View {
                         .gap(px(10.))
                         .child(text(name(id)).text_size(px(13.)).text_color(rgb(tone(INK))))
                         .child(label("Read-only preview").text_color(rgb(tone(MUTED))))
-                        .child(
-                            scroll().h(px(92.)).child(
-                                text(changes)
-                                    .test_id("Version differences")
-                                    .text_size(px(11.))
-                                    .text_color(rgb(tone(MUTED))),
-                            ),
-                        )
+                        .child(changes)
                         .child(
                             primary_button()
                                 .h(px(30.))

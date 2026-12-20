@@ -4,10 +4,17 @@ use std::collections::HashSet;
 // Use the same leading-edge ordering as apply_layout. Center sorting can
 // invert overlapping items of different widths and produce the wrong gap.
 fn suggested_flow(ls: &[Layer], ids: &mut [usize]) -> (usize, i32) {
-    if let Some((_, gap, _)) = layout::regular_grid(ls, ids) {
+    // A tall item beside a short one can have a greater vertical center
+    // span even though their top edges clearly describe a horizontal row.
+    let aligned = micron_document::layout::stack_axis(ls, ids);
+    if aligned.is_none()
+        && let Some((_, gap, _)) = layout::regular_grid(ls, ids)
+    {
         return (3, gap);
     }
-    if let Some(plan) = layout::irregular_grid(ls, ids) {
+    if aligned.is_none()
+        && let Some(plan) = layout::irregular_grid(ls, ids)
+    {
         return (3, plan.gap[0]);
     }
     let span = |axis: usize| {
@@ -16,8 +23,13 @@ fn suggested_flow(ls: &[Layer], ids: &mut [usize]) -> (usize, i32) {
             .map(|&i| ls[i].exact(axis) + ls[i].exact(axis + 2) / 2.);
         values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min)
     };
-    let main = usize::from(span(1) > span(0));
-    ids.sort_by_key(|&j| layout::flow_key(&ls[j], main));
+    let main = if let Some(axis) = aligned {
+        axis
+    } else {
+        let main = usize::from(span(1) > span(0));
+        ids.sort_by_key(|&j| layout::flow_key(&ls[j], main));
+        main
+    };
     let mut gaps: Vec<_> = ids
         .windows(2)
         .map(|pair| {
@@ -376,10 +388,7 @@ impl Editor {
         if section {
             frame.fill = 0xe6e6e6;
         }
-        frame.name = self.layers.with(|ls| {
-            commands::names::Names::collect(self.page_ids().iter().map(|&i| ls[i].name.as_str()))
-                .next(&frame.name)
-        });
+        frame.name = self.next_layer_name(&frame.name);
         frame.clip = false;
         if !self
             .layers
@@ -535,7 +544,7 @@ mod frame_tests {
             assert_eq!(ed.vector.get(), Some(i));
             assert!(!l.filled && l.stroke && micron_vector::closed(&l.points));
             assert_eq!(l.points.len(), 4);
-            let c = l.style.curves.unwrap();
+            let c = l.style.curves.clone().unwrap();
             assert!((c[&0][2] + c[&1][0] - 2. * l.points[1].0).abs() < 0.001);
             assert!((c[&0][3] + c[&1][1] - 2. * l.points[1].1).abs() < 0.001);
             assert!(document::validate(&ed.snapshot()).is_ok());
@@ -834,4 +843,14 @@ mod frame_tests {
             assert_eq!(ed.get(1).style.sizing, [layout::Size::Fill; 2]);
         });
     }
+}
+
+#[test]
+fn shared_stack_hint_beats_center_span_for_tall_rows() {
+    let mut ls = [Layer::new("Tall", 0), Layer::new("Short", 0)];
+    ls[0].h = 640;
+    ls[1].x = 136;
+    let mut ids = [1, 0];
+    assert_eq!(suggested_flow(&ls, &mut ids), (2, 16));
+    assert_eq!(ids, [0, 1]);
 }

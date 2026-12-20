@@ -5,43 +5,47 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+zip.workspace = true
 base64.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono = { workspace = true, features = ["clock"] }
 env_logger = "0.11"
 gif = "0.14"
-i_overlay.workspace = true
 micron-export.workspace = true
 micron-vector.workspace = true
 image = { workspace = true, features = ["webp", "gif"] }
 micron-catalog.workspace = true
 micron-document.workspace = true
 micron-project.workspace = true
-micron-fig = { path = "../../crates/micron-fig" }
-micron-html = { path = "../../crates/micron-html" }
-micron-mcp = { path = "../../crates/micron-mcp" }
+micron-fig.workspace = true
+micron-html.workspace = true
+micron-mcp.workspace = true
 micron-plugins.workspace = true
 nsh-core.workspace = true
+nsh-gpu = "0.9.0"
 nsh-base = { version = "0.9.0", default-features = false, features = ["editor"] }
 regex = "1"
-resvg = { version = "0.48.1", default-features = false, features = ["text", "raster-images"] }
+resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+harfrust = "0.12"
 skrifa = {version = "0.44", default-features = false, features = ["std"]}
 tokio = { workspace = true, features = ["net", "time", "sync", "io-util", "macros"] }
-unicode-linebreak = "0.1"
-unicode-segmentation = "1"
+unicode-segmentation.workspace = true
 ureq.workspace = true
-url = "2"
+url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-platform-linux.workspace = true
+skia-safe = { version = "0.159", features = ["svg", "textlayout", "webp", "ganesh", "vulkan"] }
+platform-linux = { workspace = true, features = ["shader"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
-platform-macos.workspace = true
+skia-safe = { version = "0.159", features = ["svg", "textlayout", "webp"] }
+platform-macos = { workspace = true, features = ["shader"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-platform-windows.workspace = true
+skia-safe = { version = "0.159", features = ["svg", "textlayout", "webp", "ganesh", "vulkan"] }
+platform-windows = { workspace = true, features = ["shader"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -53,8 +57,7 @@ tempfile = "3"
 cc = "1"
 
 [dev-dependencies]
-zip = { version = "=2.6.1", default-features = false, features = ["deflate"] }
-moxcms = { version = "0.8", default-features = false }
+moxcms.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nsh-core = { workspace = true, features = ["glsl"] }

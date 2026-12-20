@@ -35,7 +35,11 @@ fn scroll_track(camera: f32, viewport: f32, zoom: f32, lo: f32, hi: f32) -> Trac
         world_per_px: ratio,
     }
 }
-pub fn scrollbars(ed: Editor, extent: ui::element::Memo<Option<Bounds>>) -> View {
+pub fn scrollbars(
+    ed: Editor,
+    extent: ui::element::Memo<Option<Bounds>>,
+    moving: Signal<bool>,
+) -> View {
     view()
         .absolute()
         .w_full()
@@ -91,6 +95,7 @@ pub fn scrollbars(ed: Editor, extent: ui::element::Memo<Option<Bounds>>) -> View
                         );
                     } else if let Some((from, center, k)) = drag.get() {
                         let new = center + (pos - from) * k;
+                        ed.camera_gesture();
                         ed.camera
                             .update(|c| if vertical { c.1 = new } else { c.0 = new });
                         if e.phase == TouchPhase::End {
@@ -99,7 +104,19 @@ pub fn scrollbars(ed: Editor, extent: ui::element::Memo<Option<Bounds>>) -> View
                     }
                 });
             let start = move || px(track.get().map_or(0., |t| t.start));
-            let size = move || px(track.get().map_or(0., |t| t.length));
+            // AppKit walks the whole window when a scrollbar changes its
+            // native frame. During gestures keep a fixed layout box and use
+            // the same transform for the thumb and its hit target.
+            let length = move || track.get().map_or(0., |t| t.length);
+            let last = std::cell::Cell::new(48.);
+            let rest = computed(move || {
+                if !moving.get() {
+                    last.set(length().max(1.));
+                }
+                last.get()
+            });
+            let size = move || px(rest.get());
+            let scale = move || length() / rest.get();
             let thumb = view()
                 .rounded(px(3.))
                 .bg(move || {
@@ -113,13 +130,19 @@ pub fn scrollbars(ed: Editor, extent: ui::element::Memo<Option<Bounds>>) -> View
             if vertical {
                 bar.right(px(0.))
                     .w(px(10.))
-                    .top(start)
+                    .top(px(0.))
+                    .origin_top_left()
+                    .translate_y(start)
+                    .scale_y(scale)
                     .h(size)
                     .child(thumb.w(px(4.)).h_full())
             } else {
                 bar.bottom(px(0.))
                     .h(px(10.))
-                    .left(start)
+                    .left(px(0.))
+                    .origin_top_left()
+                    .translate_x(start)
+                    .scale_x(scale)
                     .w(size)
                     .child(thumb.h(px(4.)).w_full())
             }

@@ -143,15 +143,37 @@ fn workspace_shell(ed: Editor) -> View {
 }
 fn editor_view(ed: Editor) -> View {
     let collapsed = ed.minimized;
-    view()
+    let editor = view()
         .flex_1()
         .child(
             view()
                 .flex_1()
                 .flex_row()
                 .child(when(
-                    move || !ed.preview.get() && !collapsed.get(),
-                    move || sidebar::sidebar(collapsed, ed),
+                    // Keep the file tree and its native scroll position on collapse.
+                    // Other tabs may own inputs, media or background tasks.
+                    move || {
+                        !ed.preview.get()
+                            && (!collapsed.get()
+                                || (ed.tab.get() == 0
+                                    && !ed.layer_search.get()
+                                    && ed.renaming.get().is_none()
+                                    && ed.page_rename.get().is_none()))
+                    },
+                    move || {
+                        view()
+                            .flex_shrink_0()
+                            .overflow_hidden()
+                            .w(move || px(ed.left_width()))
+                            .pointer_events(move || {
+                                if collapsed.get() {
+                                    PointerEvents::None
+                                } else {
+                                    PointerEvents::BoxNone
+                                }
+                            })
+                            .child(sidebar::sidebar(collapsed, ed).flex_1())
+                    },
                 ))
                 .child(
                     when(move || ed.tab.get() == 4, move || variables::table(ed))
@@ -188,8 +210,10 @@ fn editor_view(ed: Editor) -> View {
                 motion::clock(ed.motion, motion::duration(ed));
                 view().absolute()
             },
-        ))
-        .child(panels::tool_detail(ed))
+        ));
+    #[cfg(not(target_arch = "wasm32"))]
+    let editor = editor.child(workspace::tabs::strip(ed));
+    editor.child(panels::tool_detail(ed))
 }
 use layout::LayerLayout;
 use media::BitmapView;

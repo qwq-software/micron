@@ -131,6 +131,7 @@ pub fn start_frame(ed: Editor, selected: Option<usize>) -> Option<usize> {
         .or_else(|| ids.first().copied())
 }
 pub fn restart(ed: Editor, i: usize) {
+    prototype::controls::initialize(ed);
     ed.motion.runtime.set(Arc::default());
     ed.motion.overlay.set(None);
     ed.ui.trail.set(Vec::new());
@@ -161,18 +162,34 @@ pub fn back(ed: Editor) {
     }
 }
 fn show_slide(ed: Editor, i: usize) {
+    ed.motion.controls.close();
     ed.motion.stop();
     ed.motion.time.set(0);
     ed.focus(i);
     let branch = ed.branch();
+    // Resolve ancestor clocks only when entering a slide.
+    ed.motion.clocks.set(Arc::new(ed.layers.with(|ls| {
+        branch
+            .iter()
+            .filter_map(|&id| {
+                let l = &ls[id];
+                if l.style.keys.is_empty() {
+                    return None;
+                }
+                let stack = dynamics::clock_stack(ls, l);
+                (!stack.is_empty()).then_some((id, stack))
+            })
+            .collect()
+    })));
     ed.slide_scroll.set(
         ed.layers
             .with(|ls| prototype::SlideScroll::new(ls, i, &branch)),
     );
     ed.fit(false);
-    if ed
-        .layers
-        .with(|ls| branch.iter().any(|&j| !ls[j].style.keys.is_empty()))
+    if !ed.motion.reduced.get()
+        && ed
+            .layers
+            .with(|ls| branch.iter().any(|&j| !ls[j].style.keys.is_empty()))
     {
         ed.motion.toggle(duration(ed))
     }
@@ -214,6 +231,8 @@ pub fn navigation(
     }
 }
 pub fn exit(ed: Editor) {
+    ed.motion.clocks.set(Arc::default());
+    ed.motion.controls.reset();
     ed.slide_scroll.set(Default::default());
     ed.motion.runtime.set(Arc::default());
     ed.motion.overlay.set(None);
@@ -267,7 +286,7 @@ pub fn player(ed: Editor) -> View {
                     text(
                         ed.selected
                             .get()
-                            .map(|i| ed.get(i).name)
+                            .map(|i| ed.get(i).name.clone())
                             .unwrap_or_default(),
                     )
                     .text_color(rgb(PAPER))
@@ -321,6 +340,7 @@ pub fn player(ed: Editor) -> View {
                         .w(px(56.)),
                 ),
         )
+        .child(dynamic(move || prototype::controls::overlay(ed)))
         .child(dynamic(move || {
             ed.motion
                 .overlay

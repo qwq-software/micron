@@ -636,7 +636,7 @@ Guide settings	参考线设置	參考線設定	ガイド設定	Hilfslinien einst
 Guide type	参考线类型	參考線類型	ガイドの種類	Art des Führers	Тип руководства	Type de guide
 Guide visibility	切换参考线可见性	切換參考線可見性	ガイドの可視性	Sichtbarkeit des Lenkers	Наглядность руководства	Visibilité du guide
 Gutter	间距	間距	間隔	Steg	Интервал	Gouttière
-HTML + CSS	HTML + CSS	HTML + CSS	HTML + CSS	HTML + CSS	HTML + CSS	HTML + CSS
+HTML + CSS + JS	HTML + CSS + JS	HTML + CSS + JS	HTML + CSS + JS	HTML + CSS + JS	HTML + CSS + JS	HTML + CSS + JS
 HTML exceeds import limits	HTML 超出导入限制	HTML 超出匯入限制	HTML はインポートの制限を上回ります	HTML überschreitet Importlimits	HTML превысил лимиты импорта	HTML dépasse les limites d'importation
 Hand	抓手	手形工具	手のひら	Hand	Рука	Main
 Hand tool	抓手工具	抓手工具	手のひらツール	Handwerkzeug	Рука	Main
@@ -716,7 +716,7 @@ Invalid API key	密钥格式无效	金鑰格式無效	Invalid API キー	Ungült
 Invalid FIG archive	FIG 设计文件无效或已损坏	FIG 設計檔案無效或已損壞	Invalid FIG アーカイブ	Archiv der ungültigen Figur	Недействительный архив Фиг	archive FIG non valide
 Invalid HTML document	无法解析 HTML 文档	無法解析 HTML 文件	無効なHTML文書	Ungültiges HTML-Dokument	Недействительный HTML документ	Document HTML non valide
 Invalid JSON pointer	无效的 JSON 指针	無效的 JSON 指標	無効なJSONポインター	Ungültiger JSON-Zeiger	Недействительный указатель JSON	Pointeur JSON non valide
-Invalid Micron ZIP v2 project	无效的 Micron ZIP v2 工程	無效的 Micron ZIP v2 專案	無効なミクロンZIP v2プロジェクト	Projekt Invalid Micron ZIP v2	Проект Micron ZIP v2	Projet Micron ZIP v2 non valide
+Invalid Micron ZIP project	无效的 Micron ZIP 工程	無效的 Micron ZIP 專案	無効なミクロンZIPプロジェクト	Projekt Invalid Micron ZIP	Проект Micron ZIP	Projet Micron ZIP non valide
 Invalid alias	无效的别名	無效的別名	無効なエイリアス	Ungültiger Aliasname	Недействительный псевдоним	Nom et prénom
 Invalid ancestor	无效的祖先	無效的祖先	無効な祖先	Ungültiger Vorfahr	Недействительный предок	Ancêtre invalide
 Invalid animation amount	动画幅度无效	動畫幅度無效	無効なアニメーション量	Betrag ungültiger Animation	Недействительное количество анимации	Montant d'animation non valide
@@ -876,8 +876,6 @@ Margin	边距	邊距	余白	Rand	Отступ	Marge
 Match case	区分大小写	區分大小寫	マッチケース	Matching-Fall	Случай матча	Cas de correspondance
 Max H	最大高度	最大高度	最大高さ	Max. H	Макс. В	H max.
 Max W	最大宽度	最大寬度	最大幅	Max. B	Макс. Ш	L max.
-Max height	最大高度	最大高度	最高の高さ	Maximale Höhe	Макс высота	Hauteur maximale
-Max width	最大宽度	最大寬度	最高の幅	Maximale Breite	ширина ширины	Largeur maximale
 Maximum lines	最大行数	最大行數	最大ライン	Maximale Strecken	Максимальные линии	Lignes maximales
 Maximum lines · 0 for all	最大行数（0 为不限）	最大行數（0 為不限）	最大線・全0行	Maximale Linien · 0 für alle	Максимальные линии 0 для всех	Lignes maximum · 0 pour tous
 Medium	中等	中等	ミディアム	Mittel	Средний	Moyen
@@ -891,8 +889,6 @@ Milliseconds	毫秒	毫秒	ミリ秒	Millisekunden	Миллисекунды	Mill
 Min	最小数	最小數	ふるさと	Min.	Минь	Min.
 Min H	最小高度	最小高度	最小高さ	Min. H	Мин. В	H min.
 Min W	最小宽度	最小寬度	最小幅	Min. B	Мин. Ш	L min.
-Min height	最小高度	最小高度	最低の高さ	Min.höhe	Мин высота	Hauteur minimale
-Min width	最小宽度	最小寬度	最小幅	Min.breite	Мин ширины	Largeur minimale
 Mine	我的	我的	自分のみ	Meine	Мои	Les miens
 Minimize UI	精简界面	精簡介面	UIの最小化	Minimierung der UI	Минимизировать UI	Minimiser l'interface utilisateur
 Mirror angle	镜像角度	鏡像角度	角度をミラーリング	Winkel spiegeln	Отразить угол	Symétrie de l’angle
@@ -1017,6 +1013,7 @@ Only yours	仅自己	僅自己	あなただけの	Nur deins	Только тво�
 Opacity	不透明度	不透明度	不透明度	Deckkraft	Непрозр.	Opacité
 Open	打开	開啟	開く	Öffnen	Открыть	Ouvrir
 Import HTML as layers…	将 HTML 导入为图层…	將 HTML 匯入為圖層…	HTML をレイヤーとして読み込む…	HTML als Ebenen importieren…	Импортировать HTML как слои…	Importer le HTML en calques…
+Open code…	打开代码…	開啟程式碼…	コードを開く…	Code öffnen…	Открыть код…	Ouvrir du code…
 Open HTML…	打开 HTML…	開啟 HTML…	HTML を開く…	HTML öffnen…	Открыть HTML…	Ouvrir HTML…
 Open an editable project first	请先打开可编辑的工程	請先開啟可編輯的專案	編集可能なプロジェクトを最初に開く	Öffnen Sie zuerst ein editierbares Projekt	Сначала откройте редактируемый проект	Ouvrir un projet modifiable d'abord
 Open copy	打开副本	開啟副本	コピーを開く	Offene Kopie	Открытая копия	Ouvrir la copie
@@ -1391,7 +1388,6 @@ Simplify	简化	簡化	簡略化	Vereinfachen	Упростить	Simplifier
 Sink	下沉	下沉	沈む	Sinken	Погружение	Descente
 Size	尺寸	尺寸	サイズ	Größe	Размер	Taille
 Size in	尺寸进入	尺寸進入	サイズ で	Größe in	Размер	Taille en
-Size limits	尺寸限制	尺寸限制	サイズ制限	Größenbegrenzungen	Ограничения по размеру	Limites de calibre
 Size out	尺寸退出	尺寸退出	サイズ アウト	Größenausmaß	Размер	Taille hors
 Size presets	预设字号	預設字級	サイズプリセット	Größenvorgaben	Предустановленные размеры	Préréglages de taille
 Skills	技能	技能	スキル	Fähigkeiten	Навыки	Compétences
@@ -1419,7 +1415,6 @@ Space	空间	空間	間隔	Abstand	Интервал	Espacement
 Space between	均匀分布	均勻分佈	宇宙間の距離	Raum zwischen	Пространство между	Espace entre
 Spacing	间距	間距	間隔	Abstand	Интервал	Espacement
 Spacing must be between 0 and 100000	间距必须在 0 到 100 000 之间	間距必須在 0 到 100 000 之間	間隔は 0 から 100000 の間でなければなりません	Der Abstand muss zwischen 0 und 100000 betragen.	Пространство должно быть от 0 до 100000	L'espacement doit être compris entre 0 et 100000
-Annotation	标注	標註	注釈	Anmerkung	Аннотация	Annotation
 Mark as ready for dev	标记为可供开发	標記為可供開發	開発準備完了としてマーク	Als bereit für die Entwicklung markieren	Отметить как готовое к разработке	Marquer comme prêt pour le développement
 Remove dev status	移除开发状态	移除開發狀態	開発ステータスを削除	Entwicklungsstatus entfernen	Удалить статус разработки	Retirer le statut de développement
 Markdown file	Markdown 文件	Markdown 檔案	Markdown ファイル	Markdown-Datei	Файл Markdown	Fichier Markdown
@@ -1653,7 +1648,6 @@ What’s next?	接下来做什么？	接下來做什麼？	これからは?	Was 
 Whole words	全字匹配	全字匹配	全単語	Ganze Worte	Целые слова	Mots entiers
 Widget	小组件	小元件	ウィジェット	Widget	виджет	Widget
 Width	宽度	寬度	幅	Breite	Ширина	Largeur
-Width / Height · 0 removes limit	宽度 / 高度 · 0 取消限制	寬度 / 高度 · 0 取消限制	幅/高さ/0 限界を取除きます	Breite/Höhe · 0 entfernt Limit	Ширина / высота · 0 снимает ограничение	Largeur / Hauteur · 0 supprime la limite
 Width profile	宽度轮廓	寬度輪廓	幅プロファイル	Breitenprofil	Профиль ширины	Profil de largeur
 Width sizing	宽度调整方式	寬度調整方式	幅サイジング	Breitengrößen	размер широты	Taille de la largeur
 Window unavailable	窗口不可用	視窗不可用	窓は利用できません	Fenster nicht verfügbar	Окно недоступно	Fenêtre non disponible
@@ -1701,7 +1695,6 @@ Fit to content	适应内容	符合內容	コンテンツに合わせる	An Inhal
 Open code editor	打开代码编辑器	開啟程式碼編輯器	コードエディターを開く	Code-Editor öffnen	Открыть редактор кода	Ouvrir l’éditeur de code
 Open full-screen editor	打开全屏编辑器	開啟全螢幕編輯器	全画面エディターを開く	Vollbildeditor öffnen	Открыть полноэкранный редактор	Ouvrir l’éditeur en plein écran
 Reload	重新加载	重新載入	再読み込み	Neu laden	Перезагрузить	Recharger
-Open WGSL…	打开 WGSL…	開啟 WGSL…	WGSL を開く…	WGSL öffnen…	Открыть WGSL…	Ouvrir WGSL…
 Add a note	添加备注	新增備註	メモを追加	Notiz hinzufügen	Добавить заметку	Ajouter une note
 Changed	有更改	有變更	変更あり	Geändert	Изменено	Modifié
 Completed	已完成	已完成	完了	Abgeschlossen	Завершено	Terminé
@@ -1723,13 +1716,9 @@ List edge cases	列出边界情况	列出邊界情況	例外ケースを列挙	G
 Write acceptance tests	编写验收用例	撰寫驗收案例	受け入れテストを作成	Abnahmetests schreiben	Напиши приёмочные тесты	Rédiger les tests de validation
 Choose a starting point	选择创作方向	選擇創作方向	作成方法を選択	Einstieg wählen	Выбери направление	Choisir une approche
 Sketch an HTML + CSS card	用 HTML + CSS 写一张卡片	用 HTML + CSS 寫一張卡片	HTML + CSS でカードを作成	HTML- und CSS-Karte erstellen	Создай карточку на HTML и CSS	Créer une carte en HTML et CSS
-Write a WGSL gradient	用 WGSL 写一个渐变	用 WGSL 寫一個漸層	WGSL でグラデーションを作成	WGSL-Verlauf erstellen	Создай градиент на WGSL	Créer un dégradé en WGSL
 Responsive layout	响应式布局	響應式版面配置	レスポンシブレイアウト	Responsives Layout	Адаптивная вёрстка	Mise en page adaptative
 Write a fluid CSS grid	用 CSS 写自适应网格	用 CSS 寫自適應網格	可変 CSS グリッドを作成	Flexibles CSS-Raster erstellen	Создай гибкую сетку CSS	Créer une grille CSS fluide
 Style keyboard focus	设计键盘焦点样式	設計鍵盤焦點樣式	キーボードフォーカスを装飾	Tastaturfokus gestalten	Оформи фокус клавиатуры	Styliser le focus clavier
-Light and motion	光影与动态	光影與動態	光と動き	Licht und Bewegung	Свет и движение	Lumière et mouvement
-Animate a glow in WGSL	用 WGSL 写呼吸光效	用 WGSL 寫呼吸光效	WGSL で光を明滅させる	Leuchten in WGSL animieren	Анимируй свечение на WGSL	Animer un halo en WGSL
-Smooth edges in WGSL	用 WGSL 平滑边缘	用 WGSL 平滑邊緣	WGSL で輪郭を滑らかにする	Kanten in WGSL glätten	Сгладь края в WGSL	Lisser les contours en WGSL
 Balance the layout	调整布局	調整版面配置	配置を調整	Layout ausgleichen	Настроить расположение	Équilibrer la mise en page
 Refine the shape	调整形状	調整形狀	図形を調整	Form verfeinern	Уточнить форму	Affiner la forme
 Suggest a fill palette	推荐一组填充色	推薦一組填色	塗りの配色を提案	Füllfarben vorschlagen	Предложи цвета заливки	Proposer une palette de couleurs
@@ -1741,3 +1730,225 @@ Name layers by purpose	按用途为图层命名	依用途為圖層命名	用途�
 Ready for development	可供开发的设计	可供開發的設計	開発可能なデザイン	Bereit für die Entwicklung	Готово к разработке	Prêt pour le développement
 Recents and saved	最近使用和收藏	最近使用和收藏	最近使用した項目と保存済み	Zuletzt verwendet und gespeichert	Недавние и сохранённые	Récents et enregistrés
 Search all plugins	搜索所有插件	搜尋所有外掛程式	すべてのプラグインを検索	Alle Plugins durchsuchen	Поиск по всем плагинам	Rechercher des plugins
+Text content	文本内容	文字內容	テキスト	Textinhalt	Текст	Texte
+Previous result	上一项	上一項	前の結果	Vorheriger Treffer	Назад	Résultat précédent
+Next result	下一项	下一項	次の結果	Nächster Treffer	Далее	Résultat suivant
+Replace all	全部替换	全部取代	すべて置換	Alle ersetzen	Заменить всё	Tout remplacer
+Skipped locked layers	已跳过锁定图层	已略過鎖定圖層	ロックしたレイヤーをスキップしました	Gesperrte Ebenen übersprungen	Заблокированные слои пропущены	Calques verrouillés ignorés
+Replacement exceeds the length limit	替换后超出长度限制	取代後超出長度限制	置換後の長さが上限を超えます	Ergebnis zu lang	Превышена допустимая длина	Résultat trop long
+Layer names cannot be empty	图层名不能为空	圖層名稱不可為空	レイヤー名は必須です	Ebenenname erforderlich	Имя слоя не может быть пустым	Nom de calque requis
+Fill contrast	填充色对比度	填色對比度	塗りのコントラスト	Farbkontrast	Контраст заливок	Contraste des couleurs
+Normal text	普通文本	一般文字	通常の文字	Normaler Text	Обычный текст	Texte normal
+Large text	大号文本	大型文字	大きな文字	Großer Text	Крупный текст	Grand texte
+Below AA	未达 AA	未達 AA	AA 未満	Unter AA	Ниже AA	Sous AA
+Choose two opaque solid fills	请选择两个不透明纯色填充	請選擇兩個不透明純色填色	不透明な単色を2つ選択	Zwei deckende Vollfarben wählen	Выберите две непрозрачные сплошные заливки	Sélectionnez deux couleurs unies opaques
+Design checks	设计检查	設計檢查	デザインチェック	Designprüfung	Проверка дизайна	Vérification du design
+Small text	字号偏小	字級偏小	小さい文字	Kleine Schrift	Мелкий текст	Petit texte
+Low contrast	对比度不足	對比度不足	低コントラスト	Geringer Kontrast	Низкая контрастность	Contraste faible
+Empty frames	空画框	空畫框	空のフレーム	Leere Frames	Пустые фреймы	Cadres vides
+Deep nesting	嵌套过深	巢狀層級過深	深い階層	Tiefe Verschachtelung	Глубокая вложенность	Imbrication profonde
+Small targets	点击区域偏小	點擊區域偏小	小さいタップ領域	Kleine Klickflächen	Малая область нажатия	Petites cibles
+Copy report	复制报告	複製報告	レポートをコピー	Bericht kopieren	Копировать отчёт	Copier le rapport
+No issues found	未发现问题	未發現問題	問題はありません	Keine Probleme gefunden	Проблем не найдено	Aucun problème détecté
+No child layers	没有子图层	沒有子圖層	子レイヤーなし	Keine Unterebenen	Нет дочерних слоёв	Aucun calque enfant
+Default layer names	默认图层名	預設圖層名稱	初期レイヤー名	Standardnamen	Стандартные имена	Noms par défaut
+Empty text layers	空文本图层	空文字圖層	空のテキスト	Leere Textebenen	Пустые текстовые слои	Textes vides
+Off-scale gaps	间距建议	間距建議	間隔の提案	Abstandsvorschläge	Интервалы	Espacements
+Off-scale padding	内边距建议	內距建議	余白の提案	Innenabstände	Внутренние отступы	Marges intérieures
+Corner radius suggestions	圆角建议	圓角建議	角丸の提案	Eckenradien	Радиусы углов	Rayons des angles
+Check selected layers and descendants	检查选中图层及其子图层	檢查選取圖層及其子圖層	選択したレイヤーと子レイヤーを確認	Auswahl und Unterebenen prüfen	Проверить выделение и вложенные слои	Vérifier la sélection et ses enfants
+Visible layers only. Contrast requires a known solid background.	仅检查可见图层。对比度只检查能确定纯色背景的文字。	僅檢查可見圖層。對比度僅檢查可確定純色背景的文字。	表示レイヤーのみ。背景が単色と特定できる場合にコントラストを確認します。	Nur sichtbare Ebenen. Kontrast nur bei bekanntem einfarbigem Hintergrund.	Только видимые слои. Контраст проверяется на известном сплошном фоне.	Calques visibles uniquement. Contraste vérifié sur les fonds unis identifiés.
+Accessibility	可访问性	無障礙	アクセシビリティ	Barrierefreiheit	Доступность	Accessibilité
+A11y	无障碍	無障礙	A11y	A11y	A11y	A11y
+Structure	结构	結構	構造	Struktur	Структура	Structure
+Design changed. Review again.	设计已变更，请重新预览	設計已變更，請重新預覽	変更がありました。再度確認してください	Design geändert. Erneut prüfen.	Макет изменился. Проверьте снова.	Le design a changé. Vérifiez à nouveau.
+Choose edits. Locked layers, components and bound values are excluded.	勾选要应用的修改。已排除锁定图层、组件和绑定变量的属性。	勾選要套用的修改。已排除鎖定圖層、元件和綁定變數的屬性。	変更を選択。ロック済みレイヤー、コンポーネント、変数に紐づく値は対象外です。	Änderungen auswählen. Gesperrte Ebenen, Komponenten und gebundene Werte sind ausgenommen.	Выберите изменения. Заблокированные слои, компоненты и связанные значения исключены.	Choisissez les modifications. Les calques verrouillés, composants et valeurs liées sont exclus.
+Match variables	匹配变量	比對變數	変数の照合	Variablen zuordnen	Подбор переменных	Associer les variables
+Bind variables	绑定变量	綁定變數	変数を適用	Variablen verknüpfen	Связать переменные	Lier les variables
+Variables bound	已绑定变量	已綁定變數	変数を適用しました	Variablen verknüpft	Переменные связаны	Variables liées
+Select unique matches	选中唯一匹配项	選取唯一比對項	候補が1つの項目を選択	Eindeutige wählen	Однозначные	Sélection unique
+Each choice binds all matching layers in this group.	选择变量后，将绑定本组所有匹配图层。	選取變數後，將綁定本組所有相符圖層。	変数はグループ内の全対象に適用されます。	Die Auswahl gilt für alle passenden Ebenen der Gruppe.	Выбор применяется ко всем подходящим слоям группы.	Le choix s’applique à tous les calques correspondants du groupe.
+Style usage	样式用量	樣式用量	スタイルの使用状況	Stilverwendung	Использование стилей	Utilisation des styles
+Unbound only	仅看未绑定	僅看未綁定	未連携のみ	Nicht verknüpft	Без связи	Non liés
+Rare first	低频优先	低頻優先	少ない順	Seltene zuerst	Сначала редкие	Rares en premier
+Bound layers	已绑定图层	已綁定圖層	連携済みのレイヤー	Verknüpfte Ebenen	Связанные слои	Calques liés
+Similar colors	相近颜色	相近顏色	類似色	Ähnliche Farben	Похожие цвета	Couleurs proches
+Rename layers	批量重命名	批次重新命名	レイヤーを一括改名	Ebenen umbenennen	Переименовать слои	Renommer les calques
+Rename to	新名称	新名稱	新しい名前	Neuer Name	Новое имя	Nouveau nom
+Start number	起始编号	起始編號	開始番号	Startnummer	Начало	Départ
+Canvas order	按画布位置排序	依畫布位置排序	位置順	Nach Position	По позиции	Par position
+Regular expression	正则表达式	正規表示式	正規表現	Regex	Регулярное выражение	Expression régulière
+Invalid regular expression	正则表达式有误	正規表示式有誤	正規表現が無効です	Ungültige Regex	Неверное выражение	Expression incorrecte
+Invalid start number	起始编号无效	起始編號無效	開始番号が無効です	Ungültige Startnummer	Неверный номер	Numéro incorrect
+Unknown capture group	捕获组不存在	擷取群組不存在	未定義のグループ	Unbekannte Gruppe	Нет такой группы	Groupe inconnu
+Original name	原名或匹配项	原名或相符項目	一致部分	Treffer	Совпадение	Correspondance
+Ascending	递增	遞增	昇順	Aufsteigend	По возр.	Croissant
+Descending	递减	遞減	降順	Absteigend	По убыв.	Décroissant
+Capture group	捕获组	擷取群組	グループ	Gruppe	Группа	Groupe
+Skipped layers	已跳过图层	已略過圖層	スキップしたレイヤー	Übersprungene Ebenen	Пропущено слоёв	Calques ignorés
+No eligible changes	没有可应用的修改	沒有可套用的修改	適用できる変更はありません	Keine passenden Änderungen	Нет доступных изменений	Aucune modification applicable
+Changes applied	已应用修改	已套用修改	変更を適用しました	Änderungen übernommen	Изменения применены	Modifications appliquées
+Subpixel geometry	非整数像素	非整數像素	小数ピクセル	Subpixel-Geometrie	Дробные пиксели	Géométrie sous-pixel
+Auto layout candidates	适合自动布局的画框	適合自動版面配置的畫框	自動レイアウトの候補	Auto-Layout-Vorschläge	Кандидаты для автомакета	Cadres adaptés à la disposition automatique
+Export collection	导出整个集合	匯出整個集合	コレクション全体を書き出す	Sammlung exportieren	Экспорт коллекции	Exporter la collection
+CSS · All modes	CSS · 所有模式	CSS · 所有模式	CSS · 全モード	CSS · Alle Modi	CSS · Все режимы	CSS · Tous les modes
+JSON · Current mode	JSON · 当前模式	JSON · 目前模式	JSON · 現在のモード	JSON · Aktueller Modus	JSON · Текущий режим	JSON · Mode actuel
+ZIP · All modes	ZIP · 所有模式	ZIP · 所有模式	ZIP · 全モード	ZIP · Alle Modi	ZIP · Все режимы	ZIP · Tous les modes
+Check settings	检查设置	檢查設定	チェック設定	Prüfeinstellungen	Настройки проверки	Réglages des contrôles
+Compact	紧凑	緊湊	コンパクト	Kompakt	Компактный	Compact
+Strict	严格	嚴格	厳密	Streng	Строгий	Strict
+Target size	点击区域	點擊區域	ターゲットサイズ	Zielgröße	Размер цели	Taille de cible
+Nesting depth	嵌套层级	巢狀層級	階層の深さ	Ebenentiefe	Вложенность	Profondeur
+Unbound fills	未绑定变量的填充	未綁定變數的填色	未連携の塗り	Ungebundene Füllungen	Заливки без переменных	Fonds sans variable
+Unbound typography	未绑定变量的字号和行高	未綁定變數的字級與行高	未連携の文字設定	Ungebundene Typografie	Текст без переменных	Texte sans variable
+Unbound dimensions	未绑定变量的尺寸	未綁定變數的尺寸	未連携の寸法	Ungebundene Maße	Размеры без переменных	Dimensions sans variable
+Vars	变量	變數	変数	Var.	Перем.	Var.
+No matching issues	没有匹配的问题	沒有符合的問題	該当する問題なし	Keine passenden Probleme	Совпадений нет	Aucun résultat
+Check variable bindings	检查变量绑定	檢查變數綁定	変数の連携を確認	Variablenbindungen prüfen	Проверить привязки	Vérifier les liaisons
+Fits frame	未发现溢出	未發現溢位	枠内に収まる	Passt in den Rahmen	В пределах фрейма	Dans le cadre
+Layout overflow	布局溢出	佈局溢位	レイアウトのはみ出し	Layoutüberlauf	Переполнение макета	Débordement
+Next device	切换到下一设备	切換至下一個裝置	次のデバイス	Nächstes Gerät	Следующее устройство	Appareil suivant
+Preview unavailable	预览不可用	無法預覽	プレビュー不可	Vorschau nicht verfügbar	Просмотр недоступен	Aperçu indisponible
+Canvas	画布	畫布	キャンバス	Leinwand	Холст	Canevas
+Select an image	请选择图片	請選取圖片	画像を選択	Bild auswählen	Выберите изображение	Sélectionnez une image
+Baseline	基线偏移	基線偏移	ベースライン	Versatz	Смещение	Décalage
+Reverse direction	反向排列	反向排列	方向を反転	Richtung umkehren	Обратное направление	Inverser le sens
+Apply as image fill	应用为图片填充	套用為圖片填色	画像塗りとして適用	Als Bildfüllung anwenden	Применить как изображение	Appliquer comme image
+Mesh gradient	网格渐变	網格漸層	メッシュグラデーション	Netzverlauf	Сетчатый градиент	Dégradé de maillage
+Select subpath	选中整条子路径	選取整條子路徑	サブパスを選択	Teilpfad auswählen	Выбрать подконтур	Sélectionner le sous-tracé
+Paths	路径数	路徑數	パス数	Pfade	Контуры	Tracés
+Invalid image	图片无效	圖片無效	無効な画像	Ungültiges Bild	Неверное изображение	Image invalide
+Search fonts	搜索字体	搜尋字型	フォントを検索	Schrift suchen	Поиск шрифтов	Rechercher une police
+Favorites	收藏	收藏	お気に入り	Favoriten	Избранное	Favoris
+Show less	收起	收起	折りたたむ	Weniger anzeigen	Свернуть	Voir moins
+Show more	显示更多	顯示更多	もっと表示	Mehr anzeigen	Показать ещё	Voir plus
+Missing font	缺失字体	缺少字型	不足フォント	Fehlt	Нет шрифта	Police absente
+No fonts found	未找到字体	找不到字型	該当なし	Keine Schrift gefunden	Шрифты не найдены	Aucune police
+Project fonts	项目字体	專案字型	プロジェクトのフォント	Projektschriften	Шрифты проекта	Polices du projet
+Replace with	替换为	取代為	置換後	Ersetzen durch	Заменить на	Remplacer par
+Locked layers are skipped	将跳过锁定图层	略過鎖定圖層	ロックしたレイヤーを除く	Gesperrte Ebenen auslassen	Без заблокированных слоёв	Calques verrouillés exclus
+No editable text	没有可编辑的文本	沒有可編輯的文字	編集可能なテキストなし	Kein bearbeitbarer Text	Нет доступного текста	Aucun texte modifiable
+Replace across pages	替换所有页面	取代所有頁面	全ページで置換	Auf allen Seiten ersetzen	Заменить на всех страницах	Remplacer partout
+Type details	高级排版	進階排版	詳細な組版	Typografie	Типографика	Typographie
+First line indent	首行缩进	首行縮排	字下げ	Erstzeileneinzug	Отступ первой строки	Retrait initial
+Small caps	小型大写字母	小型大寫字母	スモールキャップ	Kapitälchen	Капитель	Petites capitales
+Kerning	字偶距调整	字偶距調整	カーニング	Kerning	Кернинг	Crénage
+Bullets	项目符号	項目符號	箇条書き	Aufzählung	Маркеры	Puces
+Numbered list	编号列表	編號清單	番号リスト	Nummerierung	Нумерация	Numérotation
+Variable axes	可变字体轴	可變字型軸	可変軸	Variable Achsen	Оси шрифта	Axes variables
+Reset axes	重置字体轴	重設字型軸	軸をリセット	Achsen zurücksetzen	Сбросить оси	Réinitialiser les axes
+Behaviour	交互行为	互動行為	動作	Verhalten	Поведение	Comportement
+Button	按钮	按鈕	ボタン	Schaltfläche	Кнопка	Bouton
+Input	输入框	輸入框	入力欄	Eingabefeld	Поле ввода	Champ
+Checkbox	复选框	核取方塊	チェックボックス	Kontrollkästchen	Флажок	Case à cocher
+Switch	开关	開關	スイッチ	Schalter	Переключатель	Interrupteur
+Radio	单选按钮	選項按鈕	ラジオボタン	Optionsfeld	Радиокнопка	Bouton radio
+Slider	滑块	滑桿	スライダー	Schieberegler	Ползунок	Curseur
+Tabs	选项卡	分頁	タブ	Tabs	Вкладки	Onglets
+Select	下拉选择	下拉選擇	選択	Auswahl	Выбор	Sélection
+Dialog	对话框	對話框	ダイアログ	Dialog	Диалог	Dialogue
+Tooltip	悬停提示	工具提示	ツールチップ	Tooltip	Подсказка	Infobulle
+Accordion	折叠面板	折疊面板	アコーディオン	Akkordeon	Аккордеон	Accordéon
+Scroll area	滚动区域	捲動區域	スクロール領域	Scrollbereich	Прокрутка	Défilement
+Disabled	禁用	停用	無効	Deaktiviert	Отключено	Désactivé
+Required	必填	必填	必須	Pflichtfeld	Обязательно	Obligatoire
+Initial state (on / off / mixed)	初始状态 (on / off / mixed)	初始狀態 (on / off / mixed)	初期状態 (on / off / mixed)	Start (on / off / mixed)	Начало (on / off / mixed)	État (on / off / mixed)
+Initial value (0–100)	初始值 (0–100)	初始值 (0–100)	初期値 (0–100)	Startwert (0–100)	Значение (0–100)	Valeur (0–100)
+Initial value	初始值	初始值	初期値	Startwert	Начальное значение	Valeur initiale
+Step	步长	步長	ステップ	Schritt	Шаг	Pas
+Radio group	单选组	單選群組	ラジオグループ	Optionsgruppe	Группа выбора	Groupe radio
+Child names (comma separated)	子图层名称（用英文逗号分隔）	子圖層名稱（用半形逗號分隔）	子の名前（カンマ区切り）	Kindnamen mit Komma	Имена через запятую	Noms séparés par virgule
+Tooltip text	提示内容	提示內容	ヒントの内容	Hinweistext	Текст подсказки	Texte de l’infobulle
+Copy behaviour JSON	复制交互行为 JSON	複製互動行為 JSON	動作の JSON をコピー	Verhalten als JSON kopieren	Копировать JSON поведения	Copier le JSON du comportement
+Invalid formula or value	公式或数值无效	公式或數值無效	式または値が無効です	Ungültige Formel oder Wert	Ошибка формулы или значения	Formule ou valeur invalide
+refs	处引用	處引用	件の参照	Referenzen	ссылок	références
+Remove references first	请先解除引用	請先解除參照	先に参照を解除してください	Zuerst Referenzen entfernen	Сначала удалите ссылки	Retirez les références
+Remove unused	清理未使用变量	清理未使用變數	未使用を削除	Ungenutzte löschen	Удалить лишние	Supprimer les inutilisés
+Confirm removal	确认删除	確認刪除	削除を確定	Löschen bestätigen	Подтвердить удаление	Confirmer la suppression
+Motion settings	动效设置	動效設定	モーション設定	Animationseinstellungen	Настройки анимации	Réglages d’animation
+Stiffness	刚度	剛度	剛性	Steifigkeit	Жёсткость	Raideur
+Damping	阻尼	阻尼	減衰	Dämpfung	Затухание	Amortissement
+Mass × 100	质量 × 100	質量 × 100	質量 × 100	Masse × 100	Масса × 100	Masse × 100
+Apply spring	应用弹簧曲线	套用彈簧曲線	ばねを適用	Feder anwenden	Применить пружину	Appliquer le ressort
+Spring	弹簧	彈簧	ばね	Feder	Пружина	Ressort
+Reduce motion in preview	预览时减少动态效果	預覽時減少動態效果	プレビューの動きを減らす	Bewegung reduzieren	Уменьшить движение	Réduire les animations
+Ease all tracks	缓动应用于所有轨道	緩動套用至所有軌道	全トラックに適用	Alle Spuren glätten	Все дорожки	Toutes les pistes
+Child delay (ms)	子时间轴延迟 (ms)	子時間軸延遲 (ms)	子の遅延 (ms)	Verzögerung (ms)	Задержка (мс)	Délai enfant (ms)
+Child loop (ms)	子时间轴循环 (ms)	子時間軸循環 (ms)	子のループ (ms)	Schleifenzeit (ms)	Цикл (мс)	Boucle enfant (ms)
+Seek on trigger (ms)	触发时跳转 (ms)	觸發時跳轉 (ms)	移動先 (ms)	Sprungziel (ms)	Перейти к (мс)	Aller à (ms)
+Selection and descendants	选中图层及其子图层	所選圖層及子圖層	選択と子孫	Auswahl und Kinder	Выбор и потомки	Sélection et enfants
+Invalid keyframe range	关键帧越界或重叠	關鍵影格超出範圍或重疊	キーフレーム範囲外	Ungültiger Zeitbereich	Ошибка диапазона кадров	Plage d’images non valide
+Animation exceeds 20 seconds	动画超过 20 秒上限	動畫超過 20 秒上限	アニメーションが20秒を超えます	Animation über 20 Sekunden	Анимация дольше 20 секунд	Animation de plus de 20 secondes
+Invalid or unsupported Lottie animation	Lottie 文件无效或含不支持的内容	Lottie 檔案無效或含不支援的內容	未対応の Lottie ファイル	Ungültige Lottie-Datei	Формат Lottie не поддерживается	Fichier Lottie non pris en charge
+Unsupported Lottie layer	包含无法导出为 Lottie 的图层	包含無法匯出為 Lottie 的圖層	未対応の Lottie レイヤー	Nicht unterstützte Lottie-Ebene	Слой Lottie не поддерживается	Calque Lottie non pris en charge
+Animation export failed	动画导出失败	動畫匯出失敗	アニメーションの書き出しに失敗	Animationsexport fehlgeschlagen	Ошибка экспорта анимации	Échec de l’export
+FFmpeg unavailable	未找到可用的 FFmpeg	找不到可用的 FFmpeg	FFmpeg がありません	FFmpeg fehlt	FFmpeg недоступен	FFmpeg indisponible
+Drop one .micron, .fig, .svg, .html, .json or .lottie file	请拖入一个 Micron、FIG、SVG、HTML 或 Lottie 文件	請拖入一個 Micron、FIG、SVG、HTML 或 Lottie 檔案	Micron、FIG、SVG、HTML、Lottie をドロップ	Micron, FIG, SVG, HTML oder Lottie ablegen	Перетащите файл Micron, FIG, SVG, HTML или Lottie	Déposez un fichier Micron, FIG, SVG, HTML ou Lottie
+Component playground	组件试用	元件試用	コンポーネントの試用	Komponenten testen	Тест компонентов	Essai de composant
+Live	交互	互動	操作	Interaktiv	Интерактивный	Interactif
+Simulated	模拟状态	模擬狀態	模擬状態	Simuliert	Симуляция	Simulation
+Usage	使用示例	使用範例	使用例	Beispiel	Пример	Exemple
+Theme	主题	主題	テーマ	Design	Тема	Thème
+Slot	插槽	插槽	スロット	Platzhalter	Слот	Emplacement
+Variant	变体	變體	バリアント	Variante	Вариант	Variante
+Insert	插入	插入	挿入	Einfügen	Вставить	Insérer
+Static	静态	靜態	静的	Statisch	Статический	Statique
+Focus	聚焦	聚焦	フォーカス	Fokus	Фокус	Focus
+Pressed	按下	按下	押下	Gedrückt	Нажато	Appuyé
+Icon	图标	圖示	アイコン	Symbol	Значок	Icône
+Copy HTML	复制 HTML	複製 HTML	HTML をコピー	HTML kopieren	Копировать HTML	Copier le HTML
+Preview background	预览背景	預覽背景	プレビュー背景	Vorschauhintergrund	Фон предпросмотра	Arrière-plan de l’aperçu
+Designing	设计中	設計中	デザイン中	In Gestaltung	Дизайн	En conception
+In review	待评审	待評審	レビュー待ち	Zur Prüfung	На проверке	À valider
+In development	开发中	開發中	開発中	In Entwicklung	В разработке	En développement
+Deprecated	已废弃	已廢棄	廃止	Veraltet	Устарело	Obsolète
+Edit statuses	编辑状态	編輯狀態	ステータスを編集	Status bearbeiten	Изменить статусы	Modifier les statuts
+Move to	迁移到	移至	移動先	Verschieben nach	Перенести в	Déplacer vers
+Add status	添加状态	新增狀態	ステータスを追加	Status hinzufügen	Добавить статус	Ajouter un statut
+Editable layers	可编辑图层	可編輯圖層	編集可能なレイヤー	Bearbeitbare Ebenen	Доступные слои	Calques modifiables
+Check status names, colors and destinations	请检查状态名称、颜色和迁移目标	請檢查狀態名稱、顏色和移轉目標	名前、色、移動先を確認してください	Namen, Farben und Ziele prüfen	Проверьте названия, цвета и цели	Vérifiez les noms, couleurs et destinations
+Browse statuses	浏览状态	瀏覽狀態	ステータス一覧	Statusübersicht	Список статусов	Voir les statuts
+Skipped	跳过	略過	スキップ	Übersprungen	Пропущено	Ignorés
+Auto-embed	自动嵌入	自動嵌入	自動埋め込み	Automatisch einbetten	Автовстраивание	Inclusion automatique
+Checks	检查	檢查	チェック	Check	Тест	Tests
+Audit	诊断	診斷	品質	Audit	Аудит	Audit
+CSS changes	CSS 属性差异	CSS 屬性差異	CSS の差分	CSS-Unterschiede	Отличия CSS	Différences CSS
+Compact navigation	紧凑导航	緊湊導覽	コンパクトナビゲーション	Kompakte Navigation	Компактная навигация	Navigation compacte
+File tabs	文件标签页	檔案分頁	ファイルタブ	Dateireiter	Вкладки файлов	Onglets de fichiers
+Text overflow	文本溢出	文字溢位	テキストのオーバーフロー	Textüberlauf	Переполнение текста	Débordement du texte
+Missing main component	主组件缺失	主元件遺失	メインコンポーネントがありません	Fehlende Hauptkomponente	Отсутствует главный компонент	Composant principal manquant
+Broken prototype link	原型链接失效	原型連結失效	無効なプロトタイプリンク	Ungültiger Prototyp-Link	Неверная ссылка прототипа	Lien de prototype rompu
+Entire file	整个工程	整個專案	ファイル全体	Ganze Datei	Весь файл	Fichier entier
+Errors	错误	錯誤	エラー	Fehler	Ошибки	Erreurs
+Warnings	警告	警告	警告	Warnungen	Предупреждения	Avertissements
+Side by side	并排	並排	並べて表示	Nebeneinander	Рядом	Côte à côte
+Pixel changes	像素差异	像素差異	ピクセル差分	Pixeländerungen	Разница пикселей	Écarts de pixels
+No visual changes	未发现视觉差异	未發現視覺差異	視覚的な変更なし	Keine sichtbaren Änderungen	Нет видимых изменений	Aucune différence visible
+Open component file	打开组件文件	開啟元件檔案	コンポーネントを開く	Komponentendatei öffnen	Открыть компоненты	Ouvrir les composants
+Switch library version	切换组件库版本	切換元件庫版本	ライブラリの切替	Bibliotheksversion wechseln	Сменить версию библиотеки	Changer de version
+Already imported	已导入	已匯入	読み込み済み	Importiert	Импортировано	Déjà importé
+No master components	没有主组件	沒有主元件	メインコンポーネントなし	Keine Hauptkomponenten	Нет компонентов	Aucun composant principal
+Incompatible library variables	组件库变量不兼容	元件庫變數不相容	ライブラリ変数に互換性がありません	Inkompatible Variablen	Несовместимые переменные	Variables incompatibles
+Defined states	已定义状态	已定義狀態	定義済みの状態	Definierte Zustände	Заданные состояния	États définis
+Unlink library	解除组件库关联	解除元件庫關聯	ライブラリのリンクを解除	Bibliothek trennen	Отвязать библиотеку	Dissocier la bibliothèque
+Choose a different file	请选择其他文件	請選擇其他檔案	別のファイルを選択	Andere Datei wählen	Выберите другой файл	Choisissez un autre fichier
+Check library updates	检查组件库更新	檢查元件庫更新	更新を確認	Updates prüfen	Проверить обновления	Vérifier les mises à jour
+Export selected components	导出所选组件	匯出所選元件	選択項目を書き出す	Auswahl exportieren	Экспорт выбранного	Exporter la sélection
+Import different version	导入其他版本	匯入其他版本	別バージョンを読み込む	Andere Version laden	Импорт другой версии	Importer une autre version
+Export change report	导出变更报告	匯出變更報告	変更レポートを書き出す	Änderungen exportieren	Экспорт изменений	Exporter les modifications
+Changes	变更	變更	変更	Änderungen	Изменения	Modifications
+Go to layer	定位图层	定位圖層	レイヤーに移動	Zur Ebene	Перейти к слою	Accéder au calque
+Resolve later edits first	请先处理后续编辑	請先處理後續編輯	後の編集を先に確認してください	Spätere Änderungen zuerst prüfen	Сначала проверьте более поздние изменения	Vérifiez les modifications suivantes
+Edit undone	已撤回修改	已撤回修改	編集を取り消しました	Änderung rückgängig gemacht	Изменение отменено	Modification annulée
+React 18+ · Supply child content and assets	React 18+ · 需补充子内容和资源	React 18+ · 需補充子內容與資源	React 18+ · 子要素と素材は別途指定	React 18+ · Inhalte und Assets ergänzen	React 18+ · Добавьте содержимое и ресурсы	React 18+ · Fournir le contenu et les ressources
+Wipe	滑动对比	滑動對比	スライド比較	Schieberegler	Разделитель	Balayage
+Locate library file	重新定位组件库	重新定位元件庫	ライブラリを再指定	Bibliothek suchen	Найти библиотеку	Localiser la bibliothèque
+Different library file	组件库 ID 不匹配	元件庫 ID 不符	ライブラリ ID が異なります	Falsche Bibliotheks-ID	Другой ID библиотеки	Identifiant différent
+Forget library path	移除本地路径	移除本機路徑	パスを削除	Lokalen Pfad entfernen	Забыть путь	Retirer le chemin
+Restore properties	恢复部分属性	還原部分屬性	プロパティを復元	Eigenschaften wiederherstellen	Восстановить свойства	Restaurer des propriétés
+Vue SFC	Vue 单文件组件	Vue 單一檔案元件	Vue SFC	Vue SFC	Vue SFC	Vue SFC
+HTML attributes	HTML 属性	HTML 屬性	HTML 属性	HTML-Attribute	Атрибуты HTML	Attributs HTML
+Copy Vue	复制 Vue 代码	複製 Vue 程式碼	Vue をコピー	Vue kopieren	Копировать Vue	Copier Vue
+Copy Tailwind	复制 Tailwind 属性	複製 Tailwind 屬性	Tailwind をコピー	Tailwind kopieren	Копировать Tailwind	Copier Tailwind
+Vue 3.5+ · Supply slot content and assets	Vue 3.5+ · 需补充插槽内容和资源	Vue 3.5+ · 需補充插槽內容與資源	Vue 3.5+ · スロットと素材を追加	Vue 3.5+ · Slots und Assets ergänzen	Vue 3.5+ · Добавьте слоты и ресурсы	Vue 3.5+ · Ajouter les slots et ressources
+Tailwind 4 · Other styles stay inline	Tailwind 4 · 其余样式保留为内联 CSS	Tailwind 4 · 其餘樣式保留為行內 CSS	Tailwind 4 · その他はインライン CSS	Tailwind 4 · Rest als Inline-CSS	Tailwind 4 · Остальное во встроенном CSS	Tailwind 4 · Autres styles en ligne

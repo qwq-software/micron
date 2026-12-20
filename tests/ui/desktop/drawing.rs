@@ -92,6 +92,10 @@ fn code_spec_and_dev_mode_are_independent() -> Result<(), String> {
     assert_eq!(title.origin.x.0 - header.origin.x.0, 16.);
     assert_eq!(header.size.height.0, 40.);
     let before = app.screen().layout("id:object-4")?.unwrap().bounds;
+    let bar = app.screen().layout("id:sheet-header-4")?.unwrap().bounds;
+    assert_eq!(bar.origin.x, before.origin.x);
+    assert_eq!(bar.size.width, before.size.width);
+    assert_eq!(bar.origin.y.0 + bar.size.height.0, before.origin.y.0);
     app.drag(
         "id:sheet-title-4",
         point(px(42.), px(36.)),
@@ -100,10 +104,7 @@ fn code_spec_and_dev_mode_are_independent() -> Result<(), String> {
     let after = app.screen().layout("id:object-4")?.unwrap().bounds;
     assert_ne!(before.origin, after.origin);
     assert_eq!(before.size, after.size);
-    app.press("id:Open code editor")?;
-    app.wait_for("id:Shader")?;
-    assert_eq!(app.screen().count("id:Code editor")?, 0);
-    app.press("id:Shader")?;
+    app.press("id:Code sheet action")?;
     app.wait_for("id:Files")?;
     assert_eq!(app.screen().count("id:HTML + CSS")?, 0);
     let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
@@ -114,59 +115,43 @@ fn code_spec_and_dev_mode_are_independent() -> Result<(), String> {
     assert_eq!(cancel.size.height, save.size.height);
     assert!(open.origin.x.0 + open.size.width.0 + 7. <= cancel.origin.x.0);
     assert!(cancel.origin.x.0 + cancel.size.width.0 + 7. <= save.origin.x.0);
-    app.wait_for("text:/let radius/")?;
-    let ink = app.screen().span_style("text:/let radius/")?.color;
-    assert!(
-        ink.0 >> 24 < 128,
-        "light workspace needs dark code, got {ink:?}"
-    );
-    app.press("id:Browser")?;
-    app.wait_for("id:WGSL preview")?;
-    app.press("id:Pause")?;
-    app.press("id:Resume")?;
-    app.press("id:Files")?;
-    app.clear("id:Code editor")?;
-    app.type_text("id:Code editor", "not a shader")?;
-    app.press("id:Browser")?;
-    app.wait_for("id:WGSL error")?;
-    app.press("id:Files")?;
-    app.press("id:Cancel sheet")?;
-    app.press("id:Open code editor")?;
-    app.press("id:HTML + CSS")?;
-    assert_eq!(app.screen().count("id:Shader")?, 0);
     app.type_text("id:Code editor", "<button>OK</button>")?;
+    app.press("id:style.css")?;
+    app.type_text("id:Code editor", "button{color:red}")?;
+    app.press("id:script.js")?;
+    app.type_text("id:Code editor", "document.title='OK'")?;
+    app.press("id:index.html")?;
+    let combined =
+        "<style>button{color:red}</style><button>OK</button><script>document.title='OK'</script>";
     app.press("id:Browser")?;
     app.wait_for("id:Code preview")?;
     app.press("id:Reload")?;
     app.press("id:Files")?;
-    assert_eq!(
-        app.screen().input_text("id:Code editor")?,
-        Some("<button>OK</button>")
-    );
+    assert_eq!(app.screen().input_text("id:Code editor")?, Some(combined));
     app.press("id:Save sheet")?;
-    app.press("id:Run")?;
+    app.press("id:Code sheet action")?;
     app.wait_for("id:Code preview")?;
     app.press("id:Reload")?;
     app.wait_for("id:Code preview")?;
     app.press("id:Close preview")?;
     app.press("id:Open code editor")?;
     app.wait_for("index.html")?;
+    assert_eq!(app.screen().input_text("id:Code editor")?, Some(combined));
+    app.press("id:script.js")?;
+    assert_eq!(
+        app.screen().input_text("id:Code editor")?,
+        Some("document.title='OK'")
+    );
+    app.press("id:style.css")?;
+    assert_eq!(
+        app.screen().input_text("id:Code editor")?,
+        Some("button{color:red}")
+    );
     assert_eq!(app.screen().count("id:Shader")?, 0);
     app.press("id:Cancel sheet")?;
     app.press_key("ctrl+z")?;
     app.press("id:Open code editor")?;
-    app.press("id:Shader")?;
-    app.press("id:Save sheet")?;
-    app.press("id:Run")?;
-    app.wait_for("id:WGSL preview")?;
-    app.press("id:Close preview")?;
-    app.press("id:Open code editor")?;
-    assert!(
-        app.screen()
-            .input_text("id:Code editor")?
-            .unwrap()
-            .starts_with("fn shade(")
-    );
+    assert_eq!(app.screen().input_text("id:Code editor")?, Some(""));
     app.press("id:Cancel sheet")?;
     app.press_key("d")?;
     app.drag("id:canvas", point(px(-225.), px(-180.)), Default::default())?;
@@ -213,10 +198,9 @@ fn code_spec_and_dev_mode_are_independent() -> Result<(), String> {
     assert_eq!(fit.size.width, before.size.width);
     assert!(fit.size.height.0 > 0. && fit.size.height.0 < before.size.height.0);
     app.press_key("shift+d")?;
-    app.wait_for("id:Annotation panel")?;
-    app.type_text("id:Annotation note", "Review padding")?;
-    app.press("id:Save annotation")?;
-    app.wait_for("id:canvas-spec-5")?;
+    app.wait_for("id:Inspect properties")?;
+    assert_eq!(app.screen().count("id:Annotation panel")?, 0);
+    assert_eq!(app.screen().count("id:canvas-spec-5")?, 0);
     app.press_key("shift+d")?;
     app.press_key("b")?;
     app.wait_for("id:Code layer panel")?;
@@ -559,7 +543,7 @@ fn vector_inspector_selection_coordinates_and_corners() -> Result<(), String> {
     app.wait_for("id:vertex-0")?;
     app.wait_for("id:vertex-3")?;
     let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
-    assert_eq!(bounds("id:Vector inspector").size.height.0, 245.);
+    assert_eq!(bounds("id:Vector inspector").size.height.0, 241.);
     assert_eq!(bounds("id:Mirror angle").size.height.0, 24.);
     assert_eq!(app.screen().count("id:Insert point")?, 0);
     assert_eq!(app.screen().count("id:Vector X")?, 0);
@@ -1097,17 +1081,104 @@ fn agent_selection_at_width(width: f32) -> Result<(), String> {
         Some("Draft a user journey")
     );
     app.press("id:Open code editor")?;
-    app.press("id:Shader")?;
-    if width < 960. {
-        app.press("id:Toggle sheet agent")?;
-    }
-    app.wait_for("id:Light and motion")?;
-    app.press("id:Cancel sheet")?;
-    app.press("id:Open code editor")?;
-    app.press("id:HTML + CSS")?;
     if width < 960. {
         app.press("id:Toggle sheet agent")?;
     }
     app.wait_for("id:Responsive layout")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn inspector_device_tabs_without_size_limits() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for x in [130., 300.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+    }
+    app.press_key("mod+a")?;
+    app.press_key("shift+a")?;
+    assert_eq!(app.screen().count("id:Size limits")?, 0);
+    app.press("id:Responsive layout")?;
+    for (device, previous) in [("Tablet", "Phone"), ("Desktop", "Tablet"), ("Phone", "Desktop")] {
+        app.press(&format!("id:responsive-{device}"))?;
+        app.wait_for(&format!("id:preset-{device}"))?;
+        assert_eq!(app.screen().count(&format!("id:preset-{previous}"))?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn mesh_fill_workflow() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("r")?;
+    app.drag("id:canvas", point(px(140.), px(100.)), Default::default())?;
+    assert_eq!(app.screen().count("id:Mesh gradient")?, 0);
+    app.press("id:swatch-Fill color")?;
+    app.press("id:paint-type-3")?;
+    app.press("id:mesh-2")?;
+    app.press("id:Apply mesh")?;
+    app.press("id:image-Crop")?;
+    app.wait_for("id:Crop zoom")?;
+    app.press_key("ctrl+z")?;
+    assert_eq!(app.screen().count("id:Trace image")?, 0);
+    app.press_key("ctrl+z")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:paint-type-1")?;
+    use nsh_testing::{TouchAction, TouchPointer};
+    app.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:Gradient ramp".into(),
+                position: Some(point(px(104.), px(8.))),
+            },
+            TouchAction::Move {
+                position: point(px(130.), px(8.)),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    app.wait_for("id:Remove stop")?;
+    app.press("id:Reverse gradient")?;
+    app.press("id:Rotate gradient")?;
+    app.press("id:stop-1")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn vector_pen_continue_and_remove_anchor() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("p")?;
+    app.press_at("id:canvas", point(px(110.), px(190.)))?;
+    app.press_at("id:canvas", point(px(180.), px(240.)))?;
+    app.press_key("backspace")?;
+    app.press_key("shift+enter")?;
+    assert_eq!(app.screen().count("id:object-4")?, 0);
+    app.press_at("id:canvas", point(px(230.), px(230.)))?;
+    app.press_key("shift+enter")?;
+    app.wait_for("id:object-4")?;
+    app.press_at("id:canvas", point(px(110.), px(280.)))?;
+    app.press_at("id:canvas", point(px(230.), px(320.)))?;
+    app.press_key("enter")?;
+    app.wait_for("id:object-5")?;
     Ok(())
 }

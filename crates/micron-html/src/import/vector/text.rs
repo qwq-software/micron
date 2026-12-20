@@ -2,7 +2,7 @@
 //! positioned glyphs and unsupported span effects stay in the raster fallback.
 use super::*;
 
-fn attrs(s: &usvg::TextSpan) -> Option<(usize, i32, u32, i32, usize)> {
+fn attrs(s: &usvg::TextSpan) -> Option<((usize, Option<String>), i32, u32, i32, usize)> {
     if !s.is_visible()
         || s.stroke().is_some()
         || s.text_length().is_some()
@@ -17,12 +17,10 @@ fn attrs(s: &usvg::TextSpan) -> Option<(usize, i32, u32, i32, usize)> {
         .families()
         .iter()
         .find_map(|f| match f {
-            usvg::FontFamily::Named(name) => document::FONTS
-                .iter()
-                .position(|v| v.eq_ignore_ascii_case(name)),
-            usvg::FontFamily::Monospace => Some(13),
-            usvg::FontFamily::Serif => Some(2),
-            usvg::FontFamily::SansSerif => Some(0),
+            usvg::FontFamily::Named(name) => Some(document::font_index(name)),
+            usvg::FontFamily::Monospace => Some((13, None)),
+            usvg::FontFamily::Serif => Some((2, None)),
+            usvg::FontFamily::SansSerif => Some((0, None)),
             _ => None,
         })
         .unwrap_or_default();
@@ -62,7 +60,7 @@ pub(super) fn layer(t: &usvg::Text) -> Option<(Layer, [f32; 4], f32)> {
         return None;
     }
     let first = chunk.spans().first()?;
-    let (family, weight, color, alpha, decoration) = attrs(first)?;
+    let ((family, custom_family), weight, color, alpha, decoration) = attrs(first)?;
     let mut l = Layer::new(if t.id().is_empty() { "Text" } else { t.id() }, 0);
     l.kind = 4;
     l.clip = false;
@@ -70,13 +68,14 @@ pub(super) fn layer(t: &usvg::Text) -> Option<(Layer, [f32; 4], f32)> {
     l.font_size = (first.font_size().get() * tr.sy).round().clamp(1., 512.) as i32;
     l.style.tracking = (first.letter_spacing() * tr.sx).round().clamp(-100., 500.) as i32;
     l.style.family = family;
+    l.style.typography.family = custom_family;
     l.style.font_weight = weight;
     l.bold = weight >= 600;
     l.fill = color;
     l.style.alpha = alpha;
     l.style.decoration = decoration;
     for span in chunk.spans().iter().skip(1) {
-        let (family, weight, color, a, d) = attrs(span)?;
+        let ((family, custom_family), weight, color, a, d) = attrs(span)?;
         if span.font_size() != first.font_size()
             || span.letter_spacing() != first.letter_spacing()
             || a != alpha
@@ -86,6 +85,7 @@ pub(super) fn layer(t: &usvg::Text) -> Option<(Layer, [f32; 4], f32)> {
             return None;
         }
         l.style.runs.push(document::Run {
+            custom_family,
             start: span.start(),
             end: span.end(),
             color,

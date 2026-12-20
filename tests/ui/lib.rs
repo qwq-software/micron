@@ -246,9 +246,11 @@ fn RichArticleScene() -> impl IntoElement {
         for i in 0..256 {
             let start = text.content.len();
             text.content.push_str("设计👩‍💻 Cafe\u{301} 2026 ");
+            let end = text.content.len();
             text.style.runs.push(Run {
+                custom_family: None,
                 start,
-                end: text.content.len(),
+                end,
                 color: 0x113355 + i,
                 family: 0,
                 weight: if i % 2 == 0 { 400 } else { 700 },
@@ -317,5 +319,26 @@ fn EmptyVariables() -> impl IntoElement {
             micron_document::document::Document::blank(),
             micron_catalog::Data::default(),
         )
+    }))
+}
+
+#[cfg(test)]
+#[component]
+fn SidebarScene() -> impl IntoElement {
+    micron::desktop(Some(|| {
+        let (mut doc, catalog) = scene();
+        doc.layers = (0..88)
+            .map(|i| {
+                let mut layer =
+                    micron_document::document::Layer::new(&format!("Rectangle {i}"), doc.page);
+                layer.x = i * 400;
+                layer.w = 349;
+                layer.h = 178;
+                layer
+            })
+            .collect();
+        doc.order = (0..88).collect();
+        doc.selection = vec![87];
+        (doc, catalog)
     }))
 }

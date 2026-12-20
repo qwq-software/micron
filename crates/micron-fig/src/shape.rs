@@ -5,7 +5,7 @@ use kiwi::Value::{Array, Enum, Float, Str, Uint};
 use micron_document::document::{SLICE_KIND, SliceExport};
 use micron_vector::shapes;
 use std::f32::consts::TAU;
-use write::{matrix, obj};
+use write::obj;
 
 const CAPS: [&str; 8] = [
     "NONE",
@@ -124,7 +124,7 @@ pub(super) fn read(n: &V, l: &mut Layer) -> Result<()> {
 pub(super) fn line(
     n: &mut kiwi::Fields,
     l: &Layer,
-    local: [f32; 2],
+    parent: Option<&Layer>,
     blobs: &mut Vec<V>,
 ) -> Result<()> {
     let length = shapes::length(l).filter(|&x| x > 0.).ok_or(UNSUPPORTED)? as f32;
@@ -133,7 +133,15 @@ pub(super) fn line(
     n.insert("size", obj([("x", Float(length)), ("y", Float(0.))]));
     n.insert(
         "transform",
-        matrix([cos, -sin, local[0] + x, sin, cos, local[1] + y]),
+        Transform([
+            cos as f64,
+            -sin as f64,
+            l.exact(0) + x as f64,
+            sin as f64,
+            cos as f64,
+            l.exact(1) + y as f64,
+        ])
+        .relative(parent),
     );
     let (ids, styles) = endpoint_styles(l)?;
     // Two vertices, one segment, no fill regions. The segment has zero tangents.
@@ -173,30 +181,39 @@ pub(super) fn line(
     Ok(())
 }
 
-pub(super) fn read_line(n: &V, l: &mut Layer, origin: [f64; 2], blobs: &[Vec<u8>]) -> Result<()> {
+pub(super) fn read_line(n: &V, l: &mut Layer, world: Transform, blobs: &[Vec<u8>]) -> Result<()> {
     let data = field(n, "vectorData");
     let mut ends = [l.style.cap; 2];
     if let Some(idx) = field(data, "vectorNetworkBlob").as_u32() {
         let bytes = blobs.get(idx as usize).ok_or(INVALID)?;
-        if bytes.len() != 64 {
-            return Err(UNSUPPORTED);
+        // LINE geometry comes from the transform and size. Some producers
+        // attach an extended network. Only read caps from known vertex slots.
+        if bytes.len() < 12 {
+            return Err(INVALID);
         }
         let word = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-        if [word(0), word(1), word(2), word(10), word(13)] != [2, 1, 0, 0, 1] {
-            return Err(UNSUPPORTED);
+        if word(0) == 2 && word(1) == 1 {
+            if bytes.len() < 64 {
+                return Err(INVALID);
+            }
+            let ids = match [word(10), word(13)] {
+                [0, 1] => [word(3), word(6)],
+                [1, 0] => [word(6), word(3)],
+                _ => return Err(INVALID),
+            };
+            ends = read_ends(data, ids, l.style.cap)?;
         }
-        ends = read_ends(data, [word(3), word(6)], l.style.cap)?;
     }
     l.kind = if ends.iter().any(|&v| v >= 3) { 14 } else { 9 };
     l.style.endpoints = Some(ends);
-    let t = field(n, "transform");
-    let len = l.exact(2);
-    let dx = len * num(t, "m00", 1.) as f64;
-    let dy = len * num(t, "m10", 0.) as f64;
+    let Transform([a, _, tx, c, _, ty]) = world;
+    let len = num(field(n, "size"), "x", 0.) as f64;
+    let dx = len * a;
+    let dy = len * c;
     let w = dx.abs().max(1.);
     let h = dy.abs().max(1.);
-    let x = origin[0] + num(t, "m02", 0.) as f64 + (dx - w) / 2.;
-    let y = origin[1] + num(t, "m12", 0.) as f64 + (dy - h) / 2.;
+    let x = tx + (dx - w) / 2.;
+    let y = ty + (dy - h) / 2.;
     [l.x, l.y, l.w, l.h] = [x, y, w, h].map(|v| v.round() as i32);
     for (i, v) in [x, y, w, h].into_iter().enumerate() {
         l.set_fraction(i, v)

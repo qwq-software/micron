@@ -1,187 +1,32 @@
 use super::*;
-
-fn allocate(ls: &mut [Layer], ids: &[usize], a: usize, budget: i32) -> i32 {
-    let sum = |n| ids.iter().map(|&j| ls[j].bounded(a, n)).sum::<i32>();
-    let (mut low, mut high) = (0, 100000);
-    while low < high {
-        let mid = (low + high + 1) / 2;
-        if sum(mid) <= budget {
-            low = mid
-        } else {
-            high = mid - 1
-        }
-    }
-    let mut used = sum(low);
-    for &j in ids.iter().rev() {
-        let l = &mut ls[j];
-        let base = l.bounded(a, low);
-        let n = l.bounded(a, low + i32::from(used < budget));
-        used += n - base;
-        l.resize_axis(a, n);
-    }
-    used
-}
-
-struct Grid {
-    slots: Vec<(usize, [i32; 2], [i32; 2])>,
-    edges: [Vec<f64>; 2],
-}
-
-// The solver and the canvas must use the same track boundaries, even
-// when a child is smaller than its cell or spans multiple tracks.
-fn grid(ls: &[Layer], i: usize, children: &[usize]) -> Grid {
-    let f = &ls[i];
-    let cols = f.style.columns.clamp(1, 128) as usize;
-    let [top, right, bottom, left] = f.style.insets.unwrap_or([f.style.padding; 4]);
-    let pad = [left + right, top + bottom];
-    let gap = [f.gap, f.style.gap_y];
-    let mode = f.style.sizing;
-    let mut occupied: Vec<u128> = vec![];
-    let mut slots = vec![];
-
-    let mut cursor = 0;
-    for &j in children {
-        let child = &ls[j];
-        if !child.visible || child.style.absolute {
-            continue;
-        }
-        let [w, h] = child.style.span;
-        let w = w.clamp(1, cols);
-        let h = h.clamp(1, 64);
-        loop {
-            let (r, c) = (cursor / cols, cursor % cols);
-            if c + w > cols {
-                cursor = (r + 1) * cols;
-                continue;
-            }
-            let mask = (u128::MAX >> (128 - w)) << c;
-            if occupied.iter().skip(r).take(h).any(|row| row & mask != 0) {
-                cursor += 1;
-                continue;
-            }
-            occupied.resize(occupied.len().max(r + h), 0);
-            for row in &mut occupied[r..r + h] {
-                *row |= mask
-            }
-            slots.push((j, [c as i32, r as i32], [w as i32, h as i32]));
-            cursor += w;
-            break;
-        }
-    }
-    let tracks = f.style.tracks.as_ref();
-    let counts = [
-        cols,
-        occupied.len().max(tracks.map_or(0, |t| t[1].len())).max(1),
-    ];
-    let mut edges = [vec![0.], vec![0.]];
-    for a in 0..2 {
-        let n = counts[a];
-        let gap = gap[a] as f64;
-        // Prefix sums let each spanning child contribute only the space
-        // left after fixed tracks and internal gutters have been paid for.
-        let mut fixed = vec![0.];
-        let mut weights = vec![0.];
-        for k in 0..n {
-            let t = tracks.and_then(|t| t[a].get(k)).copied().unwrap_or(-1) as f64;
-            fixed.push(fixed[k] + t.max(0.));
-            weights.push(weights[k] + if t > 0. { 0. } else { (-t).max(1.) });
-        }
-        let mut unit = 1_f64;
-        if mode[a] == Hug {
-            for &(j, pos, span) in &slots {
-                let k = pos[a] as usize;
-                let end = k + span[a] as usize;
-                let weight = weights[end] - weights[k];
-                if weight > 0. {
-                    let required =
-                        ls[j].exact(a + 2) - gap * (span[a] - 1) as f64 - (fixed[end] - fixed[k]);
-                    unit = unit.max(required / weight);
-                }
-            }
-        } else if weights[n] > 0. {
-            let free = ls[i].exact(a + 2) - pad[a] as f64 - gap * (n - 1) as f64 - fixed[n];
-            unit = unit.max(free / weights[n]);
-        }
-        for k in 1..=n {
-            edges[a].push(numeric::thousandths(
-                fixed[k] + weights[k] * unit + gap * k as f64,
-            ));
-        }
-    }
-    Grid { slots, edges }
-}
-
-fn spanning_grid(ls: &mut [Layer], i: usize, children: &[usize], place: bool) {
-    let Grid { slots, edges } = grid(ls, i, children);
-    let f = &ls[i];
-    let [top, right, bottom, left] = f.style.insets.unwrap_or([f.style.padding; 4]);
-    let origin = [f.exact(0) + left as f64, f.exact(1) + top as f64];
-    let pad = [left + right, top + bottom];
-    let gap = [f.gap, f.style.gap_y];
-    let mode = f.style.sizing;
-    let align = [
-        (f.style.alignment % 3) as i32,
-        (f.style.alignment / 3) as i32,
-    ];
-    if !place {
-        for a in 0..2 {
-            if mode[a] == Hug {
-                resize_exact(
-                    &mut ls[i],
-                    a,
-                    edges[a][edges[a].len() - 1] + (pad[a] - gap[a]) as f64,
-                );
-            }
-        }
-        return;
-    }
-    for (j, pos, span) in slots {
-        for a in 0..2 {
-            let k = pos[a] as usize;
-            let start = edges[a][k];
-            let area = (edges[a][k + span[a] as usize] - start - gap[a] as f64).max(1.);
-            let l = &mut ls[j];
-            if l.style.sizing[a] == Fill {
-                resize_exact(l, a, area)
-            }
-            let at = numeric::thousandths(
-                origin[a] + start.min(1_000_000.) + (area - l.exact(a + 2)) * align[a] as f64 / 2.,
-            );
-            if a == 0 {
-                l.x = at.round() as i32
-            } else {
-                l.y = at.round() as i32
-            }
-            l.set_fraction(a, at);
-        }
-    }
-}
+use micron_document::layout::{Grid, allocate, grid, spanning_grid};
 
 // Match the first SVG text row, including vertical text alignment and paragraph gaps.
 pub(super) fn first_baseline(l: &Layer) -> f64 {
-    let leading = l.leading() as f64;
-    let mut y = leading / 2. + l.font_size as f64 / 3.;
+    let leading = f64::from(l.leading_px());
+    let mut y = leading / 2. + l.baseline_offset();
     if l.style.text_align[1] != 0 {
         let paragraphs = l.paragraphs(&l.content);
         let height = paragraphs.iter().map(Vec::len).sum::<usize>() as f64 * leading
-            + paragraphs.len().saturating_sub(1) as f64 * l.style.paragraph as f64;
+            + paragraphs.len().saturating_sub(1) as f64
+                * f64::from(l.text_px(document::TextMetric::Paragraph));
         y += (l.exact(3) - height) * l.style.text_align[1] as f64 / 2.;
     }
     y
 }
 fn stroke_outset(include: bool, l: &Layer) -> f64 {
     if include && l.stroke {
-        l.style.weight as f64 * l.style.stroke_position as f64 / 2.
+        l.stroke_outset()
     } else {
         0.
     }
 }
 
 fn flow_lines(ls: &[Layer], f: &Layer, children: &[usize]) -> Vec<Vec<usize>> {
-    let main = usize::from(f.flow == 1);
-    let [top, right, bottom, left] = f.style.insets.unwrap_or([f.style.padding; 4]);
+    let main = f.flow_axes([0, 1])[0];
+    let [top, right, bottom, left] = f.style.padding_edges();
     let pad = [left + right, top + bottom];
-    let gap = if f.auto_gap() { 0 } else { f.gap };
+    let gap = f.gaps_xy()[main];
     let mode = f.style.sizing;
     let exact_space = (f.exact(main + 2) - pad[main] as f64).max(1.);
     let mut lines: Vec<Vec<usize>> = vec![];
@@ -235,7 +80,7 @@ pub(crate) fn reorder_lanes(
         return lanes.into_values().collect();
     }
     let lines = flow_lines(ls, f, children);
-    if axis == usize::from(f.flow == 1) {
+    if axis == f.flow_axes([0, 1])[0] {
         return lines;
     }
     if lines.len() < 2 {
@@ -267,11 +112,7 @@ fn measure_bands(
     let baseline = f.flow == 2 && f.style.text_baseline;
     let outset = |l: &Layer| stroke_outset(f.style.include_strokes, l);
     let between = f.style.gap_y;
-    let alignment = if cross == 0 {
-        f.style.alignment % 3
-    } else {
-        f.style.alignment / 3
-    };
+    let alignment = f.style.alignment_xy()[cross];
     // A stretched child carries its previous line's height (or column
     // width). Measuring that as intrinsic makes a wrap depend on drag history.
     let stretch = lines.len() > 1 && mode[cross] != Hug;
@@ -324,17 +165,35 @@ fn measure_bands(
     }
 }
 
-// Local centers of the first editable gutter along each physical axis.
-pub(crate) fn gap_centers(ls: &[Layer], i: usize, children: &[usize]) -> [Option<[f64; 2]>; 2] {
+// Frame-local units. A negative gap still has a drag handle but no empty area.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Gap {
+    pub center: [f64; 2],
+    pub size: [f64; 2],
+}
+pub(crate) fn gap_marks(ls: &[Layer], i: usize, children: &[usize]) -> [Vec<Gap>; 2] {
     let f = &ls[i];
-    let mut centers = [None; 2];
+    let mut marks = [Vec::new(), Vec::new()];
     if !f.style.container {
-        return centers;
+        return marks;
     }
+    let [top, right, bottom, left] = f.style.padding_edges();
+    let origin = [left as f64, top as f64];
+    let space = [
+        (f.exact(2) - origin[0] - right as f64).max(1.),
+        (f.exact(3) - origin[1] - bottom as f64).max(1.),
+    ];
+    let mut push = |a: usize, start: f64, width: f64, lo: f64, len: f64| {
+        let mut center = [0.; 2];
+        let mut size = [0.; 2];
+        center[a] = start + width / 2.;
+        center[1 - a] = lo + len / 2.;
+        size[a] = width.max(0.);
+        size[1 - a] = len;
+        marks[a].push(Gap { center, size });
+    };
     if f.flow == 3 {
         let Grid { slots, edges } = grid(ls, i, children);
-        let [top, _, _, left] = f.style.insets.unwrap_or([f.style.padding; 4]);
-        let origin = [left as f64, top as f64];
         let gaps = [f.gap as f64, f.style.gap_y as f64];
         for a in 0..2 {
             let b = 1 - a;
@@ -343,43 +202,55 @@ pub(crate) fn gap_centers(ls: &[Layer], i: usize, children: &[usize]) -> [Option
                 if end + 1 >= edges[a].len() {
                     continue;
                 }
-                let mut point = origin;
-                point[a] += edges[a][end] - gaps[a] / 2.;
-                point[b] += (edges[b][pos[b] as usize] + edges[b][(pos[b] + span[b]) as usize]
-                    - gaps[b])
-                    / 2.;
-                centers[a] = Some(point);
-                break;
+                let from = edges[b][pos[b] as usize];
+                let to = edges[b][(pos[b] + span[b]) as usize] - gaps[b];
+                push(
+                    a,
+                    origin[a] + edges[a][end] - gaps[a],
+                    gaps[a],
+                    origin[b] + from,
+                    to - from,
+                );
             }
         }
-        return centers;
+        return marks;
     }
-    let main = usize::from(f.flow == 1);
-    let cross = 1 - main;
+    let [main, cross] = f.flow_axes([0, 1]);
     let lines = flow_lines(ls, f, children);
-    if !f.auto_gap()
-        && let Some(line) = lines.iter().find(|line| line.len() > 1)
-    {
-        let child = &ls[line[0]];
-        let mut p = [0.; 2];
-        p[main] = child.exact(main) - f.exact(main)
-            + child.exact(main + 2)
-            + stroke_outset(f.style.include_strokes, child)
-            + f.gap as f64 / 2.;
-        p[cross] = child.exact(cross) - f.exact(cross) + child.exact(cross + 2) / 2.;
-        centers[main] = Some(p);
+    let bands = measure_bands(ls, f, &lines, cross, space[cross]);
+    let mut offset = origin[cross] + bands.offset;
+    for (k, line) in lines.iter().enumerate() {
+        let breadth = if lines.len() == 1 {
+            space[cross]
+        } else {
+            bands.heights[k].0
+        };
+        if !f.auto_gap() {
+            for pair in line.windows(2) {
+                let child = &ls[pair[0]];
+                let end = child.exact(main) - f.exact(main)
+                    + child.exact(main + 2)
+                    + stroke_outset(f.style.include_strokes, child);
+                push(main, end, f.gap as f64, offset, breadth);
+            }
+        }
+        offset += breadth;
+        if k + 1 < lines.len() {
+            push(
+                cross,
+                offset,
+                f.style.gap_y as f64,
+                origin[main],
+                space[main],
+            );
+            offset += f.style.gap_y as f64;
+        }
     }
-    if lines.len() > 1 {
-        let mut p = [0.; 2];
-        let [top, right, bottom, left] = f.style.insets.unwrap_or([f.style.padding; 4]);
-        let start = [left, top][cross] as f64;
-        let breadth = (f.exact(cross + 2) - start - [right, bottom][cross] as f64).max(1.);
-        let bands = measure_bands(ls, f, &lines, cross, breadth);
-        p[cross] = start + bands.offset + bands.heights[0].0 + f.style.gap_y as f64 / 2.;
-        p[main] = f.exact(main + 2) / 2.;
-        centers[cross] = Some(p);
-    }
-    centers
+    marks
+}
+#[cfg(test)]
+pub(crate) fn gap_centers(ls: &[Layer], i: usize, children: &[usize]) -> [Option<[f64; 2]>; 2] {
+    gap_marks(ls, i, children).map(|ms| ms.first().map(|m| m.center))
 }
 
 pub(super) fn flow(ls: &mut [Layer], i: usize, children: &[usize], place: bool) {
@@ -387,22 +258,17 @@ pub(super) fn flow(ls: &mut [Layer], i: usize, children: &[usize], place: bool) 
         return spanning_grid(ls, i, children, place);
     }
     let f = &ls[i];
-    let main = usize::from(f.flow == 1);
-    let cross = 1 - main;
+    let [main, cross] = f.flow_axes([0, 1]);
     let baseline = f.flow == 2 && f.style.text_baseline;
     let include = f.style.include_strokes;
     let outset = |l: &Layer| stroke_outset(include, l);
-    let [top, right, bottom, left] = f.style.insets.unwrap_or([f.style.padding; 4]);
+    let [top, right, bottom, left] = f.style.padding_edges();
     let pad = [left + right, top + bottom];
     let distribute = f.auto_gap();
-    let gap = if distribute { 0 } else { f.gap };
-    let between = f.style.gap_y;
+    let [gap, between] = f.flow_axes(f.gaps_xy());
 
     let mode = f.style.sizing;
-    let align = [
-        (f.style.alignment % 3) as i32,
-        (f.style.alignment / 3) as i32,
-    ];
+    let align = f.style.alignment_xy().map(|v| v as i32);
     let origin = [f.exact(0) + left as f64, f.exact(1) + top as f64];
     let exact_space = (f.exact(main + 2) - pad[main] as f64).max(1.);
     let exact_breadth = (f.exact(cross + 2) - pad[cross] as f64).max(1.);

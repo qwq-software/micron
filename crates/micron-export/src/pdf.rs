@@ -1,4 +1,4 @@
-use svg2pdf::usvg::{Group, Node};
+use resvg::usvg::{Group, Node};
 
 // svg2pdf allocates a bitmap for each filtered group before clipping it to the page.
 // Check the transformed region rather than the (possibly much smaller) page bounds.
@@ -22,7 +22,7 @@ fn fits_filters(group: &Group) -> bool {
 }
 pub(super) fn vector(paths: &str) -> Result<Vec<u8>, String> {
     let tree =
-        svg2pdf::usvg::Tree::from_str(paths, &Default::default()).map_err(|e| e.to_string())?;
+        resvg::usvg::Tree::from_str(paths, &Default::default()).map_err(|e| e.to_string())?;
     if !fits_filters(tree.root()) {
         return Err("PDF effect too large. Reduce scale or effect size.".into());
     }
@@ -64,6 +64,29 @@ pub(super) fn raster(w: u32, h: u32, pixels: &[u8], icc: &[u8]) -> Result<Vec<u8
 #[test]
 fn rejects_oversized_effect_before_rendering() {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><filter id="f" filterUnits="userSpaceOnUse" width="10000" height="10000"><feGaussianBlur stdDeviation="2"/></filter><g filter="url(#f)"><rect width="10" height="10"/></g></svg>"##;
-    let tree = svg2pdf::usvg::Tree::from_str(svg, &Default::default()).unwrap();
+    let tree = resvg::usvg::Tree::from_str(svg, &Default::default()).unwrap();
     assert!(!fits_filters(tree.root()));
+}
+
+#[test]
+fn plain_paths_stay_vector_and_filters_embed_pixels() {
+    for filtered in [false, true] {
+        let effect = if filtered {
+            r#"filter="url(#blur)""#
+        } else {
+            ""
+        };
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+            <defs><filter id="blur"><feGaussianBlur stdDeviation="1"/></filter></defs>
+            <rect x="4" y="4" width="24" height="24" {effect}/></svg>"#
+        );
+        let pdf = vector(&svg).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        let marker = b"/Subtype /Image";
+        assert_eq!(
+            pdf.windows(marker.len()).any(|part| part == marker),
+            filtered
+        );
+    }
 }

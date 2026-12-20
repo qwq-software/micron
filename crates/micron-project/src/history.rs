@@ -124,6 +124,8 @@ pub fn assemble(
                     size
                 } else if let Some(&size) = assets.get(&name) {
                     size
+                } else if name.ends_with(".font") {
+                    f.size()
                 } else {
                     // Newly encoded assets are stored verbatim. Inspect headers only.
                     let start = f.data_start() as usize;

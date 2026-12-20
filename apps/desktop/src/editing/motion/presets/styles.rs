@@ -181,7 +181,7 @@ pub(super) fn apply_selection(ed: Editor, s: Style) -> Result<(), &'static str> 
     for &id in &ids {
         let mut l = ed.get(id);
         request.apply(&mut l, duration(ed))?;
-        changes.insert(id, l.style.keys);
+        changes.insert(id, l.style.keys.clone());
     }
     ed.layer_transaction(ed.snapshot(), || {
         ed.modify_indexed(ids, |i, l| l.style.keys.clone_from(&changes[&i]))

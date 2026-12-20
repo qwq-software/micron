@@ -570,7 +570,7 @@ impl ResultItem {
     fn name(self, ed: Editor) -> String {
         match self {
             Self::Command(s) => s.into(),
-            Self::Asset(i) => ed.get(i).name,
+            Self::Asset(i) => ed.get(i).name.clone(),
             Self::Tool(i) => ed.catalog.tool(i).map(|t| t.name).unwrap_or_default(),
         }
     }
@@ -838,7 +838,7 @@ pub fn actions(ed: Editor) -> View {
                                         if ed.others.with(Vec::is_empty)
                                             && let Some(i) = ed.selected.get()
                                         {
-                                            return ed.get(i).name;
+                                            return ed.get(i).name.clone();
                                         }
                                         format!(
                                             "{} {}",

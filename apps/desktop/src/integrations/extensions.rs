@@ -50,13 +50,12 @@ pub fn dialog(ed: Editor) -> View {
                     .test_id("Apply transaction")
                     .h(px(28.))
                     .on_press(move || {
+                        let before = ai.then(|| ed.snapshot());
                         if (!ai || ai_design::current(ed, &plan))
                             && bridge::execute(ed, &plan).is_ok()
                         {
-                            if ai {
-                                ed.settings
-                                    .chat
-                                    .finish("Applied · Undo with Ctrl/Cmd + Z", String::new());
+                            if let Some(before) = before {
+                                ed.settings.chat.applied(ed, before);
                             }
                             ed.plan.set(Value::Null);
                             ed.popup.set("")
@@ -118,8 +117,13 @@ pub fn dialog(ed: Editor) -> View {
                                             .unwrap();
                                         let n =
                                             numeric::thousandths(step["value"].as_f64().unwrap());
-                                        *[&mut layer.x, &mut layer.y, &mut layer.w, &mut layer.h]
-                                            [axis] = n.round() as i32;
+                                        let fields = &mut **layer;
+                                        *[
+                                            &mut fields.x,
+                                            &mut fields.y,
+                                            &mut fields.w,
+                                            &mut fields.h,
+                                        ][axis] = n.round() as i32;
                                         layer.set_fraction(axis, n);
                                     }
                                     "angle" => layer.angle = v,

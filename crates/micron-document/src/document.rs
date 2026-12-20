@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use std::sync::Arc;
+mod gradient;
+pub use gradient::GradientSpace;
+pub mod statuses;
+pub use statuses::DevelopmentStatus;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -13,6 +17,9 @@ pub struct Document {
     /// kept outside JSON and stored as a bounded binary project member.
     #[serde(skip)]
     pub fig_source: Option<Arc<[u8]>>,
+    /// Original project faces. Share bytes across checkpoints, never inline them in JSON.
+    #[serde(skip)]
+    pub embedded_fonts: Vec<Arc<Vec<u8>>>,
     /// Local container identity.
     #[serde(skip)]
     pub archive_id: u64,
@@ -22,6 +29,8 @@ pub struct Document {
     /// Explicit collections persist even before the first variable is added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collections: Vec<String>,
+    #[serde(default = "statuses::defaults")]
+    pub statuses: Vec<DevelopmentStatus>,
     pub variables: Vec<Variable>,
     pub layers: Vec<Layer>,
     pub order: Vec<usize>,
@@ -40,15 +49,407 @@ pub struct LibraryLink {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DevUpdate {
-    pub completed: bool,
+    pub status_id: u64,
+    #[serde(default)]
+    pub status_name: String,
+    #[serde(default)]
+    pub updated_by: Option<String>,
     pub note: String,
     pub time: u64,
     pub revision: [u8; 32],
 }
 
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DirtyFlags: u16 {
+        const GEOMETRY = 1;
+        const PAINT = 1 << 1;
+        const TEXT = 1 << 2;
+        const LAYOUT = 1 << 3;
+        const STRUCTURE = 1 << 4;
+        const EFFECT = 1 << 5;
+        const VARIABLE = 1 << 6;
+        const NAME = 1 << 7;
+        const COVERAGE = 1 << 8;
+        const INHERITED = 1 << 9;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeChange {
+    pub id: usize,
+    // Page and parent. An absent location means the slot is not live.
+    pub old: Option<(usize, Option<usize>)>,
+    pub new: Option<(usize, Option<usize>)>,
+    pub flags: DirtyFlags,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct MutationImpact {
+    pub serial: u64,
+    pub revisions: [u64; 3],
+    pub order_changed: bool,
+    pub ancestor_revision: u64,
+    pub variant_schema_revision: u64,
+    pub nodes: Vec<NodeChange>,
+}
+
+fn classify(a: &Layer, b: &Layer) -> DirtyFlags {
+    use DirtyFlags as F;
+    let (x, y) = (&a.style, &b.style);
+    let mut flags = F::empty();
+    if a.name != b.name {
+        flags |= F::NAME;
+    }
+    if a.parent != b.parent || a.page != b.page {
+        flags |= F::STRUCTURE | F::LAYOUT | F::INHERITED;
+    }
+    if a.visible != b.visible || x.keys.is_empty() != y.keys.is_empty() {
+        flags |= F::INHERITED;
+    }
+    if a.shadow != b.shadow
+        || ((a.shadow || b.shadow)
+            && (x.effect_at(0) != y.effect_at(0) || x.extra_effects != y.extra_effects))
+    {
+        flags |= F::EFFECT | F::COVERAGE;
+    }
+    if (
+        a.x,
+        a.y,
+        a.w,
+        a.h,
+        a.angle,
+        a.stroke,
+        x.stroke_width(),
+        x.stroke_position,
+    ) != (
+        b.x,
+        b.y,
+        b.w,
+        b.h,
+        b.angle,
+        b.stroke,
+        y.stroke_width(),
+        y.stroke_position,
+    ) || a.repeat.is_some() != b.repeat.is_some()
+    {
+        flags |= F::GEOMETRY | F::COVERAGE;
+    }
+    if a.radius != b.radius
+        || x.corners != y.corners
+        || x.corner_smoothing != y.corner_smoothing
+        || a.kind != b.kind
+        || a.points != b.points
+        || x.contours != y.contours
+        || x.explicit_contours != y.explicit_contours
+        || x.subpixels != y.subpixels
+        || a.flip_x != b.flip_x
+        || a.flip_y != b.flip_y
+    {
+        flags |= F::GEOMETRY;
+    }
+    if (
+        a.font_size,
+        a.bold,
+        x.family,
+        x.font_weight,
+        x.tracking,
+        x.line_height,
+        x.text_align,
+    ) != (
+        b.font_size,
+        b.bold,
+        y.family,
+        y.font_weight,
+        y.tracking,
+        y.line_height,
+        y.text_align,
+    ) || a.content != b.content
+        || x.typography != y.typography
+        || x.paragraph != y.paragraph
+        || x.runs != y.runs
+    {
+        flags |= F::TEXT | F::LAYOUT;
+    }
+    if (
+        a.w,
+        a.h,
+        a.flow,
+        a.gap,
+        a.visible,
+        x.padding,
+        x.insets,
+        x.sizing,
+        x.constraints,
+        x.minimum,
+        x.maximum,
+        x.distribute,
+    ) != (
+        b.w,
+        b.h,
+        b.flow,
+        b.gap,
+        b.visible,
+        y.padding,
+        y.insets,
+        y.sizing,
+        y.constraints,
+        y.minimum,
+        y.maximum,
+        y.distribute,
+    ) || (x.rank, x.absolute, x.container, x.first_on_top, x.alignment)
+        != (y.rank, y.absolute, y.container, y.first_on_top, y.alignment)
+    {
+        flags |= F::LAYOUT;
+    }
+    if a.bindings != b.bindings || a.variable_mode != b.variable_mode {
+        flags |= F::VARIABLE;
+    }
+    // Conservative fallback for custom fills, plugins and future style fields.
+    if flags != F::NAME
+        || a.fill != b.fill
+        || a.opacity != b.opacity
+        || a.filled != b.filled
+        || a.accent != b.accent
+        || x != y
+    {
+        flags |= F::PAINT;
+    }
+    flags
+}
+
+#[derive(Default)]
+pub struct IndexTracker {
+    previous: Vec<Layer>,
+    revisions: [u64; 3],
+    serial: u64,
+    ancestor_revision: u64,
+    variant_schema_revision: u64,
+    order_stamp: Option<u64>,
+    live: Vec<bool>,
+}
+impl IndexTracker {
+    pub fn observe(&mut self, layers: &[Layer]) -> [u64; 3] {
+        self.changes(layers, &(0..layers.len()).collect::<Vec<_>>(), self.serial)
+            .revisions
+    }
+    pub fn changes(&mut self, layers: &[Layer], order: &[usize], stamp: u64) -> MutationImpact {
+        let order_changed = self.order_stamp != Some(stamp) || layers.len() != self.previous.len();
+        let mut prior = Vec::new();
+        if order_changed {
+            prior = std::mem::replace(&mut self.live, vec![false; layers.len()]);
+            for &id in order {
+                if let Some(v) = self.live.get_mut(id) {
+                    *v = true;
+                }
+            }
+            self.order_stamp = Some(stamp);
+        }
+        let mut changed = [layers.len() != self.previous.len(); 3];
+        let mut ancestors = changed[0];
+        let mut schema = order_changed;
+        let mut nodes = Vec::new();
+        for id in 0..layers.len().max(self.previous.len()) {
+            let old = self.previous.get(id);
+            let new = layers.get(id);
+            let same = matches!((old,new),(Some(a),Some(b)) if Arc::ptr_eq(&a.0,&b.0));
+            if same && !order_changed {
+                continue;
+            }
+            let active = self.live.get(id).copied().unwrap_or(false);
+            let was = if order_changed {
+                prior.get(id).copied().unwrap_or(false)
+            } else {
+                active
+            };
+            if same && was == active {
+                continue;
+            }
+            let location = |l: &Layer| (l.page, l.parent);
+            if was || active {
+                let flags = match (old, new) {
+                    (Some(a), Some(b)) if was && active => classify(a, b),
+                    _ => {
+                        DirtyFlags::STRUCTURE
+                            | DirtyFlags::LAYOUT
+                            | DirtyFlags::COVERAGE
+                            | DirtyFlags::PAINT
+                    }
+                };
+                nodes.push(NodeChange {
+                    id,
+                    old: old.filter(|_| was).map(location),
+                    new: new.filter(|_| active).map(location),
+                    flags,
+                });
+            }
+            if let (Some(a), Some(b)) = (self.previous.get_mut(id), new) {
+                let moved = a.parent != b.parent;
+                ancestors |= moved
+                    || a.locked != b.locked
+                    || a.visible != b.visible
+                    || a.clip != b.clip
+                    || (a.clip
+                        && (a.style.contours.is_some() != b.style.contours.is_some()
+                            || a.flip_x != b.flip_x
+                            || a.flip_y != b.flip_y
+                            || a.radii() != b.radii()));
+                changed[0] |= moved || a.page != b.page;
+                changed[1] |= moved
+                    || a.style.absolute != b.style.absolute
+                    || a.style.container != b.style.container
+                    || a.style.rank != b.style.rank
+                    || a.style.first_on_top != b.style.first_on_top;
+                let membership = moved
+                    || a.component != b.component
+                    || (a.component
+                        && (a.kind != b.kind || a.instance != b.instance || a.name != b.name));
+                schema |= membership;
+                changed[2] |= membership
+                    || (a.component && (a.exact(0) != b.exact(0) || a.exact(1) != b.exact(1)));
+                *a = b.clone();
+            }
+        }
+
+        self.previous.truncate(layers.len());
+        self.previous
+            .extend_from_slice(&layers[self.previous.len()..]);
+        for (rev, dirty) in self.revisions.iter_mut().zip(changed) {
+            *rev = rev.wrapping_add(u64::from(dirty));
+        }
+        self.serial = self.serial.wrapping_add(1);
+        self.ancestor_revision = self.ancestor_revision.wrapping_add(u64::from(ancestors));
+        self.variant_schema_revision = self.variant_schema_revision.wrapping_add(u64::from(schema));
+        MutationImpact {
+            variant_schema_revision: self.variant_schema_revision,
+            ancestor_revision: self.ancestor_revision,
+            serial: self.serial,
+            revisions: self.revisions,
+            order_changed,
+            nodes,
+        }
+    }
+}
+
+#[test]
+fn inherited_input_and_clip_changes_skip_plain_translations() {
+    let mut tracker = IndexTracker::default();
+    let mut layers = vec![Layer::new("frame", 0)];
+    let start = tracker.changes(&layers, &[0], 0).ancestor_revision;
+    layers[0].x += 1;
+    assert_eq!(tracker.changes(&layers, &[0], 0).ancestor_revision, start);
+    layers[0].locked = true;
+    let locked = tracker.changes(&layers, &[0], 0).ancestor_revision;
+    assert_ne!(locked, start);
+    layers[0].clip = !layers[0].clip;
+    let clipped = tracker.changes(&layers, &[0], 0).ancestor_revision;
+    assert_ne!(clipped, locked);
+    layers[0].clip = true;
+    let before = tracker.changes(&layers, &[0], 0).ancestor_revision;
+    layers[0].flip_x = !layers[0].flip_x;
+    assert_ne!(tracker.changes(&layers, &[0], 0).ancestor_revision, before);
+}
+
+#[test]
+fn mutation_tracks_live_slots_and_inheritance() {
+    let mut t = IndexTracker::default();
+    let mut ls = vec![Layer::new("a", 0), Layer::new("b", 0)];
+    assert_eq!(t.changes(&ls, &[0, 1], 0).nodes[1].old, None);
+    ls[1].parent = Some(0);
+    let m = t.changes(&ls, &[0, 1], 0);
+    assert_eq!(
+        (m.nodes[0].old, m.nodes[0].new),
+        (Some((0, None)), Some((0, Some(0))))
+    );
+    ls[1].name.push('!');
+    assert_eq!(t.changes(&ls, &[0, 1], 0).nodes[0].flags, DirtyFlags::NAME);
+    ls[1].content.push('!');
+    assert!(
+        t.changes(&ls, &[0, 1], 0).nodes[0]
+            .flags
+            .contains(DirtyFlags::TEXT | DirtyFlags::LAYOUT)
+    );
+    assert_eq!(t.changes(&ls, &[0], 1).nodes[0].new, None);
+    assert_eq!(t.changes(&ls, &[0, 1], 2).nodes[0].old, None);
+}
+
+#[test]
+fn moving_components_preserves_variant_schema() {
+    let mut tracker = IndexTracker::default();
+    let mut layers = [Layer::new("State=On", 0)];
+    layers[0].component = true;
+    let before = tracker.changes(&layers, &[0], 1);
+    layers[0].x += 1;
+    let moved = tracker.changes(&layers, &[0], 1);
+    assert_ne!(before.revisions[2], moved.revisions[2]);
+    assert_eq!(
+        before.variant_schema_revision,
+        moved.variant_schema_revision
+    );
+    layers[0].name = "State=Off".into();
+    let renamed = tracker.changes(&layers, &[0], 1);
+    assert_ne!(
+        moved.variant_schema_revision,
+        renamed.variant_schema_revision
+    );
+    assert_ne!(
+        renamed.variant_schema_revision,
+        tracker.changes(&layers, &[], 2).variant_schema_revision
+    );
+}
+
+#[test]
+fn index_updates_follow_detached_layers() {
+    let mut tracker = IndexTracker::default();
+    let mut layers = vec![Layer::new("frame", 0), Layer::new("title", 0)];
+    let before = layers.clone();
+    let a = tracker.observe(&layers);
+    layers[1].x = 12;
+    assert_eq!(tracker.observe(&layers), a);
+    assert_eq!(before[1].x, 0);
+    layers[0].style.container = true;
+    assert_eq!(tracker.observe(&layers), [1, 2, 1]);
+    layers[1].parent = Some(0);
+    assert_eq!(tracker.observe(&layers), [2, 3, 2]);
+    layers[1].component = true;
+    assert_eq!(tracker.observe(&layers), [2, 3, 3]);
+    assert_eq!(tracker.observe(&before), [3, 4, 4]);
+}
+
+/// Snapshots share immutable payloads. The first edit detaches just this layer.
+/// Keep the on-disk representation (including strict field validation) unchanged.
+#[derive(Clone, Debug)]
+pub struct Layer(pub(crate) Arc<LayerData>);
+
+impl std::ops::Deref for Layer {
+    type Target = LayerData;
+    fn deref(&self) -> &LayerData {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Layer {
+    fn deref_mut(&mut self) -> &mut LayerData {
+        Arc::make_mut(&mut self.0)
+    }
+}
+impl PartialEq for Layer {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+impl Serialize for Layer {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for Layer {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        LayerData::deserialize(deserializer).map(|data| Self(Arc::new(data)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Layer {
+pub struct LayerData {
     /// Imported snapshots also include this ID in the properties. The project
     /// reader always replaces it with the authoritative ZIP node ID.
     #[serde(default, skip_serializing)]
@@ -65,8 +466,8 @@ pub struct Layer {
     pub repeat: Option<Repeat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slice_export: Option<SliceExport>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ready_for_dev: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dev_updates: Vec<DevUpdate>,
     pub locked: bool,
@@ -159,6 +560,8 @@ pub struct Modes {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variable {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<formula::Formula>,
     #[serde(default = "default_collection")]
     pub collection: String,
     pub modes: Option<Modes>,
@@ -282,6 +685,8 @@ impl EffectOptions {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
+    #[serde(default, skip_serializing_if = "Typography::empty")]
+    pub typography: Typography,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_effects: Vec<Effect>,
     /// Stable IDs of preferred replacement masters or sets, in author order.
@@ -292,6 +697,10 @@ pub struct Style {
     pub face_fills: Vec<([f64; 2], u32)>,
     pub exposure: Option<Exposure>,
     pub contours: Option<Vec<Vec<[f64; 2]>>>,
+    /// Network trails close only when their last vertex repeats the first.
+    /// Native polygon rings instead carry an implicit closing segment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explicit_contours: bool,
     pub subpixels: [(i32, i16); 4],
     pub span: [usize; 2],
     // Positive entries are pixels, negative entries are fr weights.
@@ -310,6 +719,8 @@ pub struct Style {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stop_alpha: Vec<u8>,
     pub gradient_angle: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_space: Option<GradientSpace>,
     pub paints: Vec<Paint>,
 
     pub bitmap: Option<Bitmap>,
@@ -319,6 +730,9 @@ pub struct Style {
     pub crop_zoom: i32,
     pub crop_position: [i32; 2],
     pub keys: Vec<Key>,
+    /// Child timeline in presentation time: delay and loop period (zero = play once).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_clock: Option<[u16; 2]>,
     pub corners: Option<[i32; 4]>,
     #[serde(default)]
     pub corner_smoothing: i32,
@@ -333,6 +747,8 @@ pub struct Style {
     pub annotation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<CanvasSheet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behavior: Option<behavior::ComponentBehavior>,
     pub description: String,
     pub link: String,
     pub rank: usize,
@@ -387,6 +803,8 @@ pub struct Style {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arc: Option<[i32; 3]>,
     pub weight: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_milli: Option<u32>,
     pub stroke_position: usize,
     #[serde(default)]
     pub stroke_join: usize,
@@ -436,9 +854,11 @@ pub struct Paint {
     pub hidden: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_family: Option<String>,
     pub start: usize,
     pub end: usize,
     pub color: u32,
@@ -487,6 +907,9 @@ pub struct Key {
     /// Outgoing cubic control points (x1,y1,x2,y2), in thousandths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curve: Option<[u16; 4]>,
+    /// Outgoing oscillator: stiffness, damping and mass in hundredths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spring: Option<[u16; 3]>,
     pub x: i32,
     pub y: i32,
     pub w: i32,
@@ -539,7 +962,183 @@ pub const TOOLS: [&str; 17] = [
     "Slice",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TextMetric {
+    Size,
+    Line,
+    Tracking,
+    Paragraph,
+    Indent,
+}
+impl TextMetric {
+    const ALL: [Self; 5] = [
+        Self::Size,
+        Self::Line,
+        Self::Tracking,
+        Self::Paragraph,
+        Self::Indent,
+    ];
+    fn range(self) -> std::ops::RangeInclusive<i32> {
+        match self {
+            Self::Size => 1000..=512000,
+            Self::Tracking => -100000..=500000,
+            _ => 0..=10000000,
+        }
+    }
+}
+
+impl Layer {
+    pub fn text_px(&self, metric: TextMetric) -> f32 {
+        let whole = match metric {
+            TextMetric::Size => self.font_size,
+            TextMetric::Line => self.style.line_height,
+            TextMetric::Tracking => self.style.tracking,
+            TextMetric::Paragraph => self.style.paragraph,
+            TextMetric::Indent => self.style.typography.indent,
+        };
+        if let Some(values) = &self.style.typography.metrics {
+            let milli = values[metric as usize];
+            let exact = milli as f32 / 1000.;
+            if milli != 0 && exact.round() as i32 == whole {
+                return exact;
+            }
+        }
+        whole as f32
+    }
+
+    pub fn set_text_px(&mut self, metric: TextMetric, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        let range = metric.range();
+        let milli = ((value * 1000.).round() as i32).clamp(*range.start(), *range.end());
+        let whole = (milli as f32 / 1000.).round() as i32;
+        match metric {
+            TextMetric::Size => self.font_size = whole,
+            TextMetric::Line => self.style.line_height = whole,
+            TextMetric::Tracking => self.style.tracking = whole,
+            TextMetric::Paragraph => self.style.paragraph = whole,
+            TextMetric::Indent => self.style.typography.indent = whole,
+        }
+        let metrics = &mut self.style.typography.metrics;
+        if milli % 1000 != 0 {
+            metrics.get_or_insert_with(Default::default)[metric as usize] = milli;
+        } else if let Some(values) = metrics {
+            values[metric as usize] = 0;
+            if **values == [0; 5] {
+                *metrics = None;
+            }
+        }
+    }
+
+    pub fn font_px(&self) -> f32 {
+        self.text_px(TextMetric::Size)
+    }
+    pub fn set_font_px(&mut self, value: f32) {
+        self.set_text_px(TextMetric::Size, value)
+    }
+    pub fn leading_px(&self) -> f32 {
+        let height = self.text_px(TextMetric::Line);
+        if height > 0. {
+            height
+        } else {
+            self.font_px() * 6. / 5.
+        }
+    }
+    pub fn scale_text_metrics(&mut self, factor: f32) {
+        for metric in TextMetric::ALL {
+            self.set_text_px(metric, self.text_px(metric) * factor);
+        }
+    }
+}
+
 // Documents and rich text runs persist these indices. Append new families.
+/// Names outside the stable built-in index survive import even when unavailable.
+/// Fixed point axis values keep document equality and cache keys deterministic.
+#[derive(Clone, Default, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Typography {
+    /// Exact values only for fractional metrics, in thousandths of a pixel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) metrics: Option<Box<[i32; 5]>>,
+    /// Distance from the line centre to the alphabetic baseline, in millionths of an em.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_em: Option<i32>,
+    pub family: Option<String>,
+    pub axes: std::collections::BTreeMap<String, i32>,
+    pub small_caps: bool,
+    pub no_kerning: bool,
+    pub indent: i32,
+}
+pub fn valid_family(s: &str) -> bool {
+    !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+}
+pub fn font_index(name: &str) -> (usize, Option<String>) {
+    let name = name.trim();
+    match FONTS.iter().position(|f| f.eq_ignore_ascii_case(name)) {
+        Some(i) => (i, None),
+        None => (0, valid_family(name).then(|| name.to_owned())),
+    }
+}
+impl Typography {
+    fn empty(&self) -> bool {
+        self == &Self::default()
+    }
+    fn valid(&self) -> bool {
+        self.metrics.as_ref().is_none_or(|values| {
+            TextMetric::ALL.into_iter().all(|m| {
+                let n = values[m as usize];
+                n == 0 || m.range().contains(&n)
+            })
+        }) && self
+            .baseline_em
+            .is_none_or(|n| (-1000000..=1000000).contains(&n))
+            && self.family.as_deref().is_none_or(valid_family)
+            && (0..=10000).contains(&self.indent)
+            && self.axes.len() <= 32
+            && self.axes.keys().all(|s| {
+                s.len() == 4 && s.bytes().all(|c| c.is_ascii_alphanumeric()) && s != "wght"
+            })
+    }
+    pub fn set_axis(&mut self, tag: &str, v: f32) {
+        if tag.len() == 4
+            && tag != "wght"
+            && tag.bytes().all(|c| c.is_ascii_alphanumeric())
+            && v.is_finite()
+            && (self.axes.len() < 32 || self.axes.contains_key(tag))
+        {
+            self.axes.insert(tag.to_owned(), (v * 1000.).round() as i32);
+        }
+    }
+}
+impl Layer {
+    pub fn font_name(&self) -> &str {
+        self.style
+            .typography
+            .family
+            .as_deref()
+            .unwrap_or(FONTS[self.style.family])
+    }
+    pub fn set_font_name(&mut self, name: &str) {
+        if self.font_name().eq_ignore_ascii_case(name) {
+            return;
+        }
+        let (id, custom) = font_index(name);
+        self.style.family = id;
+        self.style.typography.family = custom;
+        self.style.typography.axes.clear();
+        self.style.typography.baseline_em = None;
+    }
+    pub fn variations(&self) -> impl Iterator<Item = (&str, f32)> {
+        self.style
+            .typography
+            .axes
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v as f32 / 1000.))
+            .chain((self.style.font_weight != 0).then_some(("wght", self.weight() as f32)))
+    }
+}
+
 pub const FONTS: [&str; 14] = [
     "Inter",
     "Arial",
@@ -562,16 +1161,15 @@ pub const FONTS: [&str; 14] = [
 pub enum CanvasSheet {
     Code(String),
     Spec(String),
-    Wgsl(String),
 }
 impl CanvasSheet {
     pub fn source(&self) -> &str {
         match self {
-            Self::Code(s) | Self::Wgsl(s) | Self::Spec(s) => s,
+            Self::Code(s) | Self::Spec(s) => s,
         }
     }
     pub fn code(&self) -> bool {
-        matches!(self, Self::Code(_) | Self::Wgsl(_))
+        matches!(self, Self::Code(_))
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -671,33 +1269,12 @@ impl Bitmap {
         Ok(())
     }
     pub fn load(bytes: &[u8]) -> Result<Self, &'static str> {
-        if bytes.len() > 24 * 1024 * 1024 {
-            return Err("Image exceeds 24 MB");
-        }
-        let mime = match ::image::guess_format(bytes) {
-            Ok(::image::ImageFormat::Png) => "png",
-            Ok(::image::ImageFormat::Jpeg) => "jpeg",
-            _ => return Err("Choose a PNG or JPEG"),
-        };
-        let (w, h) = ::image::ImageReader::new(std::io::Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|_| "Invalid format")?
-            .into_dimensions()
-            .map_err(|_| "Invalid image")?;
-        if u64::from(w) * u64::from(h) > 16777216 {
-            return Err("Image exceeds 16 megapixels");
-        }
-        let pixels = ::image::load_from_memory(bytes)
-            .map_err(|_| "Invalid image")?
-            .into_rgba8()
-            .into_raw();
-        Ok(Self {
-            video: None,
-            uri: format!("data:image/{mime};base64,{}", STANDARD.encode(bytes)).into(),
-            pixels: pixels.into(),
-            w,
-            h,
-        })
+        crate::bitmaps::PixelBudget::single().load(bytes)
+    }
+    pub fn import_raster(bytes: &[u8]) -> Result<Self, &'static str> {
+        crate::bitmaps::PixelBudget::single()
+            .try_raster(bytes)
+            .ok_or("Invalid image")?
     }
 }
 
@@ -714,9 +1291,13 @@ impl Paint {
 }
 
 impl Run {
+    pub fn font_name(&self) -> &str {
+        self.custom_family.as_deref().unwrap_or(FONTS[self.family])
+    }
     pub fn valid(&self) -> bool {
         self.start < self.end
             && self.family < FONTS.len()
+            && self.custom_family.as_deref().is_none_or(valid_family)
             && self.color <= 0xffffff
             && (1..=1000).contains(&self.weight)
     }
@@ -732,6 +1313,7 @@ impl Key {
             track: 0,
             ease: 0,
             curve: None,
+            spring: None,
             x: l.x,
             y: l.y,
             w: l.w,
@@ -774,6 +1356,12 @@ impl Key {
             && (self.track != 7 || (1..=200).contains(&self.weight))
             && (self.track != 8 || (0..=100000).contains(&self.radius))
             && self.ease < 4
+            && self.spring.is_none_or(|[k, c, m]| {
+                self.curve.is_none()
+                    && (1..=2000).contains(&k)
+                    && (1..=200).contains(&c)
+                    && (1..=10000).contains(&m)
+            })
             && self.curve.is_none_or(|c| c.into_iter().all(|v| v <= 1000))
             && (0..=20000).contains(&self.ms)
             && (1..=100000).contains(&self.w)
@@ -798,38 +1386,10 @@ impl Variable {
     }
 }
 
+pub mod behavior;
+pub mod formula;
 pub fn resolve(vs: &mut [Variable]) -> bool {
-    use std::collections::{HashMap, VecDeque};
-    let mut by_id = HashMap::new();
-    let mut next = vec![vec![]; vs.len()];
-    let mut ready = VecDeque::new();
-    for (n, v) in vs.iter().enumerate() {
-        if by_id.insert(v.id, n).is_some() {
-            return false;
-        }
-    }
-    for (n, v) in vs.iter().enumerate() {
-        if let Some(id) = v.alias {
-            let Some(&j) = by_id.get(&id) else {
-                return false;
-            };
-            if (vs[j].property() == "Fill") != (v.property() == "Fill") {
-                return false;
-            }
-            next[j].push(n)
-        } else {
-            ready.push_back(n)
-        }
-    }
-    let mut count = 0;
-    while let Some(j) = ready.pop_front() {
-        count += 1;
-        for &n in &next[j] {
-            vs[n].value = vs[j].value.clone();
-            ready.push_back(n)
-        }
-    }
-    count == vs.len()
+    formula::solve(vs, None).is_some()
 }
 pub fn valid_variables(vs: &[Variable]) -> bool {
     let mut copy = vs.to_vec();
@@ -855,19 +1415,6 @@ pub fn valid_variables(vs: &[Variable]) -> bool {
     }) {
         return false;
     }
-    for name in first.other.keys() {
-        for (dst, src) in copy.iter_mut().zip(vs) {
-            (dst.value, dst.alias) = src.modes.as_ref().unwrap().other[name].clone();
-        }
-        if !resolve(&mut copy)
-            || copy
-                .iter()
-                .zip(vs)
-                .any(|(a, b)| a.value != b.modes.as_ref().unwrap().other[name].0)
-        {
-            return false;
-        }
-    }
     true
 }
 
@@ -882,6 +1429,8 @@ pub enum Trigger {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Interaction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_ms: Option<u16>,
     pub smart_ms: Option<u16>,
     pub events: std::collections::BTreeSet<Trigger>,
     pub overlay: bool,
@@ -899,6 +1448,7 @@ pub struct Interaction {
 impl Default for Interaction {
     fn default() -> Self {
         Self {
+            cue_ms: None,
             smart_ms: None,
             events: [Trigger::Click].into(),
             overlay: false,
@@ -977,6 +1527,21 @@ fn pressure_reuses_only_vacant_slots() {
     assert!(insertion_slots(1, &[0], usize::MAX).is_none());
 }
 pub fn validate(doc: &Document) -> Result<(), &'static str> {
+    if !statuses::valid(&doc.statuses) {
+        return Err("Invalid development statuses");
+    }
+    let ids = doc
+        .statuses
+        .iter()
+        .map(|s| s.id)
+        .collect::<std::collections::HashSet<_>>();
+    if doc
+        .layers
+        .iter()
+        .any(|l| l.status_id.is_some_and(|id| !ids.contains(&id)))
+    {
+        return Err("Unknown development status");
+    }
     let valid_mode = |mode: &Option<String>| {
         mode.as_ref().is_none_or(|name| {
             doc.variables
@@ -1076,6 +1641,7 @@ pub fn validate(doc: &Document) -> Result<(), &'static str> {
                 && l.master_part.is_none_or(|j| j < doc.layers.len())
                 && l.interaction.as_ref().is_none_or(|r| {
                     r.smart_ms.is_none_or(|t| (1..=10000).contains(&t))
+                        && r.cue_ms.is_none_or(|t| t <= 20000)
                         && !r.events.is_empty()
                         && r.clauses.len() < 16
                         && (r.condition.is_some()
@@ -1147,7 +1713,8 @@ pub fn validate(doc: &Document) -> Result<(), &'static str> {
                         && !paths.is_empty()
                         && paths.iter().map(Vec::len).sum::<usize>() <= 16384
                         && paths.iter().all(|p| {
-                            p.len() >= 3 && p.iter().flatten().all(|v| (0.0..=1.0).contains(v))
+                            (p.len() >= 3 || (l.style.explicit_contours && p.len() == 2))
+                                && p.iter().flatten().all(|v| (0.0..=1.0).contains(v))
                         })
                 })
                 && l.style.face_fills.len() <= 128
@@ -1191,6 +1758,11 @@ pub fn validate(doc: &Document) -> Result<(), &'static str> {
                 && (100..=800).contains(&l.style.crop_zoom)
                 && l.style.crop_position.iter().all(|v| (0..=100).contains(v))
                 && l.style.family < FONTS.len()
+                && l.style.typography.valid()
+                && l.style
+                    .behavior
+                    .as_ref()
+                    .is_none_or(behavior::ComponentBehavior::valid)
                 && (l.style.font_weight == 0 || (1..=1000).contains(&l.style.font_weight))
                 && (-100..=500).contains(&l.style.tracking)
                 && (0..=10000).contains(&l.style.paragraph)
@@ -1201,6 +1773,7 @@ pub fn validate(doc: &Document) -> Result<(), &'static str> {
                 && l.style.stroke_color <= 0xffffff
                 && l.style.tint <= 0xffffff
                 && l.style.gradient < 3
+                && l.style.gradient_space.is_none_or(|space| space.valid())
                 && l.style.end_color <= 0xffffff
                 && l.style.guide < 3
                 && l.style.guide_options.valid()
@@ -1257,6 +1830,12 @@ pub fn validate(doc: &Document) -> Result<(), &'static str> {
                 && l.style.extra_effects.iter().all(Effect::valid)
                 && l.style.stroke_position < 3
                 && (1..=200).contains(&l.style.weight)
+                && l.style
+                    .stroke_milli
+                    .is_none_or(|v| (1..=200000).contains(&v))
+                && l.style
+                    .child_clock
+                    .is_none_or(|clock| clock.iter().all(|&ms| ms <= 20000))
                 && l.style.motion_origin.iter().all(|&n| n <= 100)
                 && l.style.blend.as_deref().is_none_or(|s| BLENDS.contains(&s))
                 && !(l.style.prototype_fixed && l.style.prototype_sticky)
@@ -1414,6 +1993,42 @@ impl Effect {
 }
 
 impl Style {
+    /// Physical edges in CSS order, including the uniform padding fallback.
+    pub fn padding_edges(&self) -> [i32; 4] {
+        self.insets.unwrap_or([self.padding; 4])
+    }
+
+    pub fn alignment_xy(&self) -> [usize; 2] {
+        [self.alignment % 3, self.alignment / 3]
+    }
+
+    pub fn set_alignment_xy(&mut self, [x, y]: [usize; 2]) {
+        debug_assert!(x < 3 && y < 3);
+        self.alignment = x + y * 3;
+    }
+
+    /// Unit direction and full projected length in the caller's coordinate space.
+    pub fn gradient_axis(&self, w: f32, h: f32) -> (f32, f32, f32) {
+        let (sin, cos) = (self.gradient_angle as f32).to_radians().sin_cos();
+        let span = if self.gradient == 1 {
+            w * cos.abs() + h * sin.abs()
+        } else {
+            w.hypot(h)
+        };
+        (cos, sin, span)
+    }
+
+    /// Native paint has one alpha channel. SVG and FIG keep the two factors separate.
+    pub fn gradient_rgba(&self, fill: u32) -> impl Iterator<Item = (u8, u32)> {
+        let opacity = self.alpha.clamp(0, 100) as u32;
+        self.gradient_stops(fill)
+            .into_iter()
+            .map(move |(position, rgb, alpha)| {
+                let a = opacity * u32::from(alpha.min(100)) * 255 / 10000;
+                (position, (rgb << 8) | a)
+            })
+    }
+
     pub fn gradient_stops(&self, fill: u32) -> Vec<(u8, u32, u8)> {
         let mut stops: Vec<_> = std::iter::once((0, fill))
             .chain(self.stops.iter().copied())
@@ -1426,6 +2041,7 @@ impl Style {
     }
 
     pub fn clear_stops(&mut self) {
+        self.gradient_space = None;
         self.stops.clear();
         self.stop_alpha.clear();
     }
@@ -1490,6 +2106,27 @@ impl Style {
     }
 }
 impl Layer {
+    pub fn weight(&self) -> i32 {
+        if self.style.font_weight > 0 {
+            self.style.font_weight
+        } else if self.bold {
+            700
+        } else {
+            400
+        }
+    }
+    pub fn baseline_offset(&self) -> f64 {
+        let em = f64::from(self.font_px());
+        self.style
+            .typography
+            .baseline_em
+            .map_or(em / 3., |v| em * f64::from(v) / 1_000_000.)
+    }
+
+    pub fn leading(&self) -> i32 {
+        self.leading_px().ceil() as i32
+    }
+
     pub fn valid_dash(pattern: &[i32]) -> bool {
         (2..=64).contains(&pattern.len())
             && pattern.len().is_multiple_of(2)
@@ -1594,4 +2231,51 @@ fn imported_layer_identity_is_accepted_without_duplicating_it_on_disk() {
             .get("archive_id")
             .is_none()
     );
+}
+
+#[test]
+fn layout_axes_and_legacy_text_defaults() {
+    let mut layer = Layer::new("Sample", 0);
+    layer.style.padding = 12;
+    layer.style.insets = None;
+    assert_eq!(layer.style.padding_edges(), [12; 4]);
+    layer.style.insets = Some([1, 2, 3, 4]);
+    assert_eq!(layer.style.padding_edges(), [1, 2, 3, 4]);
+    for index in 0..9 {
+        let xy = [index % 3, index / 3];
+        layer.style.set_alignment_xy(xy);
+        assert_eq!(layer.style.alignment, index);
+        assert_eq!(layer.style.alignment_xy(), xy);
+    }
+    layer.bold = true;
+    layer.style.font_weight = 0;
+    assert_eq!(layer.weight(), 700);
+    layer.style.font_weight = 550;
+    assert_eq!(layer.weight(), 550);
+    layer.font_size = 11;
+    layer.style.line_height = 0;
+    assert_eq!(layer.leading(), 14);
+}
+
+#[test]
+fn gradient_geometry_and_alpha_match_export_factors() {
+    let mut style = Style::default();
+    style.gradient = 1;
+    style.gradient_angle = 90;
+    style.alpha = 50;
+    style.stops = vec![(80, 0x223344), (20, 0x556677)];
+    style.stop_alpha = vec![0, 40, 100, 80];
+    style.end_color = 0x8899aa;
+    assert_eq!(
+        style.gradient_rgba(0x112233).collect::<Vec<_>>(),
+        [
+            (0, 0x11223300),
+            (20, 0x5566777f),
+            (80, 0x22334433),
+            (100, 0x8899aa66)
+        ]
+    );
+    assert!((style.gradient_axis(30., 40.).2 - 40.).abs() < 0.0001);
+    style.gradient = 2;
+    assert_eq!(style.gradient_axis(30., 40.).2, 50.);
 }

@@ -2,11 +2,12 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 
 fn same_font(l: &Layer, r: &Layer) -> bool {
-    l.kind == 4 && r.kind == 4 && l.family() == r.family() && l.weight() == r.weight()
+    l.kind == 4 && r.kind == 4 && l.font_name() == r.font_name() && l.weight() == r.weight()
 }
 
 fn same_text(l: &Layer, r: &Layer) -> bool {
     same_font(l, r)
+        && l.style.typography == r.style.typography
         && l.font_size == r.font_size
         && l.style.line_height == r.style.line_height
         && l.style.tracking == r.style.tracking
@@ -36,6 +37,7 @@ fn same_fill(l: &Layer, r: &Layer) -> bool {
                     || (a.stops == b.stops
                         && a.stop_alpha == b.stop_alpha
                         && a.end_color == b.end_color
+                        && a.gradient_space == b.gradient_space
                         && a.gradient_angle == b.gradient_angle))
                 && a.bitmap == b.bitmap
                 && (a.bitmap.is_none()
@@ -50,7 +52,7 @@ fn same_stroke(l: &Layer, r: &Layer) -> bool {
         && (!l.stroke
             || (a.stroke_color == b.stroke_color
                 && a.stroke_alpha == b.stroke_alpha
-                && a.weight == b.weight
+                && a.stroke_width() == b.stroke_width()
                 && a.stroke_position == b.stroke_position
                 && a.cap == b.cap
                 && a.stroke_join == b.stroke_join

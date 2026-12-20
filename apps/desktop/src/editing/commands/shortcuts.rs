@@ -23,6 +23,9 @@ impl Editor {
         });
         let ed = self;
         on_key("space", move |_| {
+            if ed.preview.get() && ed.motion.controls.focus.get().is_some() {
+                return;
+            }
             if (ed.preview.get() || ed.motion.active()) && ed.popup.get().is_empty() {
                 ed.motion.toggle(motion::duration(ed))
             } else if ed.popup.get().is_empty() && ed.editing.get().is_none() {
@@ -31,7 +34,7 @@ impl Editor {
         });
         on_key("f2", move |_| {
             if ed.popup.get().is_empty() && !ed.preview.get() && ed.tab.get() == 0 {
-                ed.renaming.set(ed.selected.get())
+                menu::rename::start(ed)
             }
         });
         on_key("alt+l", move |_| {
@@ -106,7 +109,8 @@ impl Editor {
                         } else {
                             ed.nudge(x as f64 * step, y as f64 * step)
                         }
-                    } else if ed.preview.get() && x != 0 {
+                    } else if ed.preview.get() && x != 0 && ed.motion.controls.focus.get().is_none()
+                    {
                         motion::advance(ed, x)
                     }
                 });
@@ -286,6 +290,20 @@ impl Editor {
                 }
                 ed.used_key(key);
                 match key {
+                    "shift+enter" if ed.tool.get() == 3 && ed.path.with(|p| p.len() >= 2) => {
+                        ed.finish_path(false);
+                        ed.tool.set(3);
+                    }
+                    "backspace" | "delete"
+                        if ed.tool.get() == 3 && !ed.path.with(Vec::is_empty) =>
+                    {
+                        ed.path.update(|points| {
+                            points.pop();
+                        });
+                        ed.pen_tangents.update(|tangents| {
+                            tangents.pop();
+                        });
+                    }
                     "shift+enter" | "tab" | "shift+tab" => ed.navigate(key),
                     "backspace" | "delete" => {
                         if let Some(i) = ed.vector.get() {
@@ -354,7 +372,7 @@ impl Editor {
                     "mod+shift+g" | "mod+backspace" | "mod+delete" => ed.group(false),
                     "mod+shift+l" => ed.lock(),
                     "mod+shift+h" => ed.toggle_visibility(),
-                    "mod+r" => ed.renaming.set(ed.selected.get()),
+                    "mod+r" => menu::rename::start(ed),
                     "[" | "]" if matches!(ed.tool.get(), 10 | 15) => {
                         if let Some(brush) = ed.brush() {
                             brush.update(|b| {

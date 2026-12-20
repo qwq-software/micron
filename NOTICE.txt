@@ -1,5 +1,15 @@
 Micron • Third-party notices
 
+Micron uses a modified macOS backend from Native Shell 0.9.0
+(https://github.com/longbridge/nsh, Apache License 2.0). The canvas
+retains raster density during camera transforms. The Apache License
+appears below.
+
+The PDF exporter uses svg2pdf 0.13.0 (https://github.com/typst/svg2pdf)
+with updated dependency requirements. See vendor/svg2pdf/LICENSE-MIT and
+vendor/svg2pdf/LICENSE-APACHE. The bundled ICC profiles are CC0, as
+described in vendor/svg2pdf/NOTICE.
+
 The bundled swatches are offline reference values. Connected kits of the same name take precedence.
 
 - material.tsv contains RGB values and role names adapted from [Material Web v0.192](https://github.com/material-components/material-web/tree/main/tokens/versions/v0_192) reference palette and light and dark color schemes. Copyright 2023 Google LLC. See Material Web below.

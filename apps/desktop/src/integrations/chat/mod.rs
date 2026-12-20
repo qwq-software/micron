@@ -2,6 +2,7 @@
 //! never store credentials, snapshots or executable plans in chat history.
 use crate::*;
 pub mod files;
+mod reply;
 use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq)]
@@ -10,6 +11,7 @@ pub struct Turn {
     scope: String,
     answer: String,
     state: &'static str,
+    edit: Option<reply::Edit>,
 }
 #[derive(Clone, PartialEq)]
 struct Session {
@@ -38,6 +40,7 @@ pub struct Chat {
 }
 const WAIT: &str = "Thinking…";
 const REVIEW: &str = "Review changes";
+const UNDONE: &str = "Edit undone";
 const APPLIED: &str = "Applied · Undo with Ctrl/Cmd + Z";
 impl Chat {
     pub fn new() -> Self {
@@ -169,6 +172,7 @@ impl Chat {
                 scope,
                 answer: String::new(),
                 state: WAIT,
+                edit: None,
             });
         });
     }
@@ -476,13 +480,20 @@ pub fn transcript(ed: Editor, history: Signal<bool>) -> View {
                 .when(!t.state.is_empty(), |v| {
                     v.child(label(t.state).text_color(rgb(tone(MUTED))))
                 })
+                .when(t.edit.is_some(), |v| {
+                    v.child(t.edit.unwrap().actions(ed, t.state == UNDONE, i))
+                })
                 .when(retry, |v| {
                     v.child(
                         button()
                             .test_id("Retry AI")
                             .h(px(26.))
                             .on_press(move || c.repeat(ed))
-                            .child(bold("Retry")),
+                            .child(bold(if t.state == UNDONE {
+                                "Regenerate"
+                            } else {
+                                "Retry"
+                            })),
                     )
                 })
         }))

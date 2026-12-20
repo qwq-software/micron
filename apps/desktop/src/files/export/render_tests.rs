@@ -60,6 +60,26 @@ fn gradient_fade_survives_rasterization() {
     assert!((149..=155).contains(&pixels.get_pixel(99, 10)[3]));
 }
 #[test]
+fn fig_cobalt_highlight_is_above_and_left_of_center() {
+    let mut l = Layer::new("Cobalt", 0);
+    l.w = 82;
+    l.h = 82;
+    l.fill = 0xf0f4ff;
+    l.style.gradient = 2;
+    l.style.gradient_space = Some(document::GradientSpace {
+        matrix: [0.6329114, 0., 0.29113925, 0., 0.6329114, 0.34810126],
+        initial_angle: 0,
+    });
+    l.style.stops = vec![(29, 0x316cce), (66, 0x316cce)];
+    l.style.end_color = 0x151922;
+    let png = encode(&[l], 1, "PNG", None).unwrap();
+    let image = image::load_from_memory(&png).unwrap().to_rgb8();
+    assert!(image.get_pixel(27, 19)[0] > 225);
+    assert!(image.get_pixel(41, 41)[0] < 60);
+    assert!(image.get_pixel(65, 70)[2] < 70);
+}
+
+#[test]
 fn gradient_pixels_and_svg_stops() {
     let mut l = Layer::new("Gradient", 0);
     l.w = 100;
@@ -296,6 +316,7 @@ fn gif_tracks_share_a_fixed_viewport() {
         ms: 0,
         ease: 0,
         curve: None,
+        spring: None,
         x: 0,
         y: 0,
         w: 10,
@@ -1281,4 +1302,182 @@ fn static_sheets_export_visible_text_without_executing_code() {
     l.style.sheet = Some(CanvasSheet::Code("<script>alert(1)</script>".into()));
     let doc = svg(l);
     assert!(doc.contains("url(#dots") && !doc.contains("alert(1)"));
+}
+
+#[test]
+fn hidden_groups_do_not_add_ink_or_expand_export_bounds() {
+    let mut base = Layer::new("Icon", 0);
+    base.filled = true;
+    base.w = 26;
+    base.h = 26;
+    base.stroke = false;
+    let mut hidden = base.clone();
+    hidden.visible = false;
+    hidden.x = 400;
+    let mut child = base.clone();
+    child.parent = Some(1);
+    child.fill = 0x123456;
+    let (svg, w, h) = document(&[base, hidden, child], 1, None).unwrap();
+    assert_eq!((w, h), (26, 26));
+    assert!(!svg.contains("#123456"));
+}
+
+#[test]
+fn capsule_keeps_half_pixel_ends_and_fractional_border() {
+    let mut l = Layer::new("Pill", 0);
+    l.w = 40;
+    l.h = 11;
+    l.radius = 20;
+    l.filled = true;
+    l.stroke = true;
+    l.style.stroke_position = 0;
+    l.style.set_stroke_width(0.75);
+    let (svg, _, _) = document(&[l], 1, None).unwrap();
+    assert!(
+        svg.contains(r#"rx="5.5""#)
+            && svg.contains(r#"stroke-width="0.75""#)
+            && svg.contains(r#"rx="5.125""#),
+        "{svg}"
+    );
+}
+
+#[test]
+#[ignore = "set MICRON_PERF_FIG to a local design archive"]
+fn external_fig_component_rendering() {
+    let bytes = std::fs::read(std::env::var_os("MICRON_PERF_FIG").unwrap()).unwrap();
+    let d = micron_fig::import(&bytes).unwrap();
+    let mut children = vec![vec![]; d.layers.len()];
+    for &i in &d.order {
+        if let Some(p) = d.layers[i].parent {
+            children[p].push(i);
+        }
+    }
+    let samples = std::env::var("MICRON_FIG_SAMPLES")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.parse::<usize>().ok())
+        .collect::<std::collections::HashSet<_>>();
+    let opts = raster_options(true);
+    let mut counts = vec![(0, 0, 0); d.pages.len()];
+    let mut errors = vec![];
+    for &root in &d.order {
+        let l = &d.layers[root];
+        if !l.component && !l.instance {
+            continue;
+        }
+        let count = &mut counts[l.page];
+        if l.instance {
+            count.1 += 1;
+            if !l
+                .source
+                .and_then(|id| d.layers.get(id))
+                .is_some_and(|v| v.component)
+            {
+                errors.push((root, "unresolved instance".to_owned()));
+            }
+        } else {
+            count.0 += 1;
+        }
+        let mut stack = vec![(root, None)];
+        let mut layers = Vec::new();
+        while let Some((id, parent)) = stack.pop() {
+            let mut item = d.layers[id].clone();
+            if !item.visible && parent.is_some() {
+                continue;
+            }
+            item.visible = true;
+            item.parent = parent;
+            stack.extend(
+                children[id]
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, Some(layers.len()))),
+            );
+            layers.push(item);
+        }
+        let result = document_in(&layers, 1, None, None).and_then(|(xml, w, h, _)| {
+            let tree = usvg::Tree::from_str(&xml, &opts).map_err(|e| e.to_string())?;
+            if samples.contains(&root) {
+                let scale = (1500. / w.max(h) as f32).min(2.);
+                let mut image = tiny_skia::Pixmap::new(
+                    (w as f32 * scale).ceil() as u32,
+                    (h as f32 * scale).ceil() as u32,
+                )
+                .unwrap();
+                resvg::render(
+                    &tree,
+                    tiny_skia::Transform::from_scale(scale, scale),
+                    &mut image.as_mut(),
+                );
+                let file = std::env::temp_dir()
+                    .join(format!("micron-fig-{}-{root}.png", std::process::id()));
+                image.save_png(&file).unwrap();
+                eprintln!("sample {}", file.display());
+            }
+            let scale = (160. / w.max(h) as f32).min(1.);
+            let mut pixels = tiny_skia::Pixmap::new(160, 160).unwrap();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(scale, scale),
+                &mut pixels.as_mut(),
+            );
+            if pixels.pixels().iter().all(|p| p.alpha() == 0) {
+                count.2 += 1;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            errors.push((root, error));
+        }
+    }
+    eprintln!("per page (components, instances, transparent) {counts:?}");
+    assert!(
+        errors.is_empty(),
+        "{} issues: {:?}",
+        errors.len(),
+        &errors[..errors.len().min(10)]
+    );
+}
+
+#[test]
+fn fractional_text_lines_and_spacing_survive_scale_and_export() {
+    use micron_document::document::TextMetric::*;
+    let mut label = Layer::new("Label", 0);
+    label.kind = 4;
+    label.content = "Cube1\nCube2\nCube3".into();
+    label.style.text_align = [0, 0];
+    label.style.sizing[0] = layout::Size::Hug;
+    label.set_font_px(11.5);
+    label.set_text_px(Line, 14.25);
+    label.set_text_px(Paragraph, 1.125);
+    label.set_text_px(Tracking, -0.25);
+    label.set_text_px(Indent, 0.5);
+    label.style.typography.baseline_em = Some(350000);
+    label.scale_text_metrics(2.);
+    assert_eq!(label.font_px(), 23.);
+    assert_eq!(label.leading_px(), 28.5);
+    assert_eq!(label.text_px(Tracking), -0.5);
+    label.scale_text_metrics(0.5);
+    let layers = [label];
+    let (xml, _, _, _) = document_in(&layers, 1, None, None).unwrap();
+    let ys: Vec<f32> = xml
+        .split("<text ")
+        .skip(1)
+        .map(|s| {
+            s.split_once(" y=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(ys.len(), 3);
+    for (i, y) in ys.into_iter().enumerate() {
+        assert!((y - (11.15 + 15.375 * i as f32)).abs() < 0.001, "{xml}");
+    }
+    assert!(xml.contains(r#"letter-spacing="-0.25""#));
+    assert!(xml.contains(r#"font-size="11.5""#));
 }

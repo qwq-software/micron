@@ -12,8 +12,8 @@ pub fn smooth_path(l: &Layer, offset: f64) -> String {
     let right = l.w as f64 + offset;
     let bottom = l.h as f64 + offset;
     let max = ((right - left).min(bottom - top) / 2.).max(0.);
-    let [a, b, c, d] = l.radii().map(|r| {
-        if r == 0 {
+    let [a, b, c, d] = l.paint_radii().map(|r| {
+        if r == 0. {
             0.
         } else {
             (r as f64 + offset).clamp(0., max)
@@ -43,6 +43,39 @@ pub fn smooth_path(l: &Layer, offset: f64) -> String {
         left + a
     )
 }
+/// Write the same subpaths used for native drawing and hit testing.
+pub fn path_data(l: &Layer, range: std::ops::Range<usize>, close: bool) -> String {
+    use std::fmt::Write;
+    let (w, h) = (l.w as f32, l.h as f32);
+    let mut d = String::new();
+    for part in micron_vector::path::subpaths(l, range) {
+        if !d.is_empty() {
+            d.push(' ');
+        }
+        let (x, y) = part.first();
+        let _ = write!(d, "M{} {}", x * w, y * h);
+        for (_, (x, y), curve) in part.segments() {
+            if let Some(&[a, b, c, f]) = curve {
+                let _ = write!(
+                    d,
+                    " C{} {} {} {} {} {}",
+                    a * w,
+                    b * h,
+                    c * w,
+                    f * h,
+                    x * w,
+                    y * h
+                );
+            } else {
+                let _ = write!(d, " L{} {}", x * w, y * h);
+            }
+        }
+        if close {
+            d.push_str(" Z");
+        }
+    }
+    d
+}
 pub fn outline(l: &Layer) -> String {
     if let Some(paths) = &l.style.contours {
         use std::fmt::Write;
@@ -57,35 +90,14 @@ pub fn outline(l: &Layer) -> String {
                     y * l.h as f64
                 );
             }
-            d.push('Z');
+            if l.contour_closed(path) {
+                d.push('Z');
+            }
         }
         return format!(r#"<path fill-rule="evenodd" clip-rule="evenodd" d="{d}"/>"#);
     }
-    if let Some(curves) = l.style.curves.as_ref().filter(|c| !c.is_empty()) {
-        let mut d = String::new();
-        let (w, h) = (l.w as f32, l.h as f32);
-        for (n, &(x, y)) in l.points.iter().enumerate() {
-            if l.ring_break(n) {
-                d += &format!(" Z M{} {}", x * w, y * h)
-            } else if n == 0 {
-                d += &format!("M{} {}", x * w, y * h)
-            } else if let Some(&[a, b, c, f]) = curves.get(&(n - 1)) {
-                d += &format!(
-                    " C{} {} {} {} {} {}",
-                    a * w,
-                    b * h,
-                    c * w,
-                    f * h,
-                    x * w,
-                    y * h
-                )
-            } else {
-                d += &format!(" L{} {}", x * w, y * h)
-            }
-        }
-        if l.closed_outline() {
-            d += " Z"
-        }
+    if l.style.curves.as_ref().is_some_and(|c| !c.is_empty()) {
+        let d = path_data(l, 0..l.points.len(), l.closed_outline());
         return format!(r#"<path d="{d}"/>"#);
     } else if !l.points.is_empty() {
         let tag = if l.closed_outline() {
@@ -93,12 +105,14 @@ pub fn outline(l: &Layer) -> String {
         } else {
             "polyline"
         };
-        let points = l
-            .points
-            .iter()
-            .map(|&(x, y)| format!("{},{}", x * l.w as f32, y * l.h as f32))
-            .collect::<Vec<_>>()
-            .join(" ");
+        use std::fmt::Write;
+        let mut points = String::new();
+        for &(x, y) in &l.points {
+            if !points.is_empty() {
+                points.push(' ');
+            }
+            let _ = write!(points, "{},{}", x * l.w as f32, y * l.h as f32);
+        }
         return format!(r#"<{tag} points="{points}"/>"#);
     }
     if l.kind == 7 {
@@ -109,8 +123,8 @@ pub fn outline(l: &Layer) -> String {
         return format!(r#"<path d="{}"/>"#, smooth_path(l, 0.));
     }
     if l.style.corners.is_some() {
-        let [a, b, c, d] = l.radii();
-        let (w, h) = (l.w, l.h);
+        let [a, b, c, d] = l.paint_radii();
+        let (w, h) = (l.w as f32, l.h as f32);
         format!(
             r#"<path d="M{a} 0 H{} A{b} {b} 0 0 1 {w} {b} V{} A{d} {d} 0 0 1 {} {h} H{c} A{c} {c} 0 0 1 0 {} V{a} A{a} {a} 0 0 1 {a} 0Z"/>"#,
             w - b,
@@ -123,7 +137,7 @@ pub fn outline(l: &Layer) -> String {
             r#"<rect width="{}" height="{}" rx="{}"/>"#,
             l.w,
             l.h,
-            l.radii()[0]
+            l.paint_radii()[0]
         )
     }
 }
@@ -142,7 +156,7 @@ pub fn transform(l: &Layer) -> String {
 
 // Split a rectangular border along the corner bisectors, including outside strokes.
 pub fn side_clip(l: &Layer, id: usize) -> String {
-    let (w, h, p) = (l.w as f32, l.h as f32, l.style.weight as f32);
+    let (w, h, p) = (l.w as f32, l.h as f32, l.style.stroke_width());
     let r = w.min(h) * 0.5;
     let (x, y) = (w + p, h + p);
     let (u, v) = (w - r, h - r);
@@ -197,7 +211,7 @@ pub fn trim_attributes(l: &Layer) -> String {
         std::f64::consts::FRAC_PI_2 * (w + h) * (1. + 3. * q / (10. + (4. - 3. * q).sqrt()))
     } else {
         let inset = if rectangular_stroke(l) {
-            (s.stroke_position as f64 - 1.) * s.weight as f64 / 2.
+            (s.stroke_position as f64 - 1.) * f64::from(s.stroke_width()) / 2.
         } else {
             0.
         };
@@ -296,10 +310,8 @@ pub fn paint_bounds(l: &Layer) -> (f64, f64, f64, f64) {
             .paints
             .iter()
             .any(|p| p.kind == 1 && !p.hidden && p.alpha > 0);
-    let pad = if visible_stroke && l.closed_outline() {
-        l.style.weight as f64 * l.style.stroke_position as f64
-    } else if visible_stroke {
-        l.style.weight as f64
+    let pad = if visible_stroke {
+        2. * l.stroke_outset()
     } else {
         0.
     };
@@ -349,4 +361,30 @@ pub fn paint_bounds(l: &Layer) -> (f64, f64, f64, f64) {
         bottom = bottom.max(b);
     }
     (x, y, right, bottom)
+}
+
+#[test]
+fn ring_exports_as_two_closed_subpaths_without_connector() {
+    let mut l = Layer::new("Ring", 0);
+    l.kind = 7;
+    micron_vector::shapes::arc(&mut l, 0, 100, 50);
+    let d = path_data(&l, 0..l.points.len(), true);
+    assert_eq!(d.matches('M').count(), 2);
+    assert_eq!(d.matches('Z').count(), 2);
+    assert!(!d.contains(" L"));
+}
+
+#[test]
+fn svg_only_closes_explicit_loops_in_mixed_networks() {
+    let mut layer = Layer::new("Icon", 0);
+    layer.style.contours = Some(vec![
+        vec![[0., 0.], [1., 0.], [1., 1.]],
+        vec![[0., 0.], [0., 1.], [1., 1.], [0., 0.]],
+    ]);
+    assert_eq!(outline(&layer).matches('Z').count(), 2);
+    layer.style.explicit_contours = true;
+    let svg = outline(&layer);
+    assert_eq!(svg.matches('M').count(), 2);
+    assert_eq!(svg.matches('Z').count(), 1);
+    assert!(svg.ends_with(r#"Z"/>"#));
 }

@@ -637,11 +637,15 @@ fn hit_path(l: &Layer, z: f32, x: f32, y: f32) -> (Option<(usize, f32)>, bool) {
     (best, interior && l.filled && closed(&l.points))
 }
 
-pub(crate) type Hover = (Option<usize>, bool);
+pub(crate) type Hover = (Option<usize>, bool, Option<usize>);
 pub(crate) fn hover(ed: Editor, i: usize, e: &MouseEvent) -> Hover {
     let hit = |l: &Layer| {
+        if ed.vector_tool.get() == PAINT {
+            let seed = faces::seed(l, ed.zoom_factor(), e.position.x.0, e.position.y.0);
+            return (None, false, micron_vector::faces::face_at(l, seed));
+        }
         let (edge, face) = hit_path(l, ed.zoom_factor(), e.position.x.0, e.position.y.0);
-        (edge.map(|(n, _)| n), face && edge.is_none())
+        (edge.map(|(n, _)| n), face && edge.is_none(), None)
     };
     ed.layers.with(|ls| {
         let l = &ls[i];
@@ -665,7 +669,11 @@ fn outline(ed: Editor, i: usize, hover: Signal<Hover>) -> AnyElement {
                 .line_width(1.)
                 .begin_path();
             for ring in source.style.contours.iter().flatten() {
-                for (j, &[x, y]) in ring.iter().chain(ring.first()).enumerate() {
+                for (j, &[x, y]) in ring
+                    .iter()
+                    .chain(ring.first().filter(|_| source.contour_closed(ring)))
+                    .enumerate()
+                {
                     let (x, y) = screen(&source, (x as f32, y as f32), ed.zoom_factor());
                     pen = if j == 0 {
                         pen.move_to(x, y)
@@ -686,7 +694,7 @@ fn outline(ed: Editor, i: usize, hover: Signal<Hover>) -> AnyElement {
         };
         let z = ed.zoom_factor();
         let bending = ed.vector.get() == Some(i) && ed.vector_tool.get() == BEND;
-        let (edge, face) = hover.get();
+        let (edge, face, region) = hover.get();
         let segment = if bending {
             edge.or_else(|| ed.vertices.with(|ids| ids.first().copied()))
         } else {
@@ -726,7 +734,15 @@ fn outline(ed: Editor, i: usize, hover: Signal<Hover>) -> AnyElement {
         }
         // Hatch only a selected closed face. Intersect diagonals
         // with polygon edges so the feedback never paints the empty bounding box.
-        if l.filled
+        let mut pts = Vec::new();
+        if ed.vector_tool.get() == PAINT && ed.vector.get() == Some(i) {
+            if let Some(ring) = region.and_then(|id| micron_vector::faces::boundary(&l, id)) {
+                pts.extend(
+                    ring.into_iter()
+                        .map(|[x, y]| screen(&l, (x as f32, y as f32), z)),
+                );
+            }
+        } else if l.filled
             && face
             && !matches!(ed.vector_tool.get(), BUILDER | WIDTH)
             && closed(&l.points)
@@ -734,7 +750,6 @@ fn outline(ed: Editor, i: usize, hover: Signal<Hover>) -> AnyElement {
             && ed.vector.get() == Some(i)
             && ed.vertices.with(Vec::is_empty)
         {
-            let mut pts = vec![];
             for n in 0..l.points.len() - 1 {
                 let steps = if l.style.curves.as_ref().is_some_and(|m| m.contains_key(&n)) {
                     32
@@ -745,6 +760,8 @@ fn outline(ed: Editor, i: usize, hover: Signal<Hover>) -> AnyElement {
                     pts.push(screen(&l, sample(&l, n, j as f32 / steps as f32), z));
                 }
             }
+        }
+        if pts.len() >= 3 {
             pts.push(pts[0]);
             pen = pen.stroke().stroke_color(rgb(BLUE)).begin_path();
             let min = pts.iter().map(|(x, y)| x + y).fold(f32::INFINITY, f32::min);
@@ -966,7 +983,8 @@ fn vector_scope_component_and_locked_ancestor() {
 
 fn bend(ed: Editor, i: usize, n: usize) {
     if writable(ed, i)
-        && path_copy(ed.get(i)).is_some_and(|l| l.style.curves.is_some_and(|c| c.contains_key(&n)))
+        && path_copy(ed.get(i))
+            .is_some_and(|l| l.style.curves.as_ref().is_some_and(|c| c.contains_key(&n)))
     {
         ed.vertices.set(vec![n]);
         return;

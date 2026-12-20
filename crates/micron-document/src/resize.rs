@@ -1,5 +1,5 @@
 //! Dimensions shared by layout, numeric edits and canvas drags.
-use crate::document::{Layer, Size::Fixed};
+use crate::document::{Layer, Size::Fixed, Style};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct Bounds {
@@ -19,16 +19,37 @@ impl Bounds {
     }
 }
 
+impl Style {
+    /// Storage uses zero for an unset bound. A nonzero minimum wins conflicts
+    /// during import. Inspector edits resolve conflicts in favor of the edited side.
+    pub fn set_axis_limits(&mut self, axis: usize, min: i32, max: i32) {
+        let min = min.clamp(0, 100_000);
+        let max = max.clamp(0, 100_000);
+        self.minimum[axis] = min;
+        self.maximum[axis] = if max == 0 { 0 } else { max.max(min) };
+    }
+
+    pub fn axis_limits(&self, axis: usize) -> [i32; 2] {
+        let min = self.minimum[axis].clamp(1, 100_000);
+        let max = self.maximum[axis];
+        [
+            min,
+            if max == 0 {
+                100_000
+            } else {
+                max.clamp(min, 100_000)
+            },
+        ]
+    }
+}
+
 impl Layer {
     pub fn dim(&self, a: usize) -> i32 {
         if a == 0 { self.w } else { self.h }
     }
     pub fn bounded(&self, a: usize, n: i32) -> i32 {
-        let hi = self.style.maximum[a];
-        n.clamp(
-            self.style.minimum[a].max(1),
-            if hi == 0 { 100000 } else { hi },
-        )
+        let [min, max] = self.style.axis_limits(a);
+        n.clamp(min, max)
     }
     pub fn resize_axis(&mut self, a: usize, n: i32) {
         let n = self.bounded(a, n);
@@ -40,8 +61,8 @@ impl Layer {
 }
 
 pub fn resize_exact(l: &mut Layer, axis: usize, value: f64) {
-    let raw =
-        crate::thousandths(value).clamp(l.bounded(axis, 1) as f64, l.bounded(axis, 100000) as f64);
+    let [min, max] = l.style.axis_limits(axis);
+    let raw = crate::thousandths(value).clamp(f64::from(min), f64::from(max));
     l.resize_axis(axis, raw.round() as i32);
     l.set_fraction(axis + 2, raw);
 }
@@ -53,39 +74,11 @@ fn bounded_scale(l: &Layer, sizes: [f64; 2], requested: f64) -> f64 {
     let mut low = 0_f64;
     let mut high = f64::INFINITY;
     for (a, size) in sizes.into_iter().enumerate() {
-        low = low.max(l.bounded(a, 1) as f64 / size);
-        high = high.min(l.bounded(a, 100000) as f64 / size);
+        let [min, max] = l.style.axis_limits(a);
+        low = low.max(f64::from(min) / size);
+        high = high.min(f64::from(max) / size);
     }
     requested.max(low).min(high)
-}
-
-pub fn set_limit(l: &mut Layer, axis: usize, max: bool, n: i32) {
-    let n = n.clamp(0, 100000);
-    let other = 1 - axis;
-    let paired = if n == 0 {
-        0
-    } else {
-        (n as f64 * l.exact(2 + other) / l.exact(2 + axis))
-            .round()
-            .clamp(1., 100000.) as i32
-    };
-    let s = &mut l.style;
-    for (a, value) in [(axis, n), (other, paired)] {
-        if a != axis && !s.lock_ratio {
-            continue;
-        }
-        if max {
-            s.maximum[a] = value;
-            if value > 0 {
-                s.minimum[a] = s.minimum[a].min(value)
-            }
-        } else {
-            s.minimum[a] = value;
-            if s.maximum[a] > 0 {
-                s.maximum[a] = s.maximum[a].max(value)
-            }
-        }
-    }
 }
 
 pub fn set_dimension(l: &mut Layer, axis: usize, value: f64, linked: bool) {
@@ -100,6 +93,17 @@ pub fn set_dimension(l: &mut Layer, axis: usize, value: f64, linked: bool) {
     for (a, size) in sizes.into_iter().enumerate() {
         resize_exact(l, a, size * scale);
     }
+}
+
+#[test]
+fn imported_limits_normalize_bounds() {
+    let mut layer = Layer::new("Frame", 0);
+    layer.style.set_axis_limits(0, 60, 20);
+    assert_eq!(layer.style.axis_limits(0), [60, 60]);
+    layer.style.set_axis_limits(0, 30, 0);
+    assert_eq!(layer.style.axis_limits(0), [30, 100_000]);
+    layer.style.set_axis_limits(1, -1, 200_000);
+    assert_eq!(layer.style.axis_limits(1), [1, 100_000]);
 }
 
 pub fn rotated((x, y): (f32, f32), angle: f32) -> (f32, f32) {

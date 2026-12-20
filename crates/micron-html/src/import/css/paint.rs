@@ -60,23 +60,41 @@ pub(super) fn shadows(l: &mut Layer, value: &str, current: u32) {
 pub(super) struct Gradient {
     radial: bool,
     angle: i32,
-    alpha: i32,
-    stops: Vec<(u8, u32)>,
+    space: Option<document::GradientSpace>,
+    stops: Vec<(u8, u32, u8)>,
 }
 impl Gradient {
     pub(super) fn apply(self, l: &mut Layer) {
+        let Some(fill) = l.style.import_gradient_stops(&self.stops, 1.) else {
+            return;
+        };
         l.filled = true;
-        l.fill = self.stops[0].1;
-        l.style.end_color = self.stops.last().unwrap().1;
+        l.fill = fill;
         l.style.gradient = if self.radial { 2 } else { 1 };
         l.style.gradient_angle = self.angle;
-        l.style.alpha = self.alpha;
-        l.style.stops = self
-            .stops
-            .into_iter()
-            .filter(|(pos, _)| *pos > 0 && *pos < 100)
-            .collect();
+        l.style.gradient_space = self.space;
     }
+}
+
+fn ellipse(header: &str, initial_angle: i32) -> Option<document::GradientSpace> {
+    let percent = |v: &str| Some(number(v.strip_suffix('%')?)? / 100.);
+    let (size, center) = header.split_once(" at ").unwrap_or((header, "50% 50%"));
+    let mut xy = center.split_whitespace();
+    let (cx, cy) = (percent(xy.next()?)?, percent(xy.next()?)?);
+    let mut radii = size
+        .strip_prefix("ellipse ")
+        .unwrap_or(size)
+        .split_whitespace();
+    let (rx, ry) = (percent(radii.next()?)?, percent(radii.next()?)?);
+    if rx <= 0. || ry <= 0. || radii.next().is_some() || xy.next().is_some() {
+        return None;
+    }
+    let (a, d) = (0.5 / rx, 0.5 / ry);
+    let space = document::GradientSpace {
+        matrix: [a, 0., 0.5 - a * cx, 0., d, 0.5 - d * cy],
+        initial_angle,
+    };
+    space.valid().then_some(space)
 }
 
 pub(super) fn gradient(v: &str) -> Option<Gradient> {
@@ -87,13 +105,17 @@ pub(super) fn gradient(v: &str) -> Option<Gradient> {
         _ => return None,
     };
     let mut parts = split(args, |c| c == ',').peekable();
-    let mut angle = 90;
+    let mut angle = if radial { 0 } else { 90 };
+    let mut space = None;
     let first = *parts.peek()?;
     if radial {
         if matches!(
             first,
             "circle" | "ellipse" | "circle at center" | "ellipse at center"
         ) {
+            parts.next();
+        } else if let Some(m) = ellipse(first, angle) {
+            space = Some(m);
             parts.next();
         }
     } else if first.starts_with("to ")
@@ -124,13 +146,11 @@ pub(super) fn gradient(v: &str) -> Option<Gradient> {
         };
     }
     let mut stops = Vec::new();
-    let mut alpha = None;
     let mut anchor = 0;
     while let Some(part) = parts.next() {
         let mut tokens = split(part, char::is_whitespace);
         let (rgb, a) = color(tokens.next()?)?;
-        // Native gradients currently have one shared opacity.
-        if *alpha.get_or_insert(a) != a || stops.len() >= 32 {
+        if stops.len() >= 34 {
             return None;
         }
         let pos = match tokens.next() {
@@ -139,11 +159,11 @@ pub(super) fn gradient(v: &str) -> Option<Gradient> {
             None => None,
         };
         let second = tokens.next().map(|s| number(s.strip_suffix('%')?));
-        if tokens.next().is_some() || (second.is_some() && stops.len() >= 31) {
+        if tokens.next().is_some() || (second.is_some() && stops.len() >= 33) {
             return None;
         }
         let i = stops.len();
-        stops.push((0u8, rgb));
+        stops.push((0u8, rgb, a as u8));
         if i == 0 {
             stops[0].0 = pos? as u8;
         } else if pos.is_some() || parts.peek().is_none() {
@@ -157,14 +177,18 @@ pub(super) fn gradient(v: &str) -> Option<Gradient> {
             anchor = i;
         }
         if let Some(end) = second {
-            stops.push((end?.clamp(stops[i].0 as f32, 100.).round() as u8, rgb));
+            stops.push((
+                end?.clamp(stops[i].0 as f32, 100.).round() as u8,
+                rgb,
+                a as u8,
+            ));
             anchor = i + 1;
         }
     }
     (stops.len() >= 2).then_some(Gradient {
         radial,
         angle,
-        alpha: alpha?,
+        space,
         stops,
     })
 }

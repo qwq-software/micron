@@ -460,7 +460,8 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
                                 ][k],
                                 move |l| l.style.corners.unwrap_or([l.radius; 4])[k],
                                 move |l, n| {
-                                    l.style.corners.get_or_insert([l.radius; 4])[k] = n.max(0)
+                                    let radius = l.radius;
+                                    l.style.corners.get_or_insert([radius; 4])[k] = n.max(0)
                                 },
                             )
                         }))
@@ -606,15 +607,10 @@ pub(super) fn color(
                                     );
                             }
                             if l.style.gradient != 0 {
-                                let fill = view().w_full().h_full();
-                                let fill = if l.style.gradient == 2 {
-                                    fill.bg_radial()
-                                } else {
-                                    fill.bg_linear_to_r()
-                                };
-                                return fill
-                                    .gradient_from(paint::ink(get(), alpha()))
-                                    .gradient_to(paint::ink(l.style.end_color, alpha()));
+                                let def = crate::export::gradient_def(&l, 0, 32., 32.);
+                                let xml = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">{def}<rect width="32" height="32" fill="url(#g0)"/></svg>"##);
+                                return view().size_full().opacity(alpha() as f32 / 100.)
+                                    .child(svg(ImageSrc::svg_markup(&xml)).w_full().h_full());
                             }
                         }
                         row()

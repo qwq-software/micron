@@ -1,5 +1,7 @@
 use super::*;
-use std::{collections::HashMap, io::Cursor, sync::Arc};
+use micron_document::bitmaps::PreviewCache;
+use std::{cell::RefCell, collections::HashMap};
+thread_local! { static PREVIEWS: RefCell<PreviewCache> = RefCell::default(); }
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
@@ -21,17 +23,10 @@ pub(super) fn render_preview(doc: &Document) -> io::Result<Vec<u8>> {
         if let Some(b) = &mut layer.style.bitmap {
             let name = format!("asset-{:p}", b.uri.as_ptr());
             if !images.contains_key(&name) {
-                let step = b.w.max(b.h).div_ceil(256).max(1);
-                let mut small = ::image::RgbaImage::new(b.w.div_ceil(step), b.h.div_ceil(step));
-                for (x, y, p) in small.enumerate_pixels_mut() {
-                    let i = ((y * step * b.w + x * step) * 4) as usize;
-                    p.0.copy_from_slice(b.pixels.get(i..i + 4).ok_or_else(invalid)?);
-                }
-                let mut buf = Cursor::new(Vec::new());
-                small
-                    .write_to(&mut buf, ::image::ImageFormat::Png)
-                    .map_err(|_| invalid())?;
-                images.insert(name.clone(), Arc::new(buf.into_inner()));
+                let png = PREVIEWS
+                    .with_borrow_mut(|cache| cache.png(b))
+                    .ok_or_else(invalid)?;
+                images.insert(name.clone(), png);
             }
             b.uri = name.into();
         }

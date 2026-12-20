@@ -9,10 +9,10 @@ pub fn editable_points(l: &Layer) -> Option<Vec<(f32, f32)>> {
             .iter()
             .map(|&[x, y]| (x as f32, y as f32))
             .collect();
-        if p.len() < 3 {
+        if p.len() < 2 {
             return None;
         }
-        if p.first() != p.last() {
+        if l.contour_closed(&paths[0]) && p.first() != p.last() {
             p.push(p[0]);
         }
         return Some(p);
@@ -40,7 +40,7 @@ fn rounded_path(l: &Layer) -> (Vec<(f32, f32)>, Cubics) {
         .into_iter()
         .enumerate()
     {
-        let radius = l.radii()[[0, 1, 3, 2][i]] as f32;
+        let radius = l.paint_radii()[[0, 1, 3, 2][i]];
         let (rx, ry) = (radius / l.exact(2) as f32, radius / l.exact(3) as f32);
         let (a, b) = match i {
             0 => ((0., ry), (rx, 0.)),
@@ -82,7 +82,7 @@ fn rounded_rectangle_editing_retains_tangents() {
     assert_eq!(p[0], (0., 0.1875));
     assert_eq!(p[1], (0.125, 0.));
     set_path(&mut l, p);
-    assert_eq!(l.style.curves.unwrap().len(), 4);
+    assert_eq!(l.style.curves.as_ref().unwrap().len(), 4);
 }
 pub fn set_path(l: &mut Layer, points: Vec<(f32, f32)>) {
     if l.style.radial.take().is_some() || l.style.arc.take().is_some() {
@@ -111,6 +111,7 @@ pub fn set_path(l: &mut Layer, points: Vec<(f32, f32)>) {
             }
         }
         l.style.contours = None;
+        l.style.explicit_contours = false;
         l.kind = 3;
         l.style.corners = None;
         l.radius = 0;

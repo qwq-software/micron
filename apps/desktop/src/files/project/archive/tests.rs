@@ -211,3 +211,63 @@ fn project_io_timing() {
         assert!(!out.is_empty());
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "set MICRON_PERF_FIG to a local FIG file"]
+fn archive_profile_fig() {
+    use std::time::Instant;
+    let mut d =
+        micron_fig::import(&std::fs::read(std::env::var_os("MICRON_PERF_FIG").unwrap()).unwrap())
+            .unwrap();
+    prepare(&mut d);
+    for _ in 0..4 {
+        let start = Instant::now();
+        let b = encode(&d).unwrap();
+        let save = start.elapsed();
+        let start = Instant::now();
+        let copy = read(std::io::Cursor::new(&b)).unwrap();
+        let open = start.elapsed();
+        assert_eq!(copy.order, d.order);
+        eprintln!(
+            "profile {} layers {} bytes save {:?} open {:?} fonts {} raw {}",
+            d.layers.len(),
+            b.len(),
+            save,
+            open,
+            copy.embedded_fonts.len(),
+            copy.embedded_fonts.iter().map(|b| b.len()).sum::<usize>()
+        );
+    }
+}
+
+#[test]
+fn project_fonts_are_automatic_and_shared_by_versions() {
+    let mut doc = Document::blank();
+    let mut label = Layer::new("Label", 0);
+    label.kind = 4;
+    label.content = "Hello".into();
+    label.set_font_name("Inter");
+    label.style.font_weight = 400;
+    doc.layers = vec![label.clone(), label];
+    doc.order = vec![0, 1];
+    prepare(&mut doc);
+    let bytes = encode(&doc).unwrap();
+    let reopened = read(Cursor::new(&bytes)).unwrap();
+    assert_eq!(reopened.embedded_fonts.len(), 1);
+    let next = encode(&reopened).unwrap();
+    let archive =
+        micron_project::history::carry(next, None, || Ok(vec![]), Some(Default::default()))
+            .unwrap();
+    let mut old = None;
+    let head = micron_project::read_with_history(Cursor::new(archive), |_, _, d| {
+        old = Some(d);
+        Ok(())
+    })
+    .unwrap();
+    assert!(Arc::ptr_eq(
+        &head.embedded_fonts[0],
+        &old.unwrap().embedded_fonts[0]
+    ));
+    assert_eq!(head.embedded_fonts, reopened.embedded_fonts);
+}

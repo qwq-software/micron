@@ -15,7 +15,9 @@ pub(crate) fn selection_color(l: &Layer) -> u32 {
 mod multiple;
 pub(crate) use multiple::{selection_box, transformed};
 mod marquee;
+mod picking;
 pub(crate) use marquee::drop_hit;
+pub(crate) use picking::press_layer;
 use ui::{TouchEvent, TouchPhase};
 
 impl Editor {
@@ -116,6 +118,42 @@ fn tool_and_handle_cursors_follow_gesture_direction() {
         assert_eq!(resize_cursor(d, -d), Cursor::NeswResize);
     }
 }
+#[test]
+fn sparse_marquee_respects_offscreen_parents_and_paint_order() {
+    let runtime = ui::element::Runtime::default();
+    let _guard = runtime.enter();
+    let (owner, ()) = ui::element::create_root(|| {
+        let ed = Editor::new(None);
+        let mut ls = vec![Layer::new("shape", 0); 500];
+        for (i, l) in ls.iter_mut().enumerate() {
+            l.x = i as i32 * 500;
+            l.y = 0;
+            l.w = 50;
+            l.h = 50;
+        }
+        ls[1].kind = 1;
+        ls[1].clip = false;
+        ls[1].locked = true;
+        ls[3].parent = Some(1);
+        ls[4].x = 1500;
+        ed.layers.set(ls);
+        ed.order.set((0..500).collect());
+        ed.page.set(0);
+        let rect = Bounds {
+            x: 1490,
+            y: -10,
+            w: 70,
+            h: 70,
+        };
+        assert_eq!(ed.region_selection(rect, true, false, &[]), [4]);
+        ed.layers.update(|ls| ls[1].locked = false);
+        assert_eq!(ed.region_selection(rect, true, false, &[]), [3, 4]);
+        ed.layers.update(|ls| ls[4].x = 4000);
+        assert_eq!(ed.region_selection(rect, true, false, &[]), [3]);
+    });
+    owner.dispose();
+}
+
 impl Editor {
     pub(crate) fn region_selection(
         self,
@@ -127,8 +165,35 @@ impl Editor {
         let hits = self.layers.with_untracked(|ls| {
             let visibility = self.canvas_visibility();
             if scope.is_empty() {
-                self.stacking
-                    .with(|page| marquee::select(ls, page, rect, deep, visibility))
+                let x = rect.x as f32;
+                let y = rect.y as f32;
+                let mut hits = self.nearby([x, y, x + rect.w as f32, y + rect.h as f32]);
+                if hits.len() * 4 >= self.stacking.with(Vec::len) {
+                    return self
+                        .stacking
+                        .with(|page| marquee::select(ls, page, rect, deep, visibility));
+                }
+                // Offscreen parents can still lock, hide or group children.
+                // Visit shared ancestors once and restore the exact DFS order.
+                let page = self.page.get();
+                self.page_index.with(|idx| {
+                    let mut seen = vec![false; ls.len()];
+                    for &id in &hits {
+                        seen[id] = true;
+                    }
+                    let mut pos = 0;
+                    while pos < hits.len() {
+                        if let Some(parent) = ls[hits[pos]].parent
+                            && idx.span(page, parent).is_some()
+                            && !std::mem::replace(&mut seen[parent], true)
+                        {
+                            hits.push(parent);
+                        }
+                        pos += 1;
+                    }
+                    hits.sort_unstable_by_key(|&id| idx.span(page, id).unwrap().0);
+                });
+                marquee::select(ls, &hits, rect, deep, visibility)
             } else {
                 marquee::matching_hits(ls, scope, rect, visibility)
             }
@@ -203,6 +268,7 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
                     ed.ui.cancelled.set(false);
                     ed.popup.set("");
                     start.set(Some((x, y)));
+                    ed.flush_camera();
                     pan.set(ed.camera.get());
                     panning.set(ed.ui.hand.get() || ed.tool.get() == 8);
                     if !panning.get()
@@ -217,7 +283,7 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
                                 let l = ls.get(i)?;
                                 if !l.visible
                                     || (!l.stroke && !l.filled)
-                                    || !(if !l.filled && !l.points.is_empty() {
+                                    || !(if !l.filled && l.has_vector_path() {
                                         drawing::stroke_hit(l, x, y, ed.zoom_factor())
                                     } else {
                                         marquee::drop_hit(l, x, y)
@@ -269,17 +335,27 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
                         return;
                     }
                     let Some((sx, sy)) = start.get() else { return };
-                    let a = ed.world(sx, sy);
                     let z = ed.zoom_factor();
+                    if panning.get() {
+                        let (cx, cy) = pan.get();
+                        let next = (cx - (x - sx) / z, cy - (y - sy) / z);
+                        if ed.gesture_pose().0 != next {
+                            ed.move_camera(next, z);
+                        }
+                        if e.phase == TouchPhase::End {
+                            ed.flush_camera();
+                            start.set(None);
+                            panning.set(false);
+                        }
+                        return;
+                    }
+                    let a = ed.world(sx, sy);
                     let mut b = (
                         a.0 + ((x - sx) / z).round() as i32,
                         a.1 + ((y - sy) / z).round() as i32,
                     );
                     let moved = (x - sx).abs().max((y - sy).abs()) >= 3.;
-                    if panning.get() {
-                        ed.camera
-                            .set((pan.get().0 - (x - sx) / z, pan.get().1 - (y - sy) / z))
-                    } else if ed.tool.get() == toolbar::COPY_COLORS {
+                    if ed.tool.get() == toolbar::COPY_COLORS {
                         if e.phase == TouchPhase::End {
                             ed.choose(0)
                         }
@@ -297,12 +373,8 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
                         };
                         if moved && e.modifiers.shift {
                             let (x, y) = (delta.0 as f32, delta.1 as f32);
-                            let step = std::f32::consts::FRAC_PI_4;
-                            let (s, c) = ((y.atan2(x) / step).round() * step).sin_cos();
-                            delta = (
-                                (c * x.hypot(y)).round() as i32,
-                                (s * x.hypot(y)).round() as i32,
-                            );
+                            let (x, y) = micron_vector::snap_tangent((x, y));
+                            delta = (x.round() as i32, y.round() as i32);
                         }
                         ed.pen_drag(delta, e.phase == TouchPhase::End);
                     } else if matches!(ed.tool.get(), 9 | 10 | 14 | 15) {
@@ -385,6 +457,20 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
                                 } else {
                                     ed.region_selection(rect, deep, e.modifiers.shift, &[])
                                 }
+                            } else if e.phase == TouchPhase::End
+                                && let Some(hit) = ed.pointer_layer(None, sx, sy)
+                            {
+                                // A cached layer may be visible before its native view mounts.
+                                ed.marquee.set(None);
+                                start.set(None);
+                                press_layer(
+                                    ed,
+                                    hit,
+                                    1,
+                                    e.modifiers.cmd || e.modifiers.ctrl,
+                                    e.modifiers.shift,
+                                );
+                                return;
                             } else if e.modifiers.shift {
                                 ed.ids()
                             } else {
@@ -488,28 +574,88 @@ pub fn rubber_band(ed: Editor) -> impl IntoElement {
         })
     })
 }
+// Content edits cannot add keyframes or restructure the page. In an
+// ordinary leaf the only intrinsic dependency is its own text measurement.
+// Linked copies and variable overrides retain the full propagation path.
+pub(crate) fn change_text(ed: Editor, i: usize, value: &str) {
+    let Some(before) = ed.layers.with_untracked(|ls| ls.get(i).cloned()) else {
+        return;
+    };
+    if before.kind != 4 || before.content == value || ed.editing.get_untracked() != Some(i) {
+        return;
+    }
+    let page = ed.page.get_untracked();
+    if before.page != page {
+        return;
+    }
+    let linked = before.component
+        || before.instance
+        || before.source.is_some()
+        || before.master_part.is_some()
+        || before.library_link.is_some()
+        || !before.bindings.is_empty()
+        || (before.parent.is_some()
+            && ed
+                .layers
+                .with_untracked(|ls| ls.iter().any(|l| l.master_part.or(l.source) == Some(i))));
+    batch(|| {
+        if linked {
+            ed.layers
+                .update(|ls| ls[i].override_fields(|l| l.content = value.into()));
+            ed.sync_component(i, &before);
+            ed.relayout(None);
+            return;
+        }
+        ed.page_index.with_untracked(|idx| {
+            let Some((start, end)) = idx.span(page, i) else {
+                return;
+            };
+            ed.layers.update(|ls| {
+                ls[i].override_fields(|l| l.content = value.into());
+                let parent_layout = ls[i]
+                    .parent
+                    .and_then(|p| ls.get(p))
+                    .is_some_and(|p| p.is_group || p.style.container);
+                if end == start + 1 && !parent_layout && !ls[i].style.container {
+                    ls[i].measure_label();
+                    return;
+                }
+                // Constraints may propagate through all ancestors of an auto
+                // layout. Sibling top-level frames have no such dependency.
+                let mut root = i;
+                for _ in 0..ls.len() {
+                    let Some(p) = ls[root].parent.filter(|p| idx.span(page, *p).is_some()) else {
+                        break;
+                    };
+                    root = p;
+                }
+                layout::solve_branch(ls, idx, page, root);
+            })
+        });
+    });
+}
+
 pub fn edit_text(ed: Editor, i: usize) -> View {
     let layer = ed.layers.with_untracked(|ls| ls[i].clone());
+    let tracking = layer.text_px(document::TextMetric::Tracking);
+    let font_size = layer.font_px();
     view().w_full().child(
         input()
-            .font_family(layer.family())
+            .font_family(layer.font_name().to_owned())
+            .font_feature_settings(
+                ui::FontFeatureSettings::new(&fonts::features(&layer)).unwrap_or_default(),
+            )
             .font_weight(FontWeight(layer.weight() as u16))
-            .letter_spacing(move || px(layer.style.tracking as f32 * ed.zoom_factor()))
+            .letter_spacing(move || px(tracking * ed.zoom_factor()))
             .multiline(true)
             .test_id("inline-text")
             .on_selection_change(move |s: &ui::element::Selection| advanced::selection(ed, i, s))
             .auto_focus(true)
             .select_text_on_focus(true)
-            .default_value(layer.content)
-            .text_size(move || px(layer.font_size as f32 * ed.zoom_factor()))
+            .default_value(layer.content.clone())
+            .text_size(move || px(font_size * ed.zoom_factor()))
             .text_color(rgb(if layer.filled { layer.fill } else { INK }))
-            .on_change(move |s: &str| {
-                let before = ed.get(i);
-                ed.layers
-                    .update(|ls| ls[i].override_fields(|l| l.content = s.into()));
-                ed.sync_component(i, &before);
-                ed.relayout(None)
-            })
+            .on_change(move |s: &str| change_text(ed, i, s))
             .on_submit(move |_: &str| ed.editing.set(None))
             .on_blur(move || ed.editing.set(None)),
     )
@@ -517,6 +663,8 @@ pub fn edit_text(ed: Editor, i: usize) -> View {
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Drag {
+    insertion: Option<[f32; 4]>,
+    absolute: bool,
     pub x: i64,
     pub y: i64,
     guides: [Guides; 2],
@@ -529,7 +677,7 @@ const UNIT: i64 = 1000;
 fn units(px: f64) -> i64 {
     (px * UNIT as f64).round() as i64
 }
-fn pixels(value: i64) -> f32 {
+pub(crate) fn pixels(value: i64) -> f32 {
     (value as f64 / UNIT as f64) as f32
 }
 type Guides = [Option<i64>; 3];
@@ -651,6 +799,10 @@ struct SnapIndex {
 }
 impl SnapIndex {
     fn build(ed: Editor, include_spacing: bool) -> Self {
+        // There are no stationary neighbours to snap to.
+        if ed.whole_page_move() {
+            return Self::default();
+        }
         let mut index = Self {
             bounds: [i64::MAX, i64::MAX, i64::MIN, i64::MIN],
             ..Default::default()
@@ -664,7 +816,10 @@ impl SnapIndex {
         if ids.is_empty() {
             return Self::default();
         }
-        let moving = ed.branch_mask(ids.clone());
+        let mut moving = vec![false; ed.layers.with_untracked(Vec::len)];
+        for i in ed.branch_of(ids.clone()) {
+            moving[i] = true;
+        }
         let camera = ed.camera.get();
         let z = ed.zoom_factor();
         let [_, _, w, h] = ed.canvas_viewport();
@@ -681,32 +836,35 @@ impl SnapIndex {
                     index.bounds[a + 2] = index.bounds[a + 2].max(b[a + 2]);
                 }
             }
-            ed.stacking.with(|order| {
-                for &j in order {
-                    let l = &ls[j];
-                    // Nested decorations in unrelated frames should not steal an alignment.
-                    if moving[j] == Some(true)
-                        || !l.visible
-                        || (same_parent && l.parent != parent && Some(j) != parent)
-                    {
-                        continue;
-                    }
-                    let [x, y, r, b] = edges(l);
-                    if x as f32 > UNIT as f32 * (camera.0 + width)
-                        || (r as f32) < UNIT as f32 * (camera.0 - width)
-                        || y as f32 > UNIT as f32 * (camera.1 + height)
-                        || (b as f32) < UNIT as f32 * (camera.1 - height)
-                        || ed.ancestors_match(j, |_, l| !l.visible)
-                    {
-                        continue;
-                    }
-                    if include_spacing && same_parent && l.parent == parent {
-                        index.siblings.push([x, y, r, b]);
-                    }
-                    index.axes[0].add_box(x, r, y, b);
-                    index.axes[1].add_box(y, b, x, r);
+            for j in ed.nearby([
+                camera.0 - width,
+                camera.1 - height,
+                camera.0 + width,
+                camera.1 + height,
+            ]) {
+                let l = &ls[j];
+                // Nested decorations in unrelated frames should not steal an alignment.
+                if moving[j]
+                    || !l.visible
+                    || (same_parent && l.parent != parent && Some(j) != parent)
+                {
+                    continue;
                 }
-            })
+                let [x, y, r, b] = edges(l);
+                if x as f32 > UNIT as f32 * (camera.0 + width)
+                    || (r as f32) < UNIT as f32 * (camera.0 - width)
+                    || y as f32 > UNIT as f32 * (camera.1 + height)
+                    || (b as f32) < UNIT as f32 * (camera.1 - height)
+                    || ed.ancestors_match(j, |_, l| !l.visible)
+                {
+                    continue;
+                }
+                if include_spacing && same_parent && l.parent == parent {
+                    index.siblings.push([x, y, r, b]);
+                }
+                index.axes[0].add_box(x, r, y, b);
+                index.axes[1].add_box(y, b, x, r);
+            }
         });
         for axis in &mut index.axes {
             axis.finish()
@@ -867,11 +1025,56 @@ fn center_odd_frame_and_fractional_child_at_high_zoom() {
 }
 impl Editor {
     pub fn in_unclipped_branch(self, i: usize) -> bool {
-        self.unclipped
-            .get()
-            .is_some_and(|root| i == root || self.ancestors_match(i, |p, _| p == root))
+        self.unclipped.get().is_some_and(|root| {
+            i == root
+                || self
+                    .page_index
+                    .with(|idx| idx.contains(self.page.get(), root, i))
+        })
+    }
+    // Jump over descendants using the page's contiguous subtree spans.
+    // Reject partial selections, locked roots and malformed hierarchies.
+    pub(crate) fn whole_page_move(self) -> bool {
+        if self.others.with(Vec::is_empty) || self.selected.get().is_none() {
+            return false;
+        }
+        let page = self.page.get();
+        self.page_index.with(|index| {
+            let Some(order) = index.pages.get(&page) else {
+                return false;
+            };
+            self.layers.with(|ls| {
+                let mut cursor = 0;
+                let mut roots = 0;
+                while let Some(&id) = order.get(cursor) {
+                    if !self.contains(id)
+                        || !ls.get(id).is_some_and(|l| l.parent.is_none() && !l.locked)
+                    {
+                        return false;
+                    }
+                    let Some((start, end)) = index.span(page, id) else {
+                        return false;
+                    };
+                    if start != cursor || end <= cursor {
+                        return false;
+                    }
+                    cursor = end;
+                    roots += 1;
+                }
+                roots == self.others.with(Vec::len) + 1
+            })
+        })
     }
     pub(crate) fn moves_with_selection(self, i: usize) -> bool {
+        if self.others.with(Vec::is_empty) {
+            let Some(root) = self.selected.get() else {
+                return false;
+            };
+            return self
+                .page_index
+                .with(|idx| idx.contains(self.page.get(), root, i))
+                && self.layers.with(|ls| !ls[root].locked);
+        }
         self.contains(i) && self.layers.with(|ls| ls.get(i).is_some_and(|l| !l.locked))
             || self.ancestors_match(i, |p, f| self.contains(p) && !f.locked)
     }
@@ -880,7 +1083,7 @@ impl Editor {
             let (x, y) = self.slide_scroll.with(|s| s.offset(i));
             return (x as f32, y as f32);
         }
-        if self.moves_with_selection(i) {
+        if self.layer_dragging.get() && self.moves_with_selection(i) {
             let d = self.drag.get();
             (pixels(d.x), pixels(d.y))
         } else {
@@ -893,6 +1096,7 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
     let crop_start = signal([50, 50]);
     let previous = std::cell::Cell::new(None);
     let index = std::cell::RefCell::new(None::<SnapIndex>);
+    let frames = std::cell::RefCell::new(None::<tree::DropWindow>);
     let target = signal(None::<usize>);
     let start = signal(None::<(f32, f32)>);
     move |e: &TouchEvent| {
@@ -941,6 +1145,7 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
         }
         if e.phase == TouchPhase::Start {
             index.replace(None);
+            frames.replace(None);
             previous.set(None);
             target.set(None);
             crop_start.set(ed.layers.with_untracked(|ls| ls[i].style.crop_position));
@@ -986,7 +1191,8 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
         let i = if let Some(j) = target.get() {
             j
         } else {
-            let j = ed.canvas_target(i, e.modifiers.cmd || e.modifiers.ctrl, false);
+            let hit = ed.pointer_layer(Some(i), sx, sy).unwrap_or(i);
+            let j = ed.canvas_target(hit, e.modifiers.cmd || e.modifiers.ctrl, false);
             if !ed.contains(j) {
                 ed.pick(j, e.modifiers.shift);
                 ed.reveal_layer(j)
@@ -1023,7 +1229,15 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
         let snap = ed.options.snap.get() && !e.modifiers.cmd && !e.modifiers.ctrl;
         // Trackpads can send several samples for the same snapped document
         // coordinate. Always process release and modifier changes.
-        let sample = (d.x, d.y, z, snap, e.modifiers.shift);
+        let sample = (
+            d.x,
+            d.y,
+            z,
+            snap,
+            e.modifiers.shift,
+            e.modifiers.alt,
+            e.modifiers.cmd || e.modifiers.ctrl,
+        );
         if !end && previous.replace(Some(sample)) == Some(sample) {
             return;
         }
@@ -1033,8 +1247,26 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
                 .get_or_insert_with(|| SnapIndex::build(ed, true))
                 .snap(d, z, e.modifiers.shift);
         }
+        if !e.modifiers.alt && ed.others.with(Vec::is_empty) && !ed.motion.recording() {
+            d.absolute = (e.modifiers.cmd || e.modifiers.ctrl)
+                && ed.layers.with_untracked(|ls| {
+                    let l = &ls[i];
+                    !l.locked
+                        && l.master_part.is_none()
+                        && l.parent
+                            .is_some_and(|p| ls[p].style.container && !ls[p].locked)
+                });
+            if !end && !d.absolute {
+                d.insertion = ed.insertion_hint(
+                    i,
+                    [d.x as f64 / UNIT as f64, d.y as f64 / UNIT as f64],
+                    &mut frames.borrow_mut(),
+                );
+            }
+        }
         if end {
             index.replace(None);
+            frames.replace(None);
             // Clear the preview offset and commit the new hierarchy in one frame.
             batch(|| {
                 ed.drag.set(Drag::default());
@@ -1044,7 +1276,14 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
                     ed.duplicate(Some([dx, dy]));
                 } else if d.x != 0 || d.y != 0 {
                     ed.translate_precise(dx, dy, true);
-                    if !ed.motion.recording() {
+                    if d.absolute {
+                        ed.layers.update(|ls| {
+                            ls[i].style.absolute = true;
+                            layout::normalize_child_sizing(&mut ls[i], true);
+                        });
+                        ed.relayout_local(i, None);
+                    } else if !ed.motion.recording() && !ed.whole_page_move() {
+                        // Translating all roots preserves every relative layout.
                         ed.drop_selection()
                     }
                 }
@@ -1055,9 +1294,46 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
     }
 }
 pub fn guides(ed: Editor) -> AnyElement {
-    let guides = computed(move || ed.drag.with(|d| (d.guides, d.spacing, d.spans)));
+    let guides = computed(move || {
+        ed.drag
+            .with(|d| (d.guides, d.spacing, d.spans, d.insertion, d.absolute))
+    });
     dynamic(move || {
-        let ([gx, gy], gaps, spans) = guides.get();
+        let ([gx, gy], gaps, spans, marker, absolute) = guides.get();
+        if let Some([x, y, w, h]) = marker {
+            let c = ed.camera.get();
+            let z = ed.zoom_factor();
+            return view()
+                .absolute()
+                .pointer_events(PointerEvents::None)
+                .test_id("Flow insertion")
+                .left(px((x - c.0) * z - if w == 0. { 1. } else { 0. }))
+                .top(px((y - c.1) * z - if h == 0. { 1. } else { 0. }))
+                .w(px((w * z).max(2.)))
+                .h(px((h * z).max(2.)))
+                .rounded(px(1.))
+                .bg(rgb(BLUE));
+        }
+        if absolute && let Some(i) = ed.selected.get() {
+            let l = ed.get(i);
+            let (dx, dy) = ed.offset(i);
+            let z = ed.zoom_factor();
+            let c = ed.camera.get();
+            return view()
+                .absolute()
+                .pointer_events(PointerEvents::None)
+                .left(px((l.x as f32 + dx - c.0) * z))
+                .top(px((l.y as f32 + dy - c.1) * z - 24.))
+                .bg(rgb(BLUE))
+                .rounded(px(4.))
+                .px(px(6.))
+                .py(px(3.))
+                .child(
+                    text(tr("Absolute position"))
+                        .text_size(px(11.))
+                        .text_color(rgb(0xffffff)),
+                );
+        }
         if gx == [None; 3] && gy == [None; 3] && gaps == [None; 2] {
             return view().absolute().pointer_events(PointerEvents::None);
         }
@@ -1186,7 +1462,7 @@ fn scaled(mut l: Layer, anchor: (i32, i32), factor: f32) -> Layer {
     l.w = dim(l.w);
     l.h = dim(l.h);
     l.radius = space(l.radius);
-    l.font_size = n(l.font_size).clamp(1, 512);
+    l.scale_text_metrics(factor);
     l.gap = n(l.gap).clamp(-10000, 10000);
     let s = &mut l.style;
     s.corners = s.corners.map(|a| a.map(space));
@@ -1195,10 +1471,7 @@ fn scaled(mut l: Layer, anchor: (i32, i32), factor: f32) -> Layer {
     s.maximum = s.maximum.map(|v| if v == 0 { 0 } else { dim(v) });
     s.padding = space(s.padding);
     s.gap_y = space(s.gap_y);
-    s.weight = n(s.weight).clamp(1, 200);
-    s.tracking = n(s.tracking).clamp(-100, 500);
-    s.line_height = space(s.line_height);
-    s.paragraph = space(s.paragraph);
+    s.set_stroke_width(s.stroke_width() * factor);
     s.blur = n(s.blur).clamp(0, 256);
     s.spread = n(s.spread).clamp(-256, 256);
     s.offset_x = n(s.offset_x).clamp(-99999, 99999);

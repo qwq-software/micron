@@ -7,6 +7,7 @@ pub(crate) fn differs(ed: Editor, d: &Document) -> bool {
         || ed.pages.with(|p| p != &d.pages)
         || ed.backgrounds.with(|bg| bg != &d.backgrounds)
         || ed.title.with(|t| t != &d.title)
+        || ed.statuses.with(|v| v != &d.statuses)
         || ed.collections.with(|v| v != &d.collections)
         || ed.vars.with(|v| v != &d.variables)
 }
@@ -18,50 +19,66 @@ pub(crate) fn snapshot(ed: Editor) -> Document {
 }
 /// Keep review bounded and never serialize bitmap payloads into the inspector.
 pub(crate) fn differences(current: &Document, other: &Document) -> String {
-    let mut lines = vec![];
-    let mut count = 0;
-    // ZIP versions may compact slots. Prefer stable identities within the same archive.
-    let stable = current.archive_id != 0
-        && current.archive_id == other.archive_id
-        && current
-            .layers
-            .iter()
-            .chain(&other.layers)
-            .all(|l| l.archive_id != 0);
-    let ids = other
-        .layers
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| stable && l.archive_id != 0)
-        .map(|(i, l)| (l.archive_id, i))
-        .collect::<std::collections::HashMap<_, _>>();
-    let stable = stable
-        && ids.len() == other.layers.len()
-        && current
-            .layers
-            .iter()
-            .map(|l| l.archive_id)
-            .collect::<std::collections::HashSet<_>>()
-            .len()
-            == current.layers.len();
-    let mut matched = 0;
-    for (i, a) in current.layers.iter().enumerate() {
-        let index = if stable && a.archive_id != 0 {
-            ids.get(&a.archive_id).copied()
-        } else {
-            Some(i)
-        };
-        let Some(b) = index.and_then(|j| other.layers.get(j)) else {
-            continue;
-        };
-        matched += 1;
-        if a == b {
-            continue;
+    let (mut text, rows) = change_rows(current, other, 24);
+    for (_, row) in rows {
+        text.push('\n');
+        text.push_str(&row);
+    }
+    text
+}
+
+pub(crate) fn change_rows(
+    current: &Document,
+    other: &Document,
+    limit: usize,
+) -> (String, Vec<(Option<usize>, String)>) {
+    let (summary, changes) = change_index(current, other);
+    (
+        summary,
+        changes
+            .into_iter()
+            .take(limit)
+            .map(|item| (item.live(), item.describe(current, other)))
+            .collect(),
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Delta {
+    Removed(usize),
+    Added(usize),
+    Modified(usize, usize),
+}
+impl Delta {
+    pub(crate) fn live(self) -> Option<usize> {
+        match self {
+            Self::Added(j) | Self::Modified(_, j) => Some(j),
+            _ => None,
         }
-        count += 1;
-        if lines.len() >= 24 {
-            continue;
+    }
+    pub(crate) fn previous(self) -> Option<usize> {
+        match self {
+            Self::Modified(i, _) => Some(i),
+            _ => None,
         }
+    }
+    pub(crate) fn describe(self, old: &Document, new: &Document) -> String {
+        let (i, j) = match self {
+            Self::Removed(i) => {
+                return format!(
+                    "− #{i} {}",
+                    old.layers[i].name.chars().take(72).collect::<String>()
+                );
+            }
+            Self::Added(j) => {
+                return format!(
+                    "+ #{j} {}",
+                    new.layers[j].name.chars().take(72).collect::<String>()
+                );
+            }
+            Self::Modified(i, j) => (i, j),
+        };
+        let (a, b) = (&old.layers[i], &new.layers[j]);
         let mut fields = vec![];
         if a.name != b.name {
             fields.push("name");
@@ -115,6 +132,14 @@ pub(crate) fn differences(current: &Document, other: &Document) -> String {
         if a.bindings != b.bindings || a.variable_mode != b.variable_mode {
             fields.push("bindings");
         }
+        if a.component != b.component
+            || a.instance != b.instance
+            || a.source != b.source
+            || a.library_link != b.library_link
+            || a.style.behavior != b.style.behavior
+        {
+            fields.push("component");
+        }
         if fields.is_empty() {
             fields.push("other properties");
         }
@@ -151,11 +176,66 @@ pub(crate) fn differences(current: &Document, other: &Document) -> String {
         } else {
             format!("\n  {}", values.join(" · "))
         };
-        lines.push(format!(
+        format!(
             "#{i} {} · {}{extra}",
             a.name.chars().take(30).collect::<String>(),
             fields.join(", ")
-        ));
+        )
+    }
+}
+
+pub(crate) fn change_index(current: &Document, other: &Document) -> (String, Vec<Delta>) {
+    let mut seen = vec![false; other.layers.len()];
+    let mut lines = vec![];
+    let mut count = 0;
+    // ZIP versions may compact slots. Prefer stable identities within the same archive.
+    let stable = current.archive_id != 0
+        && current.archive_id == other.archive_id
+        && current
+            .layers
+            .iter()
+            .chain(&other.layers)
+            .all(|l| l.archive_id != 0);
+    let ids = other
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| stable && l.archive_id != 0)
+        .map(|(i, l)| (l.archive_id, i))
+        .collect::<std::collections::HashMap<_, _>>();
+    let stable = stable
+        && ids.len() == other.layers.len()
+        && current
+            .layers
+            .iter()
+            .map(|l| l.archive_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == current.layers.len();
+    let mut matched = 0;
+    for (i, a) in current.layers.iter().enumerate() {
+        let index = if stable && a.archive_id != 0 {
+            ids.get(&a.archive_id).copied()
+        } else {
+            Some(i)
+        };
+        let Some(j) = index.filter(|&j| j < other.layers.len()) else {
+            lines.push(Delta::Removed(i));
+            continue;
+        };
+        let b = &other.layers[j];
+        seen[j] = true;
+        matched += 1;
+        if a == b {
+            continue;
+        }
+        count += 1;
+        lines.push(Delta::Modified(i, j));
+    }
+    for (j, hit) in seen.into_iter().enumerate() {
+        if !hit {
+            lines.push(Delta::Added(j));
+        }
     }
     let mut summary = format!(
         "Layers +{} / −{} · {count} changed",
@@ -163,6 +243,7 @@ pub(crate) fn differences(current: &Document, other: &Document) -> String {
         current.layers.len() - matched
     );
     for (changed, name) in [
+        (current.statuses != other.statuses, "statuses"),
         (
             current.collections != other.collections || current.variables != other.variables,
             "variables",
@@ -177,11 +258,7 @@ pub(crate) fn differences(current: &Document, other: &Document) -> String {
             summary.push_str(name)
         }
     }
-    for line in lines {
-        summary.push('\n');
-        summary.push_str(&line)
-    }
-    summary
+    (summary, lines)
 }
 
 #[test]
@@ -198,6 +275,16 @@ fn review_tracks_compacted_layer_ids_and_redacts_content() {
     next.layers[0].fill = 0x102030;
     next.layers[0].content = "private text".into();
     next.layers[0].opacity = 40;
+    let (_, index) = change_index(&old, &next);
+    assert_eq!(index[1].previous(), Some(1));
+    assert_eq!(index[1].live(), Some(0));
+    let (_, rows) = change_rows(&old, &next, usize::MAX);
+    assert_eq!(rows[0].0, None);
+    assert_eq!(rows[1].0, Some(0));
+    assert_eq!(
+        change_rows(&next, &old, usize::MAX).1.last().unwrap().0,
+        Some(0)
+    );
     let summary = differences(&old, &next);
     assert!(summary.contains("+0 / −1") && summary.contains("#1 Card · fill, opacity, text"));
     assert!(summary.contains("→ #102030") && summary.contains("opacity 100 → 40"));

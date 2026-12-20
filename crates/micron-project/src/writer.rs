@@ -13,7 +13,15 @@ impl Encoder {
         }
     }
     pub fn encode(&self, doc: &Document) -> io::Result<Vec<u8>> {
+        self.encode_with_fonts(doc, |d| d.embedded_fonts.clone())
+    }
+    pub fn encode_with_fonts(
+        &self,
+        doc: &Document,
+        resolve: impl FnOnce(&Document) -> Vec<Arc<Vec<u8>>>,
+    ) -> io::Result<Vec<u8>> {
         document::validate(doc).map_err(|_| invalid())?;
+        let fonts = resolve(doc);
         let mut copy;
         let mut seen = HashSet::new();
         let doc = if doc.archive_id == 0
@@ -35,15 +43,20 @@ impl Encoder {
         };
         // Concurrent saves may proceed without waiting for another document's preview.
         match self.cache.try_lock() {
-            Ok(mut cache) => self.pack(doc, &mut cache),
-            Err(_) => self.pack(doc, &mut Cache::default()),
+            Ok(mut cache) => self.pack(doc, &fonts, &mut cache),
+            Err(_) => self.pack(doc, &fonts, &mut Cache::default()),
         }
     }
-    fn pack(&self, doc: &Document, cache: &mut Cache) -> io::Result<Vec<u8>> {
+    fn pack(
+        &self,
+        doc: &Document,
+        fonts: &[Arc<Vec<u8>>],
+        cache: &mut Cache,
+    ) -> io::Result<Vec<u8>> {
         let mut out = Writer::new(Cursor::new(Vec::new()));
         let mut manifest = Manifest {
             format: "micron".into(),
-            version: 2,
+            version: 3,
             document_id: format!("doc_{:016x}", doc.archive_id),
             title: doc.title.clone(),
             pages: vec![],
@@ -73,13 +86,13 @@ impl Encoder {
         let mut preview_key = Sha256::new();
         let mut pixels_left = MAX;
         let mut budget = MAX;
-        let mut entry = |path: &str, data: &[u8], json: bool, visual: bool| -> io::Result<()> {
+        let mut entry = |path: &str, data: &[u8], compress: bool, visual: bool| -> io::Result<()> {
             let limit = match path {
                 "manifest.json" => 2 * MIB,
                 "thumbnail.png" => MIB,
                 "source.fig" => MAX,
                 _ if path.starts_with("pages/") => MAX,
-                _ if json => 64 * MIB,
+                _ if compress => 64 * MIB,
                 _ if path.ends_with(".movie") => MOVIE_MAX,
                 _ => 24 * MIB,
             };
@@ -90,8 +103,8 @@ impl Encoder {
             if visual {
                 preview_key.update(Sha256::digest(data));
             }
-            if json {
-                cache::json(&mut out, path, data)
+            if compress {
+                cache::compressed(&mut out, path, data)
             } else {
                 out.start_file(
                     path,
@@ -161,13 +174,30 @@ impl Encoder {
         if let Some(bytes) = &doc.fig_source {
             entry("source.fig", bytes, false, false)?;
         }
+        entry("tree.kiwi", &packed::encode(doc), true, false)?;
+        let mut hashes = Vec::new();
+        let mut left = FONT_LIMIT;
+        for bytes in fonts {
+            let hash = hex_digest(bytes);
+            if hashes.contains(&hash) {
+                continue;
+            }
+            if hashes.len() >= 128 || bytes.is_empty() || bytes.len() > FACE_LIMIT {
+                return Err(invalid());
+            }
+            left = left.checked_sub(bytes.len()).ok_or_else(invalid)?;
+            entry(&format!("assets/{hash}.font"), bytes, true, false)?;
+            hashes.push(hash);
+        }
         let index = Index {
+            fonts: hashes,
             has_fig_source: doc.fig_source.is_some(),
+            statuses: doc.statuses.clone(),
             collections: doc.collections.clone(),
             page: manifest.pages[doc.page].id.clone(),
-            order: doc.order.iter().copied().map(id).collect(),
-            selection: doc.selection.iter().copied().map(id).collect(),
-            nodes: ids,
+            order: vec![],
+            selection: vec![],
+            nodes: vec![],
             assets,
         };
         entry("document.json", &serde_json::to_vec(&index)?, true, false)?;

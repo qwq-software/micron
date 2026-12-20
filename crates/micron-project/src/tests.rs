@@ -15,12 +15,6 @@ fn canvas_sheets_preserve_source_and_separate_annotations() {
     doc.layers[0].style.sheet = Some(CanvasSheet::Code("<button>OK</button>".into()));
     doc.layers[1].style.sheet = Some(CanvasSheet::Spec("# Title\n正文".into()));
     doc.layers[1].style.annotation = "Review".into();
-    let mut shader = Layer::new("Shader", 0);
-    shader.style.sheet = Some(CanvasSheet::Wgsl(
-        "fn shade(uv: vec2f) -> vec4f { return vec4f(uv, 0.8, 1.0); }".into(),
-    ));
-    doc.layers.push(shader);
-    doc.order.push(2);
     prepare(&mut doc);
     let restored = read(Cursor::new(Encoder::new(preview).encode(&doc).unwrap())).unwrap();
     assert!(doc == restored);
@@ -54,4 +48,52 @@ fn history_edits_keep_snapshot_and_reject_stale_or_unreadable_metadata() {
     let expected = renamed.clone();
     renamed.title = "X".repeat(513);
     assert!(annotated(&edited, 1, &expected, renamed).is_err());
+}
+
+#[test]
+fn reads_deflated_v2_and_upgrades_to_kiwi() {
+    let mut d = Document::blank();
+    d.layers = vec![Layer::new("X", 0), Layer::new("Y", 0)];
+    d.order = vec![1, 0];
+    d.selection = vec![1];
+    prepare(&mut d);
+    let encoder = Encoder::new(preview);
+    let mut src = ZipArchive::new(Cursor::new(encoder.encode(&d).unwrap())).unwrap();
+    let mut out = Writer::new(Cursor::new(Vec::new()));
+    let ids: Vec<_> = d
+        .layers
+        .iter()
+        .map(|l| format!("node_{:016x}", l.archive_id))
+        .collect();
+    for i in 0..src.len() {
+        let mut file = src.by_index(i).unwrap();
+        if file.name() == "tree.kiwi" {
+            continue;
+        }
+        out.start_file(
+            file.name(),
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+        )
+        .unwrap();
+        match file.name() {
+            "manifest.json" => {
+                let mut m: Manifest = serde_json::from_reader(file).unwrap();
+                m.version = 2;
+                serde_json::to_writer(&mut out, &m).unwrap();
+            }
+            "document.json" => {
+                let mut index: Index = serde_json::from_reader(file).unwrap();
+                index.nodes = ids.clone();
+                index.order = vec![ids[1].clone(), ids[0].clone()];
+                index.selection = vec![ids[1].clone()];
+                serde_json::to_writer(&mut out, &index).unwrap();
+            }
+            _ => {
+                io::copy(&mut file, &mut out).unwrap();
+            }
+        }
+    }
+    let legacy = read(Cursor::new(out.finish().unwrap().into_inner())).unwrap();
+    assert!(legacy == d);
+    assert!(read(Cursor::new(encoder.encode(&legacy).unwrap())).unwrap() == d);
 }

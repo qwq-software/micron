@@ -82,6 +82,40 @@ impl Reorder {
     }
 }
 pub fn reconcile(ls: &mut Vec<Layer>, order: &mut Vec<usize>) {
+    reconcile_scoped(ls, order, None)
+}
+
+// A reparent only changes the membership of the old and new parent chains.
+// Follow reverse component links as well, since an instance can itself be
+// inside another master. Never repair unrelated imported instances on drop.
+fn affected_roots(
+    ls: &[Layer],
+    links: &[(usize, usize)],
+    parents: [Option<usize>; 2],
+) -> Vec<bool> {
+    let mut affected = vec![false; ls.len()];
+    let mut todo: Vec<_> = parents.into_iter().flatten().collect();
+    let mut instances = HashMap::<usize, Vec<usize>>::new();
+    for &(id, source) in links {
+        instances.entry(source).or_default().push(id);
+    }
+    while let Some(id) = todo.pop() {
+        if id >= ls.len() || std::mem::replace(&mut affected[id], true) {
+            continue;
+        }
+        todo.extend(ls[id].parent);
+        if let Some(children) = instances.remove(&id) {
+            todo.extend(children);
+        }
+    }
+    affected
+}
+
+fn reconcile_scoped(
+    ls: &mut Vec<Layer>,
+    order: &mut Vec<usize>,
+    parents: Option<[Option<usize>; 2]>,
+) {
     let roots: Vec<_> = order
         .iter()
         .copied()
@@ -96,10 +130,19 @@ pub fn reconcile(ls: &mut Vec<Layer>, order: &mut Vec<usize>) {
     if roots.is_empty() {
         return;
     }
+    let affected = parents.map(|p| affected_roots(ls, &roots, p));
+    if let Some(mask) = &affected
+        && !roots.iter().any(|&(id, _)| mask[id])
+    {
+        return;
+    }
     let mut branches = Branches::build(ls, order, &roots);
     let mut reorder = Reorder::default();
     for &(i, s) in &roots {
-        if !branches.active[s] || !branches.active[i] {
+        if affected.as_ref().is_some_and(|mask| !mask[i])
+            || !branches.active[s]
+            || !branches.active[i]
+        {
             continue;
         }
         let src = &branches.members[s];
@@ -179,6 +222,7 @@ pub fn reconcile(ls: &mut Vec<Layer>, order: &mut Vec<usize>) {
                 part.x += dx;
                 part.y += dy;
 
+                part.clear_status();
                 part.master_part = Some(j);
                 part.overrides.clear();
                 for key in &mut part.style.keys {
@@ -217,12 +261,13 @@ pub fn reconcile(ls: &mut Vec<Layer>, order: &mut Vec<usize>) {
     reorder.flush(ls, order);
 }
 impl Editor {
-    pub fn sync_tree(self) {
+    pub(crate) fn sync_tree(self, parents: Option<[Option<usize>; 2]>) {
         if !self.layers.with(|ls| ls.iter().any(|l| l.source.is_some())) {
             return;
         }
         let mut order = self.order.get();
-        self.layers.update(|ls| reconcile(ls, &mut order));
+        self.layers
+            .update(|ls| reconcile_scoped(ls, &mut order, parents));
         if self.order.with(|o| o != &order) {
             let ids = self.ids();
             let lost = ids.iter().any(|j| !order.contains(j));
@@ -311,7 +356,7 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
         document::Exposure::default()
     });
     let name = if spec.name.is_empty() {
-        part.name
+        part.name.clone()
     } else {
         spec.name
     };
@@ -378,7 +423,11 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
                     .h(px(24.))
                     .items_start()
                     .on_press(move || ed.focus(k))
-                    .child(text(ed.get(k).name).number_of_lines(1).text_size(px(11.))),
+                    .child(
+                        text(ed.get(k).name.clone())
+                            .number_of_lines(1)
+                            .text_size(px(11.)),
+                    ),
             );
         }
     }
@@ -420,7 +469,7 @@ fn part_controls(ed: Editor, ids: Vec<usize>) -> View {
                     if mixed_text {
                         String::new()
                     } else {
-                        ed.get(j).content
+                        ed.get(j).content.clone()
                     }
                 })
                 .text_size(px(12.))
@@ -514,7 +563,7 @@ pub(crate) fn preferred_editor(ed: Editor, i: usize) -> View {
         .child(when(
             move || open.get(),
             move || {
-                let selected = ed.get(i).style.preferred_swaps;
+                let selected = ed.get(i).style.preferred_swaps.clone();
                 let candidates = ed
                     .order
                     .get()
@@ -558,7 +607,7 @@ pub(crate) fn preferred_editor(ed: Editor, i: usize) -> View {
                                     14.,
                                     if on { PURPLE } else { MUTED },
                                 ))
-                                .child(text(l.name).number_of_lines(1).text_size(px(11.)))
+                                .child(text(l.name.clone()).number_of_lines(1).text_size(px(11.)))
                                 .on_press(move || {
                                     if ed.get(i).locked
                                         || ed.ancestors_match(i, |_, p| p.locked)
@@ -603,7 +652,7 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                                 master
                                     .parent
                                     .filter(|&p| variants::default_member(ed, p).is_some())
-                                    .map_or(master.name, |p| ed.get(p).name)
+                                    .map_or(master.name.clone(), |p| ed.get(p).name.clone())
                             })
                             .unwrap_or_else(|| tr("Swap instance").into())
                     })
@@ -639,9 +688,9 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                                 .parent
                                 .filter(|&p| variants::default_member(ed, p).is_some())
                         {
-                            ed.get(p).style.preferred_swaps
+                            ed.get(p).style.preferred_swaps.clone()
                         } else {
-                            l.style.preferred_swaps
+                            l.style.preferred_swaps.clone()
                         }
                     })
                     .unwrap_or_default();
@@ -732,7 +781,11 @@ fn swap_picker(ed: Editor, i: usize) -> View {
                                     variants::swap(ed, i, old, next)
                                 }
                             })
-                            .child(text(ed.get(j).name).number_of_lines(1).text_size(px(11.)))
+                            .child(
+                                text(ed.get(j).name.clone())
+                                    .number_of_lines(1)
+                                    .text_size(px(11.)),
+                            )
                     })))
                 }))
             },
@@ -1018,4 +1071,29 @@ fn batch_rebuild_preserves_stack_targets_overrides_and_removed_links() {
     reconcile(&mut ls, &mut order);
     assert_eq!(order.len(), 30);
     assert_eq!(ls.len(), 33);
+}
+
+#[test]
+fn drop_sync_follows_nested_sources_and_preserves_unrelated_instances() {
+    let mut ls = vec![Layer::new("node", 0); 9];
+    ls[1].parent = Some(0);
+    ls[2].parent = Some(1);
+    ls[3].source = Some(0);
+    ls[3].parent = Some(4);
+    ls[5].source = Some(4);
+    ls[6].source = Some(7);
+    ls[8].parent = Some(7);
+    let mut order: Vec<_> = (0..ls.len()).collect();
+    let mut expected = ls.clone();
+    let mut all = order.clone();
+    reconcile(&mut expected, &mut all);
+    reconcile_scoped(&mut ls, &mut order, Some([None, Some(1)]));
+    assert_eq!(ls.len() + 1, expected.len());
+    assert!(ls.iter().zip(&expected).all(|(a, b)| a == b));
+    assert!(!ls.iter().any(|l| l.parent == Some(6)));
+    assert!(ls.iter().any(|l| l.parent == Some(5)));
+    // Removing the child affects the original parent chain as well.
+    ls[2].parent = None;
+    reconcile_scoped(&mut ls, &mut order, Some([Some(1), None]));
+    assert!(!order.iter().any(|&i| ls[i].master_part == Some(2)));
 }

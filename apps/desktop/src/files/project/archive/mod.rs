@@ -10,7 +10,7 @@ mod tests;
 pub fn encode(doc: &Document) -> io::Result<Vec<u8>> {
     static ENCODER: std::sync::LazyLock<micron_project::Encoder> =
         std::sync::LazyLock::new(|| micron_project::Encoder::new(preview::render_preview));
-    ENCODER.encode(doc)
+    ENCODER.encode_with_fonts(doc, crate::fonts::collect)
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn card(path: &Path) -> Result<(String, ImageSrc), &'static str> {

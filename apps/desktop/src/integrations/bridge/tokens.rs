@@ -23,6 +23,7 @@ pub(super) fn variable(doc: &mut V, step: &V) -> Result<(), String> {
             return Err("Duplicate variable id".into());
         }
         document::Variable {
+            formula: None,
             collection: match fields.get("collection") {
                 Some(v) => v
                     .as_str()
@@ -65,6 +66,7 @@ pub(super) fn variable(doc: &mut V, step: &V) -> Result<(), String> {
         if fields.get("alias").is_some_and(|a| !a.is_null()) {
             return Err("Use a value or alias, not both".into());
         }
+        v.formula = None;
         v.alias = None;
         v.value = if v.property() == "Fill" {
             let raw = value.as_str().ok_or("Expected #RRGGBB")?;
@@ -82,6 +84,7 @@ pub(super) fn variable(doc: &mut V, step: &V) -> Result<(), String> {
         };
     }
     if let Some(alias) = fields.get("alias") {
+        v.formula = None;
         v.alias = serde_json::from_value(alias.clone()).map_err(|_| "Invalid alias")?;
     }
     if let Some(index) = existing {

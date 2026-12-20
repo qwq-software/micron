@@ -110,6 +110,29 @@ fn menu_files_and_wheel_zoom() -> Result<(), String> {
         );
     }
     app.hold_keys("ctrl", false)?;
+    let start = app
+        .screen()
+        .layout("id:inline-text")?
+        .unwrap()
+        .bounds
+        .origin;
+    for (dx, dy) in [(160., 0.), (0., 140.), (-160., 0.), (0., -140.)] {
+        app.wheel("id:canvas", point(px(dx), px(dy)))?;
+        assert_eq!(input, app.screen().id("id:inline-text")?);
+    }
+    let end = app
+        .screen()
+        .layout("id:inline-text")?
+        .unwrap()
+        .bounds
+        .origin;
+    assert!((end.x.0 - start.x.0).abs() < 1. && (end.y.0 - start.y.0).abs() < 1.);
+    app.press_key("ctrl+a")?;
+    app.type_text("id:inline-text", "Micron 中文")?;
+    assert_eq!(
+        app.screen().input_text("id:inline-text")?,
+        Some("Micron 中文")
+    );
     Ok(())
 }
 
@@ -133,12 +156,20 @@ fn path_type_and_flatten_undo_as_single_edits() -> Result<(), String> {
     app.press_at("id:canvas", point(px(360.), px(250.)))?;
     app.press_key("escape")?;
     app.press_key("ctrl+a")?;
+    app.wait_for("id:Apply path text")?;
     app.press("id:tool-menu-4")?;
     app.press("Text on path")?;
     assert_eq!(app.screen().count("id:layer-6")?, 1);
     app.press_key("ctrl+z")?;
     assert_eq!(app.screen().count("id:layer-6")?, 0);
     assert_eq!(app.screen().count("id:layer-5")?, 1);
+    app.press_key("ctrl+a")?;
+    app.press("id:Reverse direction")?;
+    app.press("id:Baseline-1")?;
+    app.press("id:Apply path text")?;
+    app.wait_for("id:layer-6")?;
+    app.press_key("ctrl+z")?;
+    assert_eq!(app.screen().count("id:layer-6")?, 0);
     Ok(())
 }
 #[test]
@@ -292,6 +323,15 @@ fn manual_versions_preview_restore_and_undo() -> Result<(), String> {
     assert!(app.screen().layout("id:version-2")?.is_none());
     app.press("id:version-1")?;
     app.wait_for_within("Back to current", timeout)?;
+    for mode in ["Side by side", "Overlay", "Pixel changes"] {
+        app.press(&format!("id:Compare {mode}"))?;
+    }
+    app.wait_for("id:Version pixel map")?;
+    app.press("id:Compare Wipe")?;
+    app.wait_for("id:Compare divider")?;
+    app.wait_for("id:Export change report")?;
+    app.wait_for("id:Locate change 4")?;
+    app.press("id:Compare Preview")?;
     app.press("Back to current")?;
     app.wait_for_within("id:object-4", timeout)?;
     app.press("id:Add version")?;

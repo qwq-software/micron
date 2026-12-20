@@ -11,7 +11,7 @@ pub(crate) struct Strip {
     start: Signal<i32>,
     pan_remainder: Signal<f32>,
     pub(super) grid: Signal<i32>,
-    pub(super) rate: Signal<i32>,
+    pub(crate) rate: Signal<i32>,
     pub(super) auto: Signal<bool>,
     selected: Signal<Vec<i32>>,
     drag: Signal<Option<(i32, i32)>>,
@@ -131,7 +131,7 @@ impl Strip {
             (tick_index(t.clamp(0, end), g) * g).min(end)
         }
     }
-    fn targets(self, at: i32) -> Vec<i32> {
+    pub(super) fn targets(self, at: i32) -> Vec<i32> {
         self.selected
             .with(|v| if v.contains(&at) { v.clone() } else { vec![at] })
     }
@@ -167,6 +167,7 @@ fn record(l: &mut Layer, mut k: Key, track: usize, ease: usize) {
     {
         k.ease = old.ease;
         k.curve = old.curve;
+        k.spring = old.spring;
         *old = k
     } else {
         l.style.keys.push(k)
@@ -281,15 +282,24 @@ fn parse_curve(s: &str) -> Option<[u16; 4]> {
     it.next().is_none().then_some(out)
 }
 pub(super) fn set_easing(ed: Editor, ease: Option<usize>, curve: Option<[u16; 4]>) {
+    set_interpolation(ed, ease, curve, None)
+}
+pub(super) fn set_interpolation(
+    ed: Editor,
+    ease: Option<usize>,
+    curve: Option<[u16; 4]>,
+    spring: Option<[u16; 3]>,
+) {
     let m = ed.motion;
     let track = m.track.get();
     let at = m.time.get();
     let targets = m.strip.targets(at);
-    let matches = |k: &Key| k.track == track && targets.contains(&k.ms);
+    let matches = |k: &Key| (m.all_tracks.get() || k.track == track) && targets.contains(&k.ms);
     if !ed.ids().iter().any(|&i| {
         let l = ed.get(i);
         !l.locked && l.style.keys.iter().any(matches)
     }) {
+        ed.notify("Select keyframe");
         return;
     }
     ed.mutate(|l| {
@@ -298,6 +308,7 @@ pub(super) fn set_easing(ed: Editor, ease: Option<usize>, curve: Option<[u16; 4]
                 if let Some(e) = ease {
                     k.ease = e
                 }
+                k.spring = spring;
                 k.curve = curve
             }
         }
@@ -342,7 +353,12 @@ pub(super) fn curve_field(ed: Editor) -> View {
                             match key {
                                 None => tr("Select keyframe").to_owned(),
                                 Some(k) => k.curve.map_or_else(
-                                    || "x1, y1, x2, y2".to_owned(),
+                                    || {
+                                        k.spring.map_or_else(
+                                            || "x1, y1, x2, y2".to_owned(),
+                                            |[a, b, c]| format!("{} · {a}/{b}/{c}", tr("Spring")),
+                                        )
+                                    },
                                     |c| c.map(|v| (v as f64 / 1000.).to_string()).join(", "),
                                 ),
                             }
@@ -377,6 +393,21 @@ fn curve_plot(ed: Editor) -> View {
     }) else {
         return view().child(label("Select keyframe"));
     };
+    if let Some(spring) = key.spring {
+        let length = ed
+            .selected
+            .get()
+            .and_then(|i| {
+                ed.get(i)
+                    .style
+                    .keys
+                    .iter()
+                    .find(|k| k.track == key.track && k.ms > key.ms)
+                    .map(|k| k.ms - key.ms)
+            })
+            .unwrap_or(1000);
+        return view().p(px(10.)).child(dynamics::plot(spring, length));
+    }
     let initial = key.curve.unwrap_or(match key.ease {
         1 => [333, 0, 667, 333],
         2 => [333, 667, 667, 1000],

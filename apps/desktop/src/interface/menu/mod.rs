@@ -3,8 +3,10 @@ mod choices;
 pub(crate) mod delivery;
 mod inspect;
 pub(crate) use choices::{choice_rows, choices};
+pub(crate) mod codegen;
 pub(crate) use inspect::handoff_preview;
-pub(crate) use inspect::{InspectState, copy_colors};
+pub(crate) use inspect::{InspectState, InspectTab, copy_colors};
+pub(crate) mod rename;
 mod shortcuts;
 fn item(name: &'static str, f: impl Fn() + 'static) -> View {
     button()
@@ -176,7 +178,29 @@ fn import_progress(ed: Editor) -> View {
                 .rounded(px(12.))
                 .bg(rgb(tone(PAPER)))
                 .shadow_md()
-                .child(bold("Opening project…").text_size(px(13.)))
+                .child(
+                    row()
+                        .gap(px(8.))
+                        .child(bold(ed.popup.get()).text_size(px(13.)))
+                        .child(spacer())
+                        .child(row().gap(px(3.)).children([0., 0.5, 1.].into_iter().map(
+                            move |phase| {
+                                view()
+                                    .w(px(4.))
+                                    .h(px(4.))
+                                    .rounded(px(2.))
+                                    .bg(rgb(BLUE))
+                                    .opacity(move || {
+                                        1. - 0.75 * (ed.import_pulse.get() - phase).abs()
+                                    })
+                                    .translate_y(move || {
+                                        px(-3.
+                                            * (1. - 2. * (ed.import_pulse.get() - phase).abs())
+                                                .max(0.))
+                                    })
+                            },
+                        ))),
+                )
                 .child(
                     view()
                         .mt(px(14.))
@@ -214,6 +238,38 @@ fn import_progress(ed: Editor) -> View {
         )
 }
 
+fn modal(ed: Editor, title: &'static str, width: f32, close_id: &'static str, body: View) -> View {
+    center()
+        .absolute()
+        .size_full()
+        .bg(rgb(0x000000).opacity(0.14))
+        .child(
+            view()
+                .w(px(width.min(window().width.0 - 24.)))
+                .rounded(px(12.))
+                .bg(rgb(tone(PAPER)))
+                .shadow_md()
+                .child(
+                    row()
+                        .h(px(44.))
+                        .pl(px(16.))
+                        .pr(px(8.))
+                        .child(bold(title))
+                        .child(spacer())
+                        .child(
+                            button()
+                                .test_id(close_id)
+                                .w(px(28.))
+                                .h(px(28.))
+                                .on_press(move || ed.dismiss_popup())
+                                .child(icon(glyph!("x"), 16., INK)),
+                        ),
+                )
+                .child(divider())
+                .child(body),
+        )
+}
+
 pub fn overlay(ed: Editor) -> AnyElement {
     dynamic(move || {
         let menu = ed.popup.get();
@@ -227,10 +283,19 @@ pub fn overlay(ed: Editor) -> AnyElement {
         }
         let close = move || ed.dismiss_popup();
         // The initial project browser is the page itself, not a dismissible overlay.
+        if menu == "Rename layers" {
+            return rename::dialog(ed);
+        }
+        if menu == "Browse statuses" {
+            return delivery::all_statuses(ed);
+        }
+        if menu == "Edit statuses" {
+            return delivery::manage(ed);
+        }
         if matches!(menu, "Dev status" | "Handoff list") {
             return delivery::dialog(ed, menu == "Handoff list");
         }
-        if menu == "Opening project…" {
+        if matches!(menu, "Opening project…" | "Saving…") {
             return import_progress(ed);
         }
         if menu == "Sheet editor" {
@@ -414,6 +479,7 @@ pub fn overlay(ed: Editor) -> AnyElement {
             }
             "New comment" | "Edit comment" => comments::composer(ed, x, y),
             "Edit" => context::menu(ed),
+            "Palette modes" => toolbar::mode_picker(ed),
             "Move tools" | "Region tools" | "Shape tools" | "Creation tools" | "Type tools"
             | "Comment tools" | "Code tools" => toolbar::picker(ed, menu),
             "Tools" => chrome::dark(218.)
@@ -445,6 +511,8 @@ pub fn overlay(ed: Editor) -> AnyElement {
             "Start point" | "End point" | "Font family" | "End points" | "Stroke sides"
             | "Fill type" | "Stroke type" | "Width profile" | "Effect type" | "Canvas stacking"
             | "Guide type" | "Stroke position" => paint::choices(ed, menu),
+            "Replace project font" => properties::font_panel::replacement(ed),
+            "Playground" => library::playground::panel(ed),
             "Libraries" => library::manage(ed),
             "Frame presets" => view()
                 .absolute()
@@ -657,10 +725,11 @@ pub fn inspect(ed: Editor) -> View {
         .gap(px(10.))
         .py(px(10.))
         .child(inspect::header(ed, i, &spec))
-        .child(crate::inspector::annotation(ed, i))
+        .children(inspect::contrast(ed))
         .when(
-            ed.layers.with(|ls| ls[i].component || ls[i].instance),
-            |v| v.child(inspect::recommended(ed, &spec.css)),
+            ed.layers
+                .with(|ls| ls[i].component || ls[i].instance || ls[i].style.behavior.is_some()),
+            |v| v.child(inspect::recommended(ed, i, &spec.css)),
         )
         .child(divider())
         .child(inspect::properties(ed, i, &spec))
@@ -712,7 +781,7 @@ pub(crate) struct Handoff {
     variables: Vec<inspect::tokens::Binding>,
     #[serde(skip_serializing_if = "String::is_empty")]
     keyframes: String,
-    css: String,
+    pub(crate) css: String,
 }
 pub(crate) fn handoff(ed: Editor, i: usize) -> Handoff {
     ed.layers.with(|layers| {
@@ -818,8 +887,9 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
         }
     }
     if s.container {
-        let [t, r, b, left] = s.insets.unwrap_or([s.padding; 4]);
+        let [t, r, b, left] = s.padding_edges();
         css += &format!("box-sizing: border-box;\npadding: {t}px {r}px {b}px {left}px;\n");
+        let [col, row] = l.gaps_xy().map(|n| n.max(0));
         if l.flow == 3 {
             let cols = s.columns.clamp(1, 128) as usize;
             let tracks = s.tracks.as_ref();
@@ -837,31 +907,16 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
                 .map_or_else(|| format!("repeat({cols}, 1fr)"), |t| sizes(&t[0], cols));
             css += &format!(
                 "display: grid;\ngrid-template-columns: {columns};\ngap: {}px {}px;\n",
-                s.gap_y, l.gap
+                row, col
             );
             if let Some(t) = tracks.filter(|t| !t[1].is_empty()) {
                 css += &format!("grid-template-rows: {};\n", sizes(&t[1], t[1].len()));
             }
         } else {
             let vertical = l.flow == 1;
-            let a = if vertical {
-                s.alignment / 3
-            } else {
-                s.alignment % 3
-            };
-            let b = if vertical {
-                s.alignment % 3
-            } else {
-                s.alignment / 3
-            };
+            let [a, b] = l.flow_axes(s.alignment_xy());
             let pos = ["flex-start", "center", "flex-end"];
             let auto = l.auto_gap();
-            let gap = if auto { 0 } else { l.gap.max(0) };
-            let (row, col) = if vertical {
-                (gap, s.gap_y)
-            } else {
-                (s.gap_y, gap)
-            };
             css += &format!(
                 "display: flex;\nflex-direction: {};\nflex-wrap: {};\njustify-content: {};\nalign-items: {};\ngap: {row}px {col}px;\n",
                 if vertical { "column" } else { "row" },
@@ -911,12 +966,36 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
             };
             css += &format!("{prop}: {};\n", css_color(l.fill, s.alpha));
         } else {
+            let (w, h) = (l.w.max(1) as f32, l.h.max(1) as f32);
+            let percent = |v: f32| (v * 10000.).round() / 100.;
+            // CSS paints along the full box projection. Map imported endpoints
+            // onto that axis, including stops outside the visible rectangle.
+            let mut projection = None;
             let kind = match s.gradient {
+                1 if s.gradient_space.is_some() => {
+                    let [a, b, x, ..] = s.gradient_matrix(w, h);
+                    let span = a.abs() + b.abs();
+                    if span > 0. {
+                        projection = Some((x + a.min(0.) + b.min(0.), span));
+                    }
+                    let degrees = ((b / h).atan2(a / w).to_degrees() + 90.).rem_euclid(360.);
+                    format!("linear-gradient({}deg", (degrees * 100.).round() / 100.)
+                }
                 1 if s.gradient_angle == 0 => "linear-gradient(to right".to_owned(),
                 1 => format!(
                     "linear-gradient({}deg",
                     (s.gradient_angle.rem_euclid(360) + 90) % 360
                 ),
+                2 if s.gradient_space.is_some() => {
+                    let [a, b, c, d, x, y] = s.gradient_to_layer(w, h);
+                    // CSS radial ellipses are axis-aligned. Project the radii onto
+                    // the box axes for the closest bounds when the paint is skewed.
+                    let rx = percent(a.hypot(c) * 0.5 / w);
+                    let ry = percent(b.hypot(d) * 0.5 / h);
+                    let cx = percent((x + (a + c) * 0.5) / w);
+                    let cy = percent((y + (b + d) * 0.5) / h);
+                    format!("radial-gradient(ellipse {rx}% {ry}% at {cx}% {cy}%")
+                }
                 _ => "radial-gradient(circle".to_owned(),
             };
             css += &format!("background: {kind}");
@@ -926,7 +1005,10 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
                     ", {}",
                     css_color(color, (s.alpha * i32::from(alpha) + 50) / 100)
                 );
-                if i > 0 && i + 1 < ramp.len() {
+                if let Some((offset, span)) = projection {
+                    let position = percent((f32::from(pct) / 100. - offset) / span);
+                    css += &format!(" {position}%");
+                } else if i > 0 && i + 1 < ramp.len() {
                     css += &format!(" {pct}%");
                 }
             }
@@ -943,7 +1025,7 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
         css += &format!(
             "stroke: {};\nstroke-width: {}px;\nstroke-linecap: {};\nstroke-linejoin: {};\n",
             css_color(s.stroke_color, s.stroke_alpha),
-            s.weight,
+            s.stroke_width(),
             ["butt", "round", "square"][s.cap],
             ["round", "miter", "bevel"][s.stroke_join]
         );
@@ -963,7 +1045,7 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
                 "border-bottom",
                 "border-left"
             ][s.stroke_side],
-            s.weight,
+            s.stroke_width(),
             css_color(s.stroke_color, s.stroke_alpha)
         );
     }
@@ -1021,15 +1103,32 @@ fn layer_css(l: &Layer, parent: Option<&Layer>, x: f64, y: f64) -> String {
         );
         css += &format!(
             "line-height: {}px;\nfont-size: {}px;\nfont-weight: {};\n",
-            l.leading(),
-            l.font_size,
+            l.leading_px(),
+            l.font_px(),
             l.weight()
         );
         css += &format!(
             "font-family: '{}';\nletter-spacing: {}px;\n",
-            l.family(),
-            l.style.tracking
+            l.font_name().replace('\\', "\\\\").replace('\'', "\\'"),
+            l.text_px(document::TextMetric::Tracking)
         );
+        let t = &l.style.typography;
+        if l.text_px(document::TextMetric::Indent) > 0. {
+            css += &format!(
+                "text-indent: {}px;\n",
+                l.text_px(document::TextMetric::Indent)
+            )
+        }
+        if t.no_kerning {
+            css += "font-kerning: none;\n"
+        }
+        if t.small_caps {
+            css += "font-variant: small-caps;\n"
+        }
+        let axes = fonts::variations_css(l);
+        if !axes.is_empty() {
+            css += &format!("font-variation-settings: {axes};\n")
+        }
     }
     css
 }
@@ -1201,5 +1300,24 @@ mod dev_tests {
         let css = describe(&l, None).css;
         assert!(css.contains("linear-gradient(135deg"));
         assert!(css.contains("#FF001180 10%, #AABBCC80 85%"));
+        l.style.gradient_space = Some(document::GradientSpace {
+            matrix: [2., 0., -0.5, 0., 1., 0.],
+            initial_angle: 45,
+        });
+        let css = describe(&l, None).css;
+        assert!(
+            css.contains("linear-gradient(90deg") && css.contains(" 25%,") && css.contains(" 75%)")
+        );
+        l.style.gradient = 2;
+        l.style.gradient_angle = 0;
+        l.style.gradient_space = Some(document::GradientSpace {
+            matrix: [0.6329114, 0., 0.29113925, 0., 0.6329114, 0.34810126],
+            initial_angle: 0,
+        });
+        assert!(
+            describe(&l, None)
+                .css
+                .contains("radial-gradient(ellipse 79% 79% at 33% 24%")
+        );
     }
 }

@@ -45,19 +45,27 @@ fn rem_css(css: &str) -> String {
     output
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InspectTab {
+    Properties,
+    Plugins,
+    Checks,
+}
 #[derive(Clone, Copy)]
 pub(crate) struct InspectState {
-    pub(crate) plugins: Signal<bool>,
+    pub(crate) tab: Signal<InspectTab>,
+    pub(crate) check_count: Signal<usize>,
+    pub(crate) markers: Signal<Vec<u8>>,
     pub(crate) focus: Signal<Option<usize>>,
     pub(crate) running: Signal<Option<u64>>,
     pub(crate) preview_revision: Signal<u64>,
-    pub(crate) preview_shader: Signal<Option<ui::shader::Shader>>,
     pub(crate) spec_tool: Signal<bool>,
     code: Signal<bool>,
     pub(super) format: Signal<Format>,
     expanded: Signal<bool>,
     images: Signal<bool>,
     recommended: Signal<bool>,
+    code_target: Signal<usize>,
     info: Signal<bool>,
     compare: Signal<bool>,
     events: Signal<bool>,
@@ -66,17 +74,19 @@ pub(crate) struct InspectState {
 impl InspectState {
     pub(crate) fn new() -> Self {
         Self {
-            plugins: signal(false),
+            tab: signal(InspectTab::Properties),
+            check_count: signal(0),
+            markers: signal(Vec::new()),
             focus: signal(None),
             spec_tool: signal(false),
             running: signal(None),
             preview_revision: signal(0),
-            preview_shader: signal(None),
             code: signal(true),
             format: signal(Format::Css),
             expanded: signal(true),
             images: signal(false),
             recommended: signal(false),
+            code_target: signal(0),
             info: signal(true),
             compare: signal(false),
             events: signal(true),
@@ -85,26 +95,13 @@ impl InspectState {
     }
 }
 fn disclosure(title: &'static str, open: Signal<bool>) -> View {
-    row()
+    let (header, caret) = trailing_fold(open.get());
+    header
+        .mr(px(-8.))
         .test_id(&format!("inspect-{title}"))
-        .h(px(28.))
-        .ml(px(-14.))
-        .rounded(px(4.))
-        .hover(|s| s.bg(rgb(tone(GRAY))))
-        .gap(px(2.))
-        .on_press(move || open.update(|v| *v = !*v))
-        .child(dynamic(move || {
-            icon(
-                if open.get() {
-                    glyph!("chevron-down")
-                } else {
-                    glyph!("chevron-right")
-                },
-                12.,
-                MUTED,
-            )
-        }))
-        .child(bold(title))
+        .on_press(move || open.update(|value| *value = !*value))
+        .child(bold(title).number_of_lines(1).flex_1())
+        .child(caret.test_id(&format!("inspect-caret-{title}")))
 }
 fn section(key: &str) -> &'static str {
     match key {
@@ -334,6 +331,100 @@ pub(crate) fn copy_colors(ed: Editor, i: usize) {
     }
 }
 
+fn contrast_grade(ratio: f64, large: bool) -> &'static str {
+    let (aa, aaa) = if large { (3., 4.5) } else { (4.5, 7.) };
+    if ratio >= aaa {
+        "AAA"
+    } else if ratio >= aa {
+        "AA"
+    } else {
+        "Below AA"
+    }
+}
+
+// Compare the two source fills only. Never infer a background from stacking order.
+pub(super) fn contrast(ed: Editor) -> Option<View> {
+    let first = ed.selected.get()?;
+    let second = ed.others.with(|ids| match ids.as_slice() {
+        [id] => Some(*id),
+        _ => None,
+    })?;
+    use micron_document::checks::solid;
+    let pair = ed
+        .layers
+        .with(|ls| Some((solid(ls.get(first)?)?, solid(ls.get(second)?)?)));
+    let panel = view()
+        .px(px(16.))
+        .gap(px(8.))
+        .test_id("Fill contrast")
+        .child(divider());
+    let Some((a, b)) = pair else {
+        return Some(
+            panel
+                .child(bold("Fill contrast"))
+                .child(label("Choose two opaque solid fills").text_color(rgb(tone(MUTED)))),
+        );
+    };
+    let ratio = micron_document::checks::contrast_ratio(a, b);
+    Some(
+        panel
+            .child(
+                row().child(bold("Fill contrast")).child(spacer()).child(
+                    text(format!("{ratio:.2}:1"))
+                        .text_size(px(12.))
+                        .text_color(rgb(tone(INK))),
+                ),
+            )
+            .child(row().gap(px(12.)).children([a, b].into_iter().map(|color| {
+                row()
+                    .gap(px(5.))
+                    .child(
+                        view()
+                            .w(px(12.))
+                            .h(px(12.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(tone(LINE)))
+                            .bg(rgb(color)),
+                    )
+                    .child(
+                        text(format!("#{color:06X}"))
+                            .text_size(px(11.))
+                            .text_color(rgb(tone(INK))),
+                    )
+            })))
+            .children(
+                [("Normal text", false), ("Large text", true)]
+                    .into_iter()
+                    .map(move |(title, large)| {
+                        let grade = contrast_grade(ratio, large);
+                        row()
+                            .child(label(title).text_color(rgb(tone(MUTED))))
+                            .child(spacer())
+                            .child(label(grade))
+                    }),
+            ),
+    )
+}
+
+#[test]
+fn contrast_grades_use_unrounded_ratios() {
+    assert_eq!(micron_document::checks::contrast_ratio(0, 0xffffff), 21.);
+    assert_eq!(
+        micron_document::checks::contrast_ratio(0x333333, 0x333333),
+        1.
+    );
+    assert_eq!(
+        contrast_grade(
+            micron_document::checks::contrast_ratio(0x777777, 0xffffff),
+            false
+        ),
+        "Below AA"
+    );
+    assert_eq!(contrast_grade(4.5, true), "AAA");
+    assert_eq!(contrast_grade(4.5, false), "AA");
+}
+
 fn colors(ed: Editor, l: &Layer) -> View {
     let swatches = swatches(l);
     if swatches.is_empty() {
@@ -393,16 +484,16 @@ pub(super) fn properties(ed: Editor, i: usize, spec: &Handoff) -> View {
     }
     let layer = ed.get(i);
     let mut status = None;
-    if !layer.ready_for_dev {
+    if layer.status_id.is_none() {
         ed.ancestors_match(i, |_, p| {
-            if p.ready_for_dev && delivery::eligible(p) {
-                status = Some(delivery::status(p));
+            if p.status_id.is_some() && delivery::eligible(p) {
+                status = delivery::status(ed, p);
             }
             status.is_some()
         });
     }
     if let Some(status) = status {
-        panel = panel.child(bold(status).text_color(rgb(delivery::green())));
+        panel = panel.child(delivery::badge(&status));
     }
     panel = panel.child(if layer.kind == 4 {
         center()
@@ -459,30 +550,18 @@ pub(super) fn properties(ed: Editor, i: usize, spec: &Handoff) -> View {
     panel = panel
         .child(
             row()
-                .child(
-                    row()
-                        .rounded(px(5.))
-                        .bg(rgb(tone(GRAY)))
-                        .p(px(1.))
-                        .children([("List", false), ("Code", true)].map(move |(name, on)| {
-                            button()
-                                .h(px(24.))
-                                .px(px(7.))
-                                .test_id(&format!("inspect-{name}"))
-                                .when(code == on, |v| v.bg(rgb(tone(PAPER))).shadow_xs())
-                                .on_press(move || state.code.set(on))
-                                .child(label(name).text_color(rgb(tone(if code == on {
-                                    INK
-                                } else {
-                                    MUTED
-                                }))))
-                        })),
-                )
+                .child(inspector_switch(
+                    state.code,
+                    [("List", "List"), ("Code", "Code")],
+                    "inspect-",
+                    false,
+                ))
                 .child(spacer())
                 .when(code, |v| {
                     v.child(
                         outline()
                             .test_id("Inspect format")
+                            .min_w(px(56.))
                             .tooltip(tip("Code format"))
                             .gap(px(4.))
                             .px(px(6.))
@@ -499,6 +578,8 @@ pub(super) fn properties(ed: Editor, i: usize, spec: &Handoff) -> View {
                     button()
                         .px(px(4.))
                         .h(px(24.))
+                        .rounded(px(5.))
+                        .hover(|s| s.bg(rgb(tone(GRAY))))
                         .test_id(if json { "Copy JSON" } else { "Copy CSS" })
                         .tooltip(tip(if json { "Copy JSON" } else { "Copy CSS" }))
                         .on_press(move || {
@@ -656,7 +737,7 @@ pub(super) fn box_model(l: &Layer) -> BoxModel {
         }
     });
     let padding = if l.style.container {
-        l.style.insets.unwrap_or([l.style.padding; 4])
+        l.style.padding_edges()
     } else {
         [0; 4]
     };

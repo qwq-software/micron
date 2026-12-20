@@ -1,12 +1,7 @@
 //! Marquee selection uses world geometry, not the unrotated inspector fields.
 //! Paint order visits parents first; selected or inaccessible branches stop here.
 use super::*;
-use i_overlay::{
-    core::{fill_rule::FillRule, overlay_rule::OverlayRule},
-    float::single::SingleFloatOverlay,
-};
-
-type Rings = Vec<Vec<[f64; 2]>>;
+use micron_vector::boolean::{Rings, clip_selection};
 #[derive(Clone, Copy)]
 struct Rect {
     left: f64,
@@ -72,15 +67,11 @@ fn intersects(ls: &[Layer], i: usize, area: Rect, ignore_clips: bool) -> bool {
             continue;
         }
         let region = outline.take().unwrap_or_else(|| area.path());
-        let result = region.overlay(
-            &boolean::selection_outline(l),
-            OverlayRule::Intersect,
-            FillRule::EvenOdd,
-        );
+        let result = clip_selection(&region, l);
         if result.is_empty() {
             return false;
         }
-        outline = Some(result.into_iter().flatten().collect());
+        outline = Some(result);
     }
     true
 }

@@ -1,7 +1,8 @@
 use super::*;
 
 fn set_weight(l: &mut Layer, n: i32) {
-    l.style.weight = n.clamp(1, 200);
+    l.style.set_stroke_width(n.clamp(1, 200) as f32);
+    let l = &mut **l;
     for paint in l.style.paints.iter_mut().filter(|p| p.kind == 1) {
         paint.width = l.style.weight;
     }

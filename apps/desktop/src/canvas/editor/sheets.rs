@@ -3,6 +3,7 @@
 use crate::*;
 use document::CanvasSheet;
 use micron_export::sheets::split_spec;
+use micron_html::code::CodeFile;
 
 pub(super) fn create(ed: Editor, code: bool, x: f32, y: f32, bounds: Option<commands::Bounds>) {
     insert(
@@ -21,39 +22,27 @@ pub(super) fn create(ed: Editor, code: bool, x: f32, y: f32, bounds: Option<comm
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
     Html,
-    Wgsl,
     Markdown,
 }
 impl Format {
     fn wrap(self, source: String) -> CanvasSheet {
         match self {
             Self::Html => CanvasSheet::Code(source),
-            Self::Wgsl => CanvasSheet::Wgsl(source),
             Self::Markdown => CanvasSheet::Spec(source),
         }
     }
     fn open_label(self) -> &'static str {
         match self {
-            Self::Html => "Open HTML…",
-            Self::Wgsl => "Open WGSL…",
+            Self::Html => "Open code…",
             Self::Markdown => "Markdown file",
         }
     }
 }
 
-const EXAMPLE: &str = r#"fn shade(uv: vec2f) -> vec4f {
-    let size = max(nsh.size, vec2f(1.0));
-    let p = (uv - 0.5) * size / min(size.x, size.y);
-    let radius = 0.26 + 0.035 * sin(nsh.time * 1.5);
-    let pixel = 1.0 / (min(size.x, size.y) * nsh.scale);
-    let mask = 1.0 - smoothstep(radius - pixel, radius + pixel, length(p));
-    let color = mix(vec3f(0.09, 0.55, 1.0), vec3f(0.55, 0.33, 1.0), uv.y);
-    return vec4f(mix(vec3f(0.97, 0.98, 1.0), color, mask), 1.0);
-}"#;
-
 pub(crate) fn open_code(ed: Editor, format: Format) {
     let destination = (ed.archive_id.get(), ed.page.get());
-    import(ed, format, move |source| {
+    import(ed, format, move |file, source| {
+        let source = file.write("", &source);
         if destination == (ed.archive_id.get(), ed.page.get()) && ed.tool.get() == toolbar::CODE {
             let (x, y) = ed.camera.get();
             let (w, h) = CODE_SIZE;
@@ -91,7 +80,7 @@ fn save(ed: Editor, i: usize, id: u64, next: CanvasSheet) {
     if l.archive_id != id || l.locked || ed.ancestors_match(i, |_, p| p.locked) {
         return;
     }
-    if let Some(sheet) = l.style.sheet
+    if let Some(sheet) = l.style.sheet.clone()
         && sheet.code() == next.code()
         && sheet != next
     {
@@ -100,11 +89,10 @@ fn save(ed: Editor, i: usize, id: u64, next: CanvasSheet) {
     }
 }
 
-fn import(ed: Editor, format: Format, apply: impl Fn(String) + 'static) {
+fn import(ed: Editor, format: Format, apply: impl Fn(CodeFile, String) + 'static) {
     use ui::file_dialog::{FileFilter, OpenDialog};
     let filter = match format {
-        Format::Html => FileFilter::new("HTML", ["html", "htm"]),
-        Format::Wgsl => FileFilter::new("WGSL", ["wgsl"]),
+        Format::Html => FileFilter::new("HTML / CSS / JS", ["html", "htm", "css", "js"]),
         Format::Markdown => FileFilter::new("Markdown", ["md", "markdown"]),
     };
     ed.spawn(async move {
@@ -116,7 +104,18 @@ fn import(ed: Editor, format: Format, apply: impl Fn(String) + 'static) {
         let mut s = String::new();
         const LIMIT: u64 = 2 * 1024 * 1024;
         match std::fs::File::open(path).and_then(|f| f.take(LIMIT + 1).read_to_string(&mut s)) {
-            Ok(n) if n <= LIMIT as usize => apply(s.trim_start_matches('\u{feff}').to_owned()),
+            Ok(n) if n <= LIMIT as usize => {
+                let file = if format == Format::Html {
+                    CodeFile::from_extension(
+                        path.extension()
+                            .and_then(|ext| ext.to_str())
+                            .unwrap_or_default(),
+                    )
+                } else {
+                    CodeFile::Html
+                };
+                apply(file, s.trim_start_matches('\u{feff}').to_owned())
+            }
             _ => ed.notify("Cannot read document"),
         }
     });
@@ -133,6 +132,28 @@ fn action(name: &'static str, src: &'static str, f: impl Fn() + 'static) -> View
         .child(icon(src, 13., BLUE))
 }
 
+fn open_editor(ed: Editor, i: usize) {
+    ed.editing.set(None);
+    ed.select(vec![i]);
+    ed.popup.set("Sheet editor");
+}
+
+fn run_or_edit(ed: Editor, i: usize, id: u64) {
+    let Some(empty) = ed.layers.with_untracked(|ls| {
+        let layer = ls.get(i)?;
+        let sheet = layer.style.sheet.as_ref()?;
+        (layer.archive_id == id && sheet.code()).then(|| sheet.source().trim().is_empty())
+    }) else {
+        return;
+    };
+    if empty {
+        open_editor(ed, i);
+    } else {
+        ed.select(vec![i]);
+        ed.ui.inspect.running.set(Some(id));
+    }
+}
+
 pub(super) fn header(ed: Editor, i: usize) -> View {
     let Some((code, id)) = ed.layers.with(|ls| {
         let layer = ls.get(i)?;
@@ -141,11 +162,7 @@ pub(super) fn header(ed: Editor, i: usize) -> View {
         return view();
     };
     let running = ed.ui.inspect.running;
-    let open = move || {
-        ed.editing.set(None);
-        ed.select(vec![i]);
-        ed.popup.set("Sheet editor")
-    };
+    let open = move || open_editor(ed, i);
     // Only the gutter and title move the sheet. Keep body edits and header
     // actions independent, and let the selection handles take resize drags.
     let drag = std::rc::Rc::new(gestures::move_layer(ed, i));
@@ -185,11 +202,13 @@ pub(super) fn header(ed: Editor, i: usize) -> View {
         .child(
             row()
                 .absolute()
-                .left(px(-8.))
-                .right(px(-8.))
+                .test_id(&format!("sheet-header-{i}"))
+                .left(px(0.))
+                .right(px(0.))
                 .top(px(-28.))
                 .h(px(28.))
-                .rounded(px(8.))
+                .rounded_tl(px(6.))
+                .rounded_tr(px(6.))
                 .pr(px(8.))
                 .bg(rgb(tone(0xf9f9f9)))
                 .overflow_hidden()
@@ -249,34 +268,10 @@ pub(super) fn header(ed: Editor, i: usize) -> View {
                                 running.set(None)
                             })
                         } else {
-                            action("Run", glyph!("player-play"), move || {
-                                if ed
-                                    .get(i)
-                                    .style
-                                    .sheet
-                                    .is_some_and(|s| !s.source().trim().is_empty())
-                                {
-                                    ed.select(vec![i]);
-                                    running.set(Some(id))
-                                } else {
-                                    open()
-                                }
-                            })
+                            action("Run", glyph!("player-play"), move || run_or_edit(ed, i, id))
                         }
                     }))
                 }),
-        )
-        .child(
-            view()
-                .absolute()
-                .top(px(-28.))
-                .bottom(px(-8.))
-                .left(px(-8.))
-                .right(px(-8.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(tone(LINE)))
-                .pointer_events(PointerEvents::None),
         )
 }
 
@@ -296,32 +291,44 @@ pub(super) fn body(ed: Editor, i: usize, sheet: &CanvasSheet) -> View {
             && ed.selected.get() == Some(i)
             && !ed.preview.get()
         {
-            return preview(
-                ed,
-                sheet.source(),
-                matches!(sheet, CanvasSheet::Wgsl(_)),
-                ed.ui.inspect.preview_revision.get(),
-            );
+            return preview(sheet.source(), ed.ui.inspect.preview_revision.get());
         }
-        let (w, h) = (width, height);
-        let pitch = (10.5 / ed.zoom_factor()).max(1.);
-        let grid = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs><pattern id="grid" width="{pitch}" height="{pitch}" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="{}" fill="#c7ddff"/></pattern></defs><rect width="100%" height="100%" fill="url(#grid)"/></svg>"##,
-            pitch / 14.
-        );
-        return view()
+        // Keep the idle sheet useful without running untrusted source on load.
+        let zoom = ed.paint_zoom.get();
+        let empty = sheet.source().trim().is_empty();
+        return center()
             .test_id("Code canvas")
             .w_full()
             .h_full()
             .bg(rgb(0xf8faff))
-            .child(
-                svg(ImageSrc::svg_markup(&grid))
-                    .w_full()
-                    .h_full()
-                    .pointer_events(PointerEvents::None),
+            .when(
+                !ed.preview.get() && width as f32 * zoom >= 156. && height as f32 * zoom >= 48.,
+                |v| {
+                    v.child(
+                        button()
+                            .test_id("Code sheet action")
+                            .flex_row()
+                            .p(px(8.))
+                            .on_press(move || run_or_edit(ed, i, id))
+                            .gap(px(6.))
+                            .child(icon(
+                                if empty {
+                                    glyph!("braces")
+                                } else {
+                                    glyph!("player-play")
+                                },
+                                15.,
+                                0x526783,
+                            ))
+                            .child(
+                                label(if empty { "Open code editor" } else { "Run" })
+                                    .text_color(rgb(0x526783)),
+                            ),
+                    )
+                },
             );
     }
-    let zoom = ed.zoom_factor();
+    let zoom = ed.paint_zoom.get();
     let z = zoom * (width as f32 / 380.).min(1.);
     let source = sheet.source();
     let (title, content) = split_spec(source);
@@ -372,7 +379,7 @@ pub(super) fn body(ed: Editor, i: usize, sheet: &CanvasSheet) -> View {
                         .child(icon(glyph!("file"), 13. * z, 0xbcbcbc))
                         .on_press(move || {
                             let project = ed.archive_id.get();
-                            import(ed, Format::Markdown, move |s| {
+                            import(ed, Format::Markdown, move |_, s| {
                                 if project == ed.archive_id.get() {
                                     save(ed, i, id, CanvasSheet::Spec(s))
                                 }
@@ -450,6 +457,7 @@ pub(super) fn inline(ed: Editor, i: usize) -> View {
     let value = l
         .style
         .sheet
+        .clone()
         .map(|s| s.source().to_owned())
         .unwrap_or_default();
     let started = std::cell::Cell::new(false);
@@ -563,14 +571,11 @@ mod tests {
         let page = preview_html(r#""></iframe><script>alert(1)</script>&"#, 0);
         assert_eq!(page.matches("</iframe>").count(), 1);
         assert!(!page.contains("<script>"));
-        assert!(page.contains(r#"sandbox="""#));
-        assert!(page.contains("script-src 'none'"));
-        assert!(!page.contains("allow-scripts"));
-    }
-    #[test]
-    fn wgsl_template_is_valid_and_html_is_not_wgsl() {
-        assert!(ui::shader::Shader::compile(EXAMPLE).is_ok());
-        assert!(ui::shader::Shader::compile("<script>").is_err());
+        assert!(page.contains(r#"sandbox="allow-scripts" srcdoc=""#));
+        assert!(page.contains("script-src 'unsafe-inline'"));
+        assert!(page.contains("connect-src 'none'"));
+        assert!(!page.contains("allow-same-origin"));
+        assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     }
     #[test]
     fn spec_heading_is_optional() {

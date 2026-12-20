@@ -162,7 +162,11 @@ pub(crate) fn overlay(ed: Editor, i: usize) -> AnyElement {
         let marker = |x: f32, y: f32| anchor(|| false).absolute().left(px(x - 4.)).top(px(y - 4.));
         if let Some(paths) = &l.style.contours {
             for ring in paths {
-                for (j, &[x, y]) in ring.iter().chain(ring.first()).enumerate() {
+                for (j, &[x, y]) in ring
+                    .iter()
+                    .chain(ring.first().filter(|_| l.contour_closed(ring)))
+                    .enumerate()
+                {
                     let (u, v) = screen(&l, (x as f32, y as f32), z);
                     pen = if j == 0 {
                         pen.move_to(u + dx, v + dy)
@@ -317,6 +321,22 @@ pub(crate) fn bar(ed: Editor) -> View {
                 .shadow_xs(),
         );
     bar = bar.child(field.child(slider));
+    if simple {
+        bar = bar.child(
+            text(move || {
+                let Some((i, Operation::Simplify(n))) = ed.path_preview.get() else {
+                    return String::new();
+                };
+                let l = ed.get(i);
+                format!(
+                    "ε {:.2} px",
+                    micron_vector::tolerance(l.exact(2), l.exact(3), n)
+                )
+            })
+            .text_size(px(11.))
+            .text_color(rgb(tone(MUTED))),
+        );
+    }
     if !simple {
         let mut joins = row().bg(rgb(tone(GRAY))).rounded(px(5.));
         for round in [false, true] {

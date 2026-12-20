@@ -1,3 +1,4 @@
+use crate::boolean::Rings;
 use crate::{Layer, Operation, Point, geometry, operations, screen};
 #[cfg(test)]
 use crate::{erased, moved};
@@ -9,12 +10,11 @@ use i_overlay::{
         style::{LineJoin, OutlineStyle},
     },
 };
-type Rings = Vec<Vec<[f64; 2]>>;
 const LIMIT: usize = 16384;
 
 // Normalize the entire region at once. A hole is determined by containment,
 // not by the order or winding of the contours supplied by an importer.
-fn normalize(rings: &Rings) -> Vec<Rings> {
+pub(super) fn normalize(rings: &Rings) -> Vec<Rings> {
     rings.overlay(&Rings::new(), OverlayRule::Subject, FillRule::EvenOdd)
 }
 
@@ -23,7 +23,8 @@ pub(super) fn apply(
     op: Operation,
     mut rings: Rings,
 ) -> Result<Layer, &'static str> {
-    if source.kind != 3
+    if !source.closed_outline()
+        || source.kind != 3
         || !source.style.regions.is_empty()
         || !source.style.face_fills.is_empty()
         || rings.is_empty()
@@ -81,9 +82,7 @@ pub(super) fn apply(
                             hi[i] = hi[i].max(p[i]);
                         }
                     }
-                    let tol = (hi[0] - lo[0]).hypot(hi[1] - lo[1])
-                        * 0.05
-                        * (1. - detail as f64 / 100.).powi(2)
+                    let tol = operations::tolerance(hi[0] - lo[0], hi[1] - lo[1], detail)
                         / 2f64.powi(retry);
                     let indices = operations::simplify_indices(
                         path.len(),
@@ -129,7 +128,8 @@ pub(super) fn apply(
             .into_iter()
             .map(|[x, y]| ((x / w) as f32, (y / h) as f32))
             .collect();
-        layer.points.push(layer.points[0]);
+        let first = layer.points[0];
+        layer.points.push(first);
         geometry::rebox(&mut layer).ok_or("Invalid path bounds")?;
     } else {
         rebox(source, &mut layer, contours)?;
@@ -172,6 +172,7 @@ fn compound_hole_and_islands() {
                 .unwrap()
                 .style
                 .contours
+                .as_ref()
                 .unwrap()
                 .len(),
             3
@@ -199,6 +200,7 @@ fn compound_hole_and_islands() {
             .unwrap()
             .style
             .contours
+            .as_ref()
             .unwrap()
             .len(),
         2
@@ -252,6 +254,17 @@ fn open_ring(r: &[[f64; 2]]) -> &[[f64; 2]] {
         r
     }
 }
+pub fn contour_nodes(l: &Layer, node: usize) -> Option<std::ops::Range<usize>> {
+    let mut start = 0;
+    for ring in l.style.contours.as_ref()? {
+        let end = start + open_ring(ring).len();
+        if node < end {
+            return Some(start..end);
+        }
+        start = end;
+    }
+    None
+}
 pub fn multiple(l: &Layer) -> bool {
     l.kind == 3 && l.style.contours.as_ref().is_some_and(|r| r.len() > 1)
 }
@@ -260,7 +273,11 @@ pub fn nodes(l: &Layer) -> Option<Vec<Point>> {
         return crate::editable_points(l);
     }
     let rings = l.style.contours.as_ref()?;
-    if l.style.bitmap.is_some() || rings.iter().any(|r| open_ring(r).len() < 3) {
+    if l.style.bitmap.is_some()
+        || rings
+            .iter()
+            .any(|r| open_ring(r).len() < if l.contour_closed(r) { 3 } else { 2 })
+    {
         return None;
     }
     Some(
@@ -308,8 +325,12 @@ fn transform_nodes(source: &Layer, delta: impl Fn(usize) -> Option<Point>) -> Op
         if out.is_empty() {
             continue;
         }
-        if out.len() < 3 {
+        let closed = source.contour_closed(ring);
+        if out.len() < if closed { 3 } else { 2 } {
             return None;
+        }
+        if source.style.explicit_contours && closed {
+            out.push(out[0]);
         }
         rings.push(out);
     }
@@ -349,6 +370,7 @@ fn compound_node_edits_preserve_sibling_and_winding() {
             .unwrap()
             .style
             .contours
+            .as_ref()
             .unwrap()
             .len(),
         1

@@ -1,7 +1,7 @@
 //! Per-import resource policy. Imports ignore process proxies and editor credentials. Address checks apply to the actual connector input,
 //! including every redirect, not a separate preflight DNS lookup.
 use super::vector::{Artwork, Vector};
-use super::{Bitmap, Images, LARGE, Node, Result};
+use super::{Bitmap, INVALID, Images, LARGE, Node, Result};
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
@@ -437,42 +437,40 @@ fn svg_tree(bytes: &[u8], fonts: Option<super::SvgFonts>) -> Option<resvg::usvg:
     }
     Some(tree)
 }
-pub(super) fn decode(bytes: &[u8], fonts: Option<super::SvgFonts>) -> Option<Bitmap> {
+pub(super) fn decode(
+    bytes: &[u8],
+    fonts: Option<super::SvgFonts>,
+    budget: micron_document::bitmaps::PixelBudget,
+) -> Result<Bitmap> {
     use resvg::tiny_skia;
-    let png = match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg) => return Bitmap::load(bytes).ok(),
-        Ok(image::ImageFormat::WebP | image::ImageFormat::Gif) => {
-            let reader = || {
-                image::ImageReader::new(std::io::Cursor::new(bytes))
-                    .with_guessed_format()
-                    .ok()
-            };
-            let (w, h) = reader()?.into_dimensions().ok()?;
-            if u64::from(w) * u64::from(h) > 16_777_216 {
-                return None;
-            }
-            let mut png = std::io::Cursor::new(Vec::new());
-            reader()?
-                .decode()
-                .ok()?
-                .write_to(&mut png, image::ImageFormat::Png)
-                .ok()?;
-            png.into_inner()
-        }
-        _ => {
-            let tree = svg_tree(bytes, fonts)?;
-            let size = tree.size().to_int_size();
-            let mut pix = tiny_skia::Pixmap::new(size.width(), size.height())?;
-            resvg::render(&tree, tiny_skia::Transform::identity(), &mut pix.as_mut());
-            pix.encode_png().ok()?
-        }
-    };
-    Bitmap::load(&png).ok()
+    if let Some(decoded) = budget.try_raster(bytes) {
+        return decoded.map_err(|e| if e == LARGE { LARGE } else { INVALID });
+    }
+    let tree = svg_tree(bytes, fonts).ok_or(INVALID)?;
+    let size = tree.size().to_int_size();
+    budget.check(size.width(), size.height())?;
+    let mut pix = tiny_skia::Pixmap::new(size.width(), size.height()).ok_or(INVALID)?;
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut pix.as_mut());
+    let rgba = image::RgbaImage::from_raw(size.width(), size.height(), pix.take_demultiplied())
+        .ok_or(INVALID)?;
+    budget.png(rgba).map_err(|_| INVALID)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn webp_poster_round_trips_without_changing_alpha() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let rgba = image::RgbaImage::from_pixel(2, 1, image::Rgba([12, 34, 56, 128]));
+        rgba.write_to(&mut bytes, image::ImageFormat::WebP).unwrap();
+        let bitmap = Images::default().decode(bytes.get_ref()).unwrap();
+        assert!(bitmap.uri.starts_with("data:image/png;base64,"));
+        assert_eq!(bitmap.pixels.as_ref(), rgba.as_raw().as_slice());
+        let restored = Bitmap::try_from(bitmap.uri.to_string()).unwrap();
+        assert_eq!(restored.pixels, bitmap.pixels);
+    }
+
     #[test]
     fn public_destinations_only() {
         for addr in [

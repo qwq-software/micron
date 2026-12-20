@@ -1,7 +1,13 @@
 use super::*;
 
 pub const ROW_HEIGHT: f32 = 32.;
-pub const INDENT: f32 = 24.;
+// Preserve the first level's frame gutter, then compress deeper branches.
+fn step(depth: usize) -> f32 {
+    if depth <= 1 { 24. } else { 16. }
+}
+pub fn indent(depth: usize) -> f32 {
+    (1..=depth.min(5)).map(step).sum()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct DropTarget {
@@ -191,33 +197,32 @@ fn hit(ed: Editor, rows: &[usize], i: usize, dx: f32, dy: f32, offset: f32) -> O
         -1
     };
     // Moving left across indentation guides promotes the branch after its ancestor.
-    let levels = if pos == rows.len() {
-        rows.len()
-    } else if side == 0 && j != i {
-        0
-    } else {
-        ((-dx + 4.) / INDENT) as usize
-    };
     let parent_of = |k: usize| {
         ed.hierarchy
             .with(|tree| tree.get(k).and_then(|node| node.1))
     };
-    for _ in 0..levels {
-        let Some(parent) = parent_of(j) else {
-            break;
-        };
-        j = parent;
-        side = 1;
-    }
-    let ids = roots(ed, i);
-    if !allowed(ed, &ids, j, side) {
-        return None;
-    }
     let mut depth = 0;
     let mut cursor = parent_of(j);
     while let Some(k) = cursor {
         depth += 1;
         cursor = parent_of(k);
+    }
+    let mut travel = if pos == rows.len() {
+        f32::INFINITY
+    } else if side == 0 && j != i {
+        0.
+    } else {
+        -dx + 4.
+    };
+    while depth > 0 && travel >= step(depth) {
+        travel -= step(depth);
+        j = parent_of(j)?;
+        side = 1;
+        depth -= 1;
+    }
+    let ids = roots(ed, i);
+    if !allowed(ed, &ids, j, side) {
+        return None;
     }
     // The line below an expanded frame belongs below its last visible descendant.
     let mut marker = j;
@@ -234,7 +239,7 @@ fn hit(ed: Editor, rows: &[usize], i: usize, dx: f32, dy: f32, offset: f32) -> O
         anchor: j,
         marker,
         side,
-        indent: depth.min(5) as f32 * INDENT,
+        indent: indent(depth),
     })
 }
 

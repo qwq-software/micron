@@ -1,7 +1,9 @@
 //! Selection properties, paint controls and export panel.
 use crate::*;
+mod checks;
 mod page;
 mod plugins;
+use menu::InspectTab;
 pub(crate) use page::mode_menu;
 use page::page;
 mod delivery;
@@ -9,6 +11,84 @@ pub(crate) use delivery::{export, export_options};
 
 pub(crate) mod paint;
 pub(crate) mod properties;
+
+// Keep the test IDs stable across modes. Inspect and Audit are distinct in Dev Mode.
+fn inspector_tabs(ed: Editor, prototype: Signal<bool>, dev: bool) -> View {
+    let tab = ed.ui.inspect.tab;
+    let entries = if dev {
+        [
+            ("Inspect", "Inspect properties", InspectTab::Properties),
+            ("Plugins", "Inspect plugins", InspectTab::Plugins),
+            ("Audit", "Design checks", InspectTab::Checks),
+        ]
+    } else {
+        [
+            ("Design", "Design", InspectTab::Properties),
+            ("Prototype", "Prototype", InspectTab::Properties),
+            ("Checks", "Design checks", InspectTab::Checks),
+        ]
+    };
+    row()
+        .gap(px(4.))
+        .children(
+            entries
+                .into_iter()
+                .enumerate()
+                .map(move |(i, (title, id, target))| {
+                    let is_proto = !dev && i == 1;
+                    let active = move || {
+                        if dev {
+                            tab.get() == target
+                        } else if prototype.get() {
+                            is_proto
+                        } else {
+                            !is_proto && tab.get() == target
+                        }
+                    };
+                    button()
+                        .test_id(id)
+                        .tooltip(tip(if target == InspectTab::Checks {
+                            "Design checks"
+                        } else {
+                            title
+                        }))
+                        .h(px(24.))
+                        .px(move || px(if ed.right_width() < 268. { 4. } else { 7. }))
+                        .bg(move || rgb(tone(if active() { GRAY } else { PAPER })))
+                        .on_press(move || {
+                            let close = !dev && target == InspectTab::Checks && active();
+                            batch(|| {
+                                if !dev {
+                                    prototype.set(is_proto)
+                                }
+                                tab.set(if close {
+                                    InspectTab::Properties
+                                } else {
+                                    target
+                                });
+                            });
+                        })
+                        .child(dynamic(move || {
+                            let tab_label = if active() {
+                                bold(title)
+                            } else {
+                                label(title).text_color(rgb(tone(MUTED)))
+                            };
+                            if target == InspectTab::Checks && active() && ed.right_width() >= 268.
+                            {
+                                let n = ed.ui.inspect.check_count.get();
+                                if n > 0 {
+                                    return text(format!("{} {n}", tr(title)))
+                                        .text_size(px(11.))
+                                        .text_color(rgb(tone(INK)))
+                                        .number_of_lines(1);
+                                }
+                            }
+                            tab_label.number_of_lines(1)
+                        }))
+                }),
+        )
+}
 
 fn header(prototype: Signal<bool>, ed: Editor) -> View {
     view()
@@ -94,39 +174,7 @@ fn header(prototype: Signal<bool>, ed: Editor) -> View {
                             move || ed.tool.get() == 6 || ed.motion.mode.get() != 1,
                             move || {
                                 if ed.motion.mode.get() == 3 && ed.tool.get() != 6 {
-                                    let plugins = ed.ui.inspect.plugins;
-                                    return row().gap(px(4.)).children(
-                                        [(false, "Inspect"), (true, "Plugins")].into_iter().map(
-                                            move |(on, name)| {
-                                                let active = move || plugins.get() == on;
-                                                button()
-                                                    .test_id(if on {
-                                                        "Inspect plugins"
-                                                    } else {
-                                                        "Inspect properties"
-                                                    })
-                                                    .tooltip(tip(name))
-                                                    .h(px(24.))
-                                                    .px(px(8.))
-                                                    .rounded(px(5.))
-                                                    .bg(move || {
-                                                        rgb(tone(if active() {
-                                                            GRAY
-                                                        } else {
-                                                            PAPER
-                                                        }))
-                                                    })
-                                                    .on_press(move || plugins.set(on))
-                                                    .child(dynamic(move || {
-                                                        if active() {
-                                                            bold(name)
-                                                        } else {
-                                                            label(name).text_color(rgb(tone(MUTED)))
-                                                        }
-                                                    }))
-                                            },
-                                        ),
-                                    );
+                                    return inspector_tabs(ed, prototype, true);
                                 }
                                 row().px(px(8.)).h(px(24.)).child(dynamic(move || {
                                     if ed.tool.get() == 6 {
@@ -140,36 +188,13 @@ fn header(prototype: Signal<bool>, ed: Editor) -> View {
                                 }))
                             },
                         )
-                        .otherwise(move || {
-                            row().gap(px(4.)).children(
-                                ["Design", "Prototype"].into_iter().enumerate().map(
-                                    move |(index, title)| {
-                                        let active = move || prototype.get() == (index == 1);
-                                        button()
-                                            .test_id(title)
-                                            .rounded(px(5.))
-                                            .h(px(24.))
-                                            .px(px(8.))
-                                            .bg(move || {
-                                                rgb(tone(if active() { GRAY } else { PAPER }))
-                                            })
-                                            .on_press(move || prototype.set(index == 1))
-                                            .child(dynamic(move || {
-                                                if active() {
-                                                    bold(title)
-                                                } else {
-                                                    label(title).text_color(rgb(tone(MUTED)))
-                                                }
-                                            }))
-                                    },
-                                ),
-                            )
-                        }),
+                        .otherwise(move || inspector_tabs(ed, prototype, false)),
                     )
                     .child(spacer())
                     .child(
                         row()
                             .test_id("View zoom")
+                            .flex_shrink_0()
                             .tooltip(tip("Zoom"))
                             .bg(move || {
                                 rgb(tone(if ed.popup.get() == "Zoom" {
@@ -217,7 +242,7 @@ fn section(title: &'static str) -> View {
 
 fn section_row(title: Text) -> View {
     row()
-        .h(px(40.))
+        .h(px(theme::SECTION))
         .pl(px(16.))
         .pr(px(8.))
         .child(title)
@@ -276,9 +301,16 @@ pub(crate) fn panel(ed: Editor) -> View {
                             move || !prototype.get() || ed.motion.mode.get() != 1,
                             move || {
                                 dynamic(move || {
+                                    if ed.motion.mode.get() == 1
+                                        && ed.ui.inspect.tab.get() == InspectTab::Checks
+                                    {
+                                        return checks::panel(ed);
+                                    }
                                     if ed.motion.mode.get() == 3 {
-                                        if ed.ui.inspect.plugins.get() {
-                                            return plugins::panel(ed);
+                                        match ed.ui.inspect.tab.get() {
+                                            InspectTab::Checks => return checks::panel(ed),
+                                            InspectTab::Plugins => return plugins::panel(ed),
+                                            InspectTab::Properties => {}
                                         }
                                         return view()
                                             .child(dynamic(move || menu::inspect(ed)))
@@ -294,11 +326,22 @@ pub(crate) fn panel(ed: Editor) -> View {
                                     }
                                     if let Some(i) = ed.vector.get().or(ed.selected.get()) {
                                         let _ = structure.get();
-                                        properties::properties(ed, i).pb(px(64.))
+                                        view()
+                                            .child(properties::properties(ed, i))
+                                            .child(dynamic(move || {
+                                                menu::delivery::selection(ed, i)
+                                            }))
+                                            .pb(px(64.))
                                     } else {
                                         view()
                                             .child(page(ed))
+                                            .child(
+                                                menu::delivery::manage_button(ed)
+                                                    .px(px(16.))
+                                                    .pb(px(12.)),
+                                            )
                                             .child(divider())
+                                            .child(properties::font_panel::manager(ed))
                                             .child(
                                                 section("Styles").child(
                                                     add_button(
@@ -356,63 +399,6 @@ pub(crate) fn panel(ed: Editor) -> View {
         )
 }
 
-pub(crate) fn annotation(ed: Editor, i: usize) -> View {
-    let draft = signal(ed.get(i).style.annotation);
-    let save = move || {
-        let value = draft.get().trim().to_owned();
-        if ed.selected.get() == Some(i) && !ed.get(i).locked && value != ed.get(i).style.annotation
-        {
-            ed.edit(i, |l| l.style.annotation = value);
-        }
-    };
-    view()
-        .test_id("Annotation panel")
-        .child(section("Annotation"))
-        .child(
-            view()
-                .px(px(16.))
-                .gap(px(8.))
-                .child(
-                    text(ed.get(i).name)
-                        .number_of_lines(1)
-                        .text_size(px(11.))
-                        .text_color(rgb(tone(MUTED))),
-                )
-                .child(
-                    input()
-                        .test_id("Annotation note")
-                        .multiline(true)
-                        .value(move || draft.get())
-                        .on_change(move |s: &str| draft.set(s.to_owned()))
-                        .p(px(8.))
-                        .h(px(88.))
-                        .rounded(px(5.))
-                        .text_size(px(11.))
-                        .text_color(rgb(tone(INK)))
-                        .bg(rgb(tone(GRAY))),
-                )
-                .child(
-                    row()
-                        .gap(px(8.))
-                        .child(
-                            button()
-                                .h(px(24.))
-                                .flex_1()
-                                .on_press(move || draft.set(ed.get(i).style.annotation))
-                                .child(label("Cancel")),
-                        )
-                        .child(
-                            primary_button()
-                                .test_id("Save annotation")
-                                .h(px(24.))
-                                .flex_1()
-                                .on_press(save)
-                                .child(bold("Save").text_color(rgb(PAPER))),
-                        ),
-                ),
-        )
-}
-
 mod frame_sizes;
 
 pub(crate) fn frame_presets(ed: Editor, target: Option<usize>) -> View {
@@ -438,19 +424,7 @@ pub(crate) fn frame_presets(ed: Editor, target: Option<usize>) -> View {
                                 })
                                 .gap(px(8.))
                                 .child(icon(glyph!("braces"), 14., INK))
-                                .child(label("Open HTML…")),
-                        )
-                        .child(
-                            outline()
-                                .h(px(24.))
-                                .justify_center()
-                                .test_id("Open WGSL")
-                                .on_press(move || {
-                                    editor::sheets::open_code(ed, editor::sheets::Format::Wgsl)
-                                })
-                                .gap(px(8.))
-                                .child(icon(glyph!("braces"), 14., INK))
-                                .child(label("Open WGSL…")),
+                                .child(label("Open code…")),
                         )
                         .child({
                             #[cfg(not(target_arch = "wasm32"))]
@@ -643,12 +617,14 @@ fn prototype_panel(ed: Editor) -> View {
                     ),
                 )
                 .child(divider())
+                .child(prototype::controls::panel(ed, i))
+                .child(divider())
                 .child(
                     view()
                         .px(px(16.))
                         .py(px(16.))
                         .gap(px(16.))
-                        .child(bold("Preferences").text_size(px(12.)))
+                        .child(bold("Preferences"))
                         .child(
                             row()
                                 .child(label("Position").text_color(rgb(tone(MUTED))))
@@ -743,7 +719,7 @@ fn prototype_panel(ed: Editor) -> View {
                                                         ed.edit(i, |l| l.target = Some(j))
                                                     })
                                                     .child(
-                                                        text(ed.get(j).name)
+                                                        text(ed.get(j).name.clone())
                                                             .text_size(px(11.))
                                                             .text_color(rgb(tone(INK)))
                                                             .number_of_lines(1),

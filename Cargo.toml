@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["vendor/svg2pdf", "vendor/nsh-platform-macos"]
 resolver = "3"
 members = ["apps/desktop", "crates/*", "tests/ui"]
 default-members = ["apps/desktop"]
@@ -9,6 +10,21 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+bitflags = "2"
+unicode-linebreak = "0.1"
+unicode-segmentation = "1"
+chrono = { version = "0.4", default-features = false }
+micron-fig = { path = "crates/micron-fig" }
+micron-html = { path = "crates/micron-html" }
+micron-mcp = { path = "crates/micron-mcp" }
+resvg = { version = "0.48.1", default-features = false, features = ["text", "raster-images"] }
+svg2pdf = { path = "vendor/svg2pdf", default-features = false, features = ["filters"] }
+pdf-writer = "0.12"
+miniz_oxide = "0.9"
+moxcms = { version = "0.8", default-features = false }
+zip = { version = "=2.6.1", default-features = false, features = ["deflate"] }
+sha2 = "0.11"
+url = "2"
 micron-project = { path = "crates/micron-project" }
 micron-vector = { path = "crates/micron-vector" }
 micron-export = { path = "crates/micron-export" }
@@ -17,15 +33,34 @@ micron-document = { path = "crates/micron-document" }
 micron-catalog = { path = "crates/micron-catalog" }
 micron-plugins = { path = "crates/micron-plugins" }
 tokio = "1"
-nsh-core = { version = "0.9.0", features = ["shader"] }
+nsh-core = "0.9.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
 base64 = "0.22.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-platform-linux = { package = "nsh-platform-linux", version = "0.9.0", default-features = false, features = ["shader", "svg", "net", "webview"] }
-platform-macos = { package = "nsh-platform-macos", version = "0.9.0", default-features = false, features = ["shader", "svg"] }
-platform-windows = { package = "nsh-platform-windows", version = "0.9.0", default-features = false, features = ["shader", "svg", "net", "webview"] }
+platform-linux = { package = "nsh-platform-linux", version = "0.9.0", default-features = false, features = ["svg", "net", "webview"] }
+platform-macos = { package = "nsh-platform-macos", path = "vendor/nsh-platform-macos", default-features = false, features = ["svg"] }
+platform-windows = { package = "nsh-platform-windows", version = "0.9.0", default-features = false, features = ["svg", "net", "webview"] }
+
+# Native scene reconciliation and SVG parsing are on the interaction path.
+# Keep editor code debuggable without running the UI engine unoptimized.
+# The macOS mount and event paths run on the main thread. Avoid parsing
+# Objective-C method encodings for every property of every native layer.
+# Keep application assertions and overflow checks enabled.
+[profile.dev.package.objc2]
+opt-level = 2
+debug-assertions = false
+
+[profile.dev.package.nsh-platform-macos]
+opt-level = 2
+
+[profile.dev.package.nsh-core]
+opt-level = 2
+[profile.dev.package.nsh-engine]
+opt-level = 2
+[profile.dev.package.usvg]
+opt-level = 2
 
 # Keep binary decoding and archive compression responsive during desktop development.
 [profile.dev.package.grafta-kiwi]
@@ -38,7 +73,7 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.micron-document]
 opt-level = 2
-[profile.dev.package."miniz_oxide:0.9.1"]
+[profile.dev.package.miniz_oxide]
 opt-level = 2
 [profile.dev.package.flate2]
 opt-level = 2
@@ -48,3 +83,14 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.zip]
 opt-level = 2
+
+# Drop the unused miniz_oxide 0.8 dependency (image-rs/image-png#710).
+# Remove the patch when the next compatible png release includes that fix.
+[patch.crates-io]
+png = { git = "https://github.com/image-rs/image-png.git", rev = "b2f10c6a7e3127d4aaf231f3eae731a33e6eb0bc" }
+
+# Keep the editor's unwind data below Mach-O's 24-bit compact unwind
+# offset limit when the headless UI suite links the entire editor.
+[profile.test.package.micron]
+opt-level = 1
+debug = 1

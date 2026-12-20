@@ -154,12 +154,13 @@ fn shared_timeline(count: usize) -> Vec<Layer> {
         if i < 3 {
             for n in 0..50 {
                 for track in 0..TRACKS.len() {
+                    let key = Key::capture(l, n * 100);
                     l.style.keys.push(Key {
                         track,
                         x: n * 3,
                         angle: n,
                         opacity: 100 - n,
-                        ..Key::capture(l, n * 100)
+                        ..key
                     });
                 }
             }

@@ -1,11 +1,16 @@
 use crate::*;
+mod local;
 mod manager;
+pub(crate) mod playground;
 pub use manager::manage;
 pub fn insert(ed: Editor, mut l: Layer) {
     if let Some(j) = l.source.and_then(|i| variants::default_member(ed, i)) {
         l = ed.get(j);
         l.source = Some(j);
     }
+    insert_with(ed, l, |_| {});
+}
+fn insert_with(ed: Editor, mut l: Layer, attach: impl FnOnce(usize)) -> bool {
     let (x, y) = ed.camera.get();
     l.x = x as i32 - l.w / 2;
     l.y = y as i32 - l.h / 2;
@@ -15,10 +20,14 @@ pub fn insert(ed: Editor, mut l: Layer) {
     l.visible = true;
     l.target = None;
     l.library_link = None;
+    l.clear_status();
     l.instance = true;
     l.name.push_str(" instance");
-    ed.add(l);
-    ed.tab.set(0)
+    let ok = ed.add_with(l, attach);
+    if ok {
+        ed.tab.set(0)
+    }
+    ok
 }
 mod assets;
 pub use assets::assets;
@@ -35,7 +44,14 @@ impl Editor {
         if (!before.component || before.instance) && before.parent.is_none() {
             return;
         }
-        self.layers.update(|layers| propagate(layers, i, before))
+        // Most nested edits have no linked instances. Avoid constructing
+        // the reverse dependency map and issuing another layer notification.
+        if self
+            .layers
+            .with(|ls| ls.iter().any(|l| l.master_part.or(l.source) == Some(i)))
+        {
+            self.layers.update(|layers| propagate(layers, i, before))
+        }
     }
 }
 
@@ -164,10 +180,11 @@ pub fn dependency(ed: Editor, i: usize) -> View {
         .gap(px(4.))
         .child(bold("Library source"))
         .child(
-            text(format!(
-                "{} · v{} · #{}",
-                link.project, link.revision, link.layer
-            ))
+            text(if link.project.starts_with("micron:") {
+                format!("Micron · {:015x}", link.revision)
+            } else {
+                format!("{} · v{} · #{}", link.project, link.revision, link.layer)
+            })
             .text_size(px(11.))
             .number_of_lines(1),
         )
@@ -176,8 +193,33 @@ pub fn dependency(ed: Editor, i: usize) -> View {
                 .text_size(px(11.))
                 .text_color(rgb(tone(MUTED))),
         )
+        .when(link.project.starts_with("micron:"), |v| {
+            v.child(local::updates(ed, i, link))
+        })
 }
 pub fn instance_controls(ed: Editor, i: usize) -> View {
+    let controls = instance_details(ed, i);
+    let l = ed.get(i);
+    if ed.ids().len() != 1 || (!l.component && l.source.is_none()) {
+        return controls;
+    }
+    view()
+        .child(
+            outline()
+                .test_id("Component playground")
+                .h(px(theme::CONTROL))
+                .mx(px(16.))
+                .my(px(8.))
+                .justify_center()
+                .hover(|v| v.bg(rgb(tone(GRAY))))
+                .on_press(move || {
+                    playground::open(ed, playground::Source::Local(l.source.unwrap_or(i)))
+                })
+                .child(label("Component playground")),
+        )
+        .child(controls)
+}
+fn instance_details(ed: Editor, i: usize) -> View {
     let roots = ed.ids();
     if roots.len() > 1 {
         return structure::multiple(ed, roots);
@@ -193,47 +235,59 @@ pub fn instance_controls(ed: Editor, i: usize) -> View {
             return view().h(px(0.));
         }
         let more = signal(false);
+        let open = signal(true);
+        let count = ids.len();
         return view()
             .px(px(16.))
-            .py(px(8.))
-            .gap(px(6.))
-            .child(bold("Nested instances"))
-            .child(dynamic(move || {
-                let count = ids.len();
-                view()
-                    .children(
-                        ids.iter()
-                            .take(if more.get() { count } else { 4 })
-                            .map(|&j| {
-                                button()
-                                    .h(px(26.))
-                                    .items_start()
-                                    .on_press(move || ed.focus(j))
-                                    .child(
-                                        row()
-                                            .gap(px(6.))
-                                            .child(icon(glyph!("components"), 14., PURPLE))
-                                            .child(
-                                                text(ed.get(j).name)
-                                                    .text_size(px(11.))
-                                                    .number_of_lines(1),
-                                            ),
-                                    )
-                            }),
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(rgb(tone(LINE)))
+            .child({
+                let (header, caret) = inspector_fold_parts(move || open.get());
+                header
+                    .test_id("Nested instances")
+                    .gap(px(6.))
+                    .on_press(move || open.update(|v| *v = !*v))
+                    .child(bold("Nested instances").number_of_lines(1).flex_1())
+                    .child(
+                        text(count.to_string())
+                            .text_size(px(11.))
+                            .text_color(rgb(tone(MUTED))),
                     )
-                    .when(count > 4, |v| {
-                        v.child(
-                            button()
-                                .on_press(move || more.update(|b| *b = !*b))
-                                .child(text(if more.get() {
-                                    "Show less".to_string()
-                                } else {
-                                    format!("Show {} more instances", count - 4)
-                                })),
-                        )
-                    })
-            }))
-            .child(divider());
+                    .child(caret)
+            })
+            .child(dynamic(move || {
+                if !open.get() {
+                    return view();
+                }
+                let expanded = more.get();
+                let mut rows = view().mx(px(-6.)).children(
+                    ids.iter().take(if expanded { count } else { 4 }).map(|&j| {
+                        button()
+                            .flex_row()
+                            .px(px(6.))
+                            .gap(px(6.))
+                            .h(px(theme::CONTROL))
+                            .test_id(&format!("nested-instance-{j}"))
+                            .on_press(move || ed.focus(j))
+                            .child(icon(glyph!("diamond"), 14., PURPLE))
+                            .child(
+                                text(ed.get(j).name.clone())
+                                    .flex_1()
+                                    .text_color(rgb(tone(INK)))
+                                    .text_size(px(11.))
+                                    .number_of_lines(1),
+                            )
+                    }),
+                );
+                if count > 4 {
+                    rows = rows.child(
+                        list_more(expanded, Some(count - 4), move || more.set(!expanded))
+                            .test_id("More nested instances"),
+                    );
+                }
+                rows
+            }));
     };
     view()
         .px(px(16.))
@@ -260,7 +314,7 @@ pub fn instance_controls(ed: Editor, i: usize) -> View {
                     ed.focus(source)
                 })
                 .child(
-                    text(ed.get(source).name)
+                    text(ed.get(source).name.clone())
                         .text_color(rgb(tone(PURPLE)))
                         .number_of_lines(1)
                         .text_size(px(11.)),

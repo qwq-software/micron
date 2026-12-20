@@ -8,6 +8,31 @@ use micron_export::{
     },
 };
 use micron_html as html;
+pub(crate) fn gradient_def(l: &Layer, id: usize, w: f32, h: f32) -> String {
+    let [a, b, c, d, x, y] = l.style.gradient_to_layer(w, h);
+    let (tag, attrs) = if l.style.gradient == 1 {
+        ("linearGradient", r#"x1="0" y1="0.5" x2="1" y2="0.5""#)
+    } else {
+        ("radialGradient", r#"cx="0.5" cy="0.5" r="0.5""#)
+    };
+    let stops = l
+        .style
+        .gradient_stops(l.fill)
+        .into_iter()
+        .map(|(p, c, a)| {
+            let opacity = if a == 100 {
+                String::new()
+            } else {
+                format!(r#" stop-opacity="{}""#, f32::from(a) / 100.)
+            };
+            format!(r##"<stop offset="{p}%" stop-color="#{c:06X}"{opacity}/>"##)
+        })
+        .collect::<String>();
+    format!(
+        r##"<defs><{tag} id="g{id}" gradientUnits="userSpaceOnUse" {attrs} gradientTransform="matrix({a} {b} {c} {d} {x} {y})">{stops}</{tag}></defs>"##
+    )
+}
+
 fn mark_geometry(out: &mut String, start: usize, role: &str, id: usize, trim: bool) {
     if let Some(pos) = out[start..].find(' ') {
         let length = if trim { r#" pathLength="100""# } else { "" };
@@ -39,9 +64,14 @@ pub(super) fn render(
             .map(html::motion::Envelope::new)
             .collect::<Vec<_>>()
     });
+    // The canvas supplies a resolved list (including Reveal hidden). File
+    // and thumbnail callers may pass an unfiltered hierarchy.
+    let respect_visibility = !matches!(output, Output::Canvas);
+    let mut hidden = Vec::with_capacity(layers.len());
     let mut used_clip = vec![false; layers.len()];
     let mut clips = Vec::with_capacity(layers.len());
     for l in layers {
+        let mut skip = !l.visible;
         let mut parents = Vec::new();
         let mut next = l.parent;
         let mut depth = 0;
@@ -51,6 +81,7 @@ pub(super) fn render(
                 return Err("Cyclic export hierarchy".into());
             }
             let p = layers.get(j).ok_or("Missing export parent")?;
+            skip |= !p.visible;
             if p.clip {
                 used_clip[j] = true;
                 parents.push(j)
@@ -58,9 +89,10 @@ pub(super) fn render(
             next = p.parent;
         }
         clips.push(parents);
+        hidden.push(respect_visibility && skip);
     }
     for (id, l) in layers.iter().enumerate() {
-        if !clips[id].is_empty() {
+        if hidden[id] || !clips[id].is_empty() {
             continue;
         }
         let mut bounds = paint_bounds(l);
@@ -142,7 +174,7 @@ pub(super) fn render(
     };
     let crop = viewport.is_some() && !matches!(output, Output::Canvas);
     for (id, l) in layers.iter().enumerate() {
-        if used_clip[id] && (!crop || !outside(l)) {
+        if !hidden[id] && used_clip[id] && (!crop || !outside(l)) {
             out += &format!(
                 r#"<defs><clipPath id="clip{id}" clipPathUnits="userSpaceOnUse" transform="{}">{}</clipPath></defs>"#,
                 transform(l),
@@ -151,6 +183,9 @@ pub(super) fn render(
         }
     }
     for (id, l) in layers.iter().enumerate() {
+        if hidden[id] {
+            continue;
+        }
         if crop && (outside(l) || clips[id].iter().any(|&parent| outside(&layers[parent]))) {
             continue;
         }
@@ -242,49 +277,14 @@ pub(super) fn render(
         }
         let (cx, cy) = (l.w as f32 / 2., l.h as f32 / 2.);
         let fill = if l.filled && l.style.gradient != 0 && l.style.bitmap.is_none() {
-            let (tag, attrs) = if l.style.gradient == 1 {
-                // The gradient line spans the projection of the box on its axis.
-                // Using width alone truncates vertical gradients in tall frames.
-                let (sin, cos) = (l.style.gradient_angle as f32).to_radians().sin_cos();
-                let extent = cx * cos.abs() + cy * sin.abs();
-                (
-                    "linearGradient",
-                    format!(
-                        r#"x1="{}" y1="{cy}" x2="{}" y2="{cy}""#,
-                        cx - extent,
-                        cx + extent
-                    ),
-                )
-            } else {
-                (
-                    "radialGradient",
-                    format!(r#"cx="{cx}" cy="{cy}" r="{}""#, cx.hypot(cy)),
-                )
-            };
-            let stops = l
-                .style
-                .gradient_stops(l.fill)
-                .into_iter()
-                .map(|(p, c, a)| {
-                    let opacity = if a == 100 {
-                        String::new()
-                    } else {
-                        format!(r#" stop-opacity="{}""#, f32::from(a) / 100.)
-                    };
-                    format!(r##"<stop offset="{p}%" stop-color="#{c:06X}"{opacity}/>"##)
-                })
-                .collect::<String>();
-            out += &format!(
-                r##"<defs><{tag} id="g{id}" gradientUnits="userSpaceOnUse" {attrs} gradientTransform="rotate({} {cx} {cy})">{stops}</{tag}></defs>"##,
-                l.style.gradient_angle
-            );
+            out += &gradient_def(l, id, l.w as f32, l.h as f32);
             format!("url(#g{id})")
         } else if l.filled {
             format!("#{:06X}", l.fill)
         } else {
             "none".into()
         };
-        let profile = micron_vector::profiled_stroke(l);
+        let profile = micron_vector::profiled_strokes(l);
         let inline_stroke =
             profile.is_none() && l.stroke && !rectangular_stroke(l) && !aligned_outline(l);
         out += &format!(
@@ -308,7 +308,7 @@ pub(super) fn render(
             } else {
                 "none".into()
             },
-            l.style.weight,
+            l.style.stroke_width(),
             if l.supports_trim()
                 && l.style.trim_start >= l.style.trim_end
                 && !(dynamic && html::motion::has_trim(l))
@@ -443,7 +443,7 @@ pub(super) fn render(
                     r#"<defs><clipPath id="inner{id}">{shape}</clipPath></defs><g clip-path="url(#inner{id})">"#
                 );
             } else if s.stroke_position == 2 {
-                let pad = s.weight;
+                let pad = s.stroke_width().ceil() as i32;
                 let (w, h) = (l.w + pad * 2, l.h + pad * 2);
                 out += &format!(
                     r#"<defs><mask id="outer{id}" maskUnits="userSpaceOnUse" fill-opacity="1" stroke="none" x="-{pad}" y="-{pad}" width="{w}" height="{h}"><rect x="-{pad}" y="-{pad}" width="{w}" height="{h}" fill="white"/><g fill="black">{shape}</g></mask></defs><g mask="url(#outer{id})">"#
@@ -453,9 +453,9 @@ pub(super) fn render(
                 r##"<g fill="none" stroke="#{:06X}" stroke-width="{}">"##,
                 s.stroke_color,
                 if s.stroke_position == 1 {
-                    s.weight
+                    s.stroke_width()
                 } else {
-                    2 * s.weight
+                    2. * s.stroke_width()
                 }
             );
             let border_start = out.len();
@@ -497,43 +497,26 @@ pub(super) fn render(
                 }
                 continue;
             };
-            let mut d = String::new();
-            for (k, &(x, y)) in points.iter().enumerate() {
-                if k == 0 {
-                    d += &format!("M{} {}", x * w, y * h);
-                } else if let Some(&[u, v, r, s]) =
-                    l.style.curves.as_ref().and_then(|m| m.get(&(a + k - 1)))
-                {
-                    d += &format!(
-                        " C{} {} {} {} {} {}",
-                        u * w,
-                        v * h,
-                        r * w,
-                        s * h,
-                        x * w,
-                        y * h
-                    );
-                } else {
-                    d += &format!(" L{} {}", x * w, y * h);
-                }
-            }
-            out += &format!(r##"<path d="{d} Z" fill="#{color:06X}"/>"##);
+            let d = micron_export::shape::path_data(l, a..b + 1, true);
+            out += &format!(r##"<path d="{d}" fill="#{color:06X}"/>"##);
         }
-        if let Some(path) = profile {
+        if let Some(paths) = profile {
             if l.style.stroke_side != 0 {
                 out += &side_clip(l, id);
             }
             use std::fmt::Write;
-            let _ = write!(
-                out,
-                r##"<polygon stroke="none" fill="#{:06X}" fill-opacity="{}" points=""##,
-                l.style.stroke_color,
-                l.style.stroke_alpha as f32 / 100.
-            );
-            for [x, y] in path {
-                let _ = write!(out, "{x},{y} ");
+            for path in paths {
+                let _ = write!(
+                    out,
+                    r##"<polygon stroke="none" fill="#{:06X}" fill-opacity="{}" points=""##,
+                    l.style.stroke_color,
+                    l.style.stroke_alpha as f32 / 100.
+                );
+                for [x, y] in path {
+                    let _ = write!(out, "{x},{y} ");
+                }
+                out.push_str("\"/>");
             }
-            out.push_str("\"/>");
             if l.style.stroke_side != 0 {
                 out += "</g>";
             }
@@ -542,10 +525,10 @@ pub(super) fn render(
             if s.stroke_side != 0 {
                 out += &side_clip(l, id);
             }
-            let d = (s.stroke_position as f32 - 1.) * s.weight as f32 / 2.;
+            let d = (s.stroke_position as f32 - 1.) * s.stroke_width() / 2.;
             let (w, h) = (l.w as f32 + 2. * d, l.h as f32 + 2. * d);
             let radius = if l.radius > 0 {
-                (l.radii()[0] as f32 + d).max(0.)
+                (l.paint_radii()[0] + d).max(0.)
             } else {
                 0.
             };
@@ -555,7 +538,7 @@ pub(super) fn render(
                     r##"<rect width="{}" height="{}" rx="{}" fill="#{:06X}" fill-opacity="{}"/>"##,
                     l.w,
                     l.h,
-                    l.radii()[0],
+                    l.paint_radii()[0],
                     s.stroke_color,
                     s.stroke_alpha as f32 / 100.
                 );
@@ -600,6 +583,21 @@ pub(super) fn render(
             micron_export::sheets::render(&mut out, l, id);
         }
         if !l.content.is_empty() {
+            // The outer shape maps whole-pixel bounds onto the fractional box.
+            // Text already has exact metrics: cancel that scale around its origin.
+            let (cx, cy) = if l.kind == 4 {
+                let (width, height) = (l.exact(2), l.exact(3));
+                if width != l.w as f64 || height != l.h as f64 {
+                    out += &format!(
+                        r#"<g transform="scale({} {})">"#,
+                        l.w as f64 / width,
+                        l.h as f64 / height
+                    );
+                }
+                (width as f32 / 2., height as f32 / 2.)
+            } else {
+                (cx, cy)
+            };
             // Background saves have no engine text metrics. Preserve explicit lines.
             let paragraphs = if let Output::File {
                 lines: Some(lines), ..
@@ -623,23 +621,41 @@ pub(super) fn render(
                 l.paragraphs(&l.content)
             };
             let count = paragraphs.iter().map(Vec::len).sum::<usize>() as f32;
-            let extra = paragraphs.len().saturating_sub(1) as f32 * l.style.paragraph as f32;
-            let shift = (cy - (count * l.leading() as f32 + extra) / 2.)
-                * (l.style.text_align[1] as f32 - 1.);
+            let extra = paragraphs.len().saturating_sub(1) as f32
+                * l.text_px(document::TextMetric::Paragraph);
+            let shift =
+                (cy - (count * l.leading_px() + extra) / 2.) * (l.style.text_align[1] as f32 - 1.);
             let mut y = cy - extra / 2. + shift;
             let (tx, anchor) =
                 [(0., "start"), (cx, "middle"), (2. * cx, "end")][l.style.text_align[0]];
             let decoration = ["none", "underline", "line-through"][l.style.decoration];
             let mut row = 0;
+            let mut attrs = String::new();
+            let variations = fonts::variations_css(l);
+            if !variations.is_empty() {
+                attrs += &format!(r#" font-variation-settings="{variations}""#)
+            }
+            if l.style.typography.small_caps {
+                attrs += r#" font-variant="small-caps""#
+            }
+            if l.style.typography.no_kerning {
+                attrs += r#" font-kerning="none""#
+            }
             for paragraph in paragraphs {
-                for line in paragraph {
+                for (index, line) in paragraph.into_iter().enumerate() {
+                    let indent = if index == 0 {
+                        l.text_px(document::TextMetric::Indent)
+                    } else {
+                        0.
+                    };
+                    let tx = tx + indent * (1. - l.style.text_align[0] as f32 / 2.);
                     // At less than one device pixel per em the archive card cannot
                     // resolve glyphs. Approximate ink coverage without font shaping.
                     // Never simplify user exports or alter the saved document.
                     if matches!(output, Output::Archive)
-                        && f64::from(l.font_size) * svg_width / w < 1.
+                        && f64::from(l.font_px()) * svg_width / w < 1.
                     {
-                        let em = l.font_size as f32;
+                        let em = l.font_px();
                         let width = (line
                             .trim_end()
                             .chars()
@@ -648,8 +664,7 @@ pub(super) fn render(
                             * em)
                             .min(l.w as f32);
                         let x = tx - width * l.style.text_align[0] as f32 / 2.;
-                        let top =
-                            y + (row as f32 - (count - 1.) / 2.) * l.leading() as f32 - em * 0.3;
+                        let top = y + (row as f32 - (count - 1.) / 2.) * l.leading_px() - em * 0.3;
                         if width > 0. {
                             out += &format!(
                                 r#"<rect x="{x}" y="{top}" width="{width}" height="{}" opacity="0.5" stroke="none"/>"#,
@@ -660,20 +675,23 @@ pub(super) fn render(
                         continue;
                     }
                     out += &format!(
-                        r#"<text text-decoration="{decoration}" x="{tx}" y="{}" font-family="{}" letter-spacing="{}" xml:space="preserve" font-size="{}" font-weight="{}" text-anchor="{anchor}">{}</text>"#,
-                        y + (row as f32 - (count - 1.) / 2.) * l.leading() as f32
-                            + l.font_size as f32 / 3.,
-                        l.family(),
-                        l.style.tracking,
-                        l.font_size,
+                        r#"<text{attrs} text-decoration="{decoration}" x="{tx}" y="{}" font-family="{}" letter-spacing="{}" xml:space="preserve" font-size="{}" font-weight="{}" text-anchor="{anchor}">{}</text>"#,
+                        y + (row as f32 - (count - 1.) / 2.) * l.leading_px()
+                            + l.baseline_offset() as f32,
+                        xml(l.font_name()).replace('"',"&quot;"),
+                        l.text_px(document::TextMetric::Tracking),
+                        l.font_px(),
                         l.weight(),
                         advanced::segments(l,line).into_iter().map(|(s,run)|match run{
-                          None=>xml(s),Some(r)=>format!(r##"<tspan fill="#{:06X}" font-family="{}" font-weight="{}">{}</tspan>"##,r.color,layout::FONTS[r.family],r.weight,xml(s))
+                          None=>xml(s),Some(r)=>format!(r##"<tspan fill="#{:06X}" font-family="{}" font-weight="{}">{}</tspan>"##,r.color,xml(r.font_name()).replace('"',"&quot;"),r.weight,xml(s))
                         }).collect::<String>()
                     );
                     row += 1;
                 }
-                y += l.style.paragraph as f32;
+                y += l.text_px(document::TextMetric::Paragraph);
+            }
+            if l.kind == 4 && (l.exact(2) != l.w as f64 || l.exact(3) != l.h as f64) {
+                out += "</g>";
             }
         }
         out += "</g>";

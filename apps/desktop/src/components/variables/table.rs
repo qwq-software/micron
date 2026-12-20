@@ -4,21 +4,27 @@ fn cell(ed: Editor, i: usize, v: &Variable, field: bool) -> View {
     let color = v.property() == "Fill";
     let id = v.id;
     let original = if field {
-        v.alias
-            .and_then(|id| {
-                ed.vars.with(|vs| {
-                    vs.iter()
-                        .find(|x| x.id == id)
-                        .map(|x| format!("={}/{}", x.group, x.name))
+        if let Some(f) = &v.formula {
+            ed.vars.with(|vs| f.display(vs))
+        } else {
+            v.alias
+                .and_then(|id| {
+                    ed.vars.with(|vs| {
+                        vs.iter()
+                            .find(|x| x.id == id)
+                            .map(|x| format!("={}/{}", x.group, x.name))
+                    })
                 })
-            })
-            .unwrap_or_else(|| v.value.clone())
+                .unwrap_or_else(|| v.value.clone())
+        }
     } else {
         v.name.clone()
     };
+    let saved = original.clone();
+    let resolved = v.value.clone();
     let draft = signal(original.clone());
     let commit = move || {
-        let mut s = draft.get().trim().to_string();
+        let s = draft.get().trim().to_string();
         if s.is_empty() || s == original {
             draft.set(original.clone());
             return;
@@ -34,54 +40,23 @@ fn cell(ed: Editor, i: usize, v: &Variable, field: bool) -> View {
             draft.set(original.clone());
             return;
         }
-        let mut alias = None;
-        if field {
-            if let Some(path) = s.strip_prefix('=') {
-                let vars = ed.vars.get();
-                let Some(source) = vars
-                    .iter()
-                    .find(|x| format!("{}/{}", x.group, x.name) == path)
-                else {
-                    draft.set(original.clone());
-                    return;
-                };
-                alias = Some(source.id);
-                s = source.value.clone()
-            } else if color {
-                s = s.trim_start_matches('#').to_uppercase();
-                if s.len() != 6 || u32::from_str_radix(&s, 16).is_err() {
-                    draft.set(original.clone());
-                    return;
-                }
-            } else if !s.parse::<i32>().is_ok_and(|n| (0..=10000).contains(&n)) {
-                draft.set(original.clone());
-                return;
-            }
-        }
-        if ed.vars.with(|vs| {
-            vs.get(i).is_none_or(|v| {
-                if v.id != id {
-                    return true;
-                }
-                if field {
-                    v.value == s && v.alias == alias
-                } else {
-                    v.name == s
-                }
-            })
-        }) {
+        let old = ed.vars.get();
+        if old.get(i).is_none_or(|v| v.id != id) {
             return;
         }
-        let old = ed.vars.get();
-        let mut vars = old.clone();
-        if field {
-            vars[i].value = s;
-            vars[i].alias = alias
+        let vars = if field {
+            let Some(next) = document::formula::draft(&old, i, &s) else {
+                ed.notify("Invalid formula or value");
+                draft.set(original.clone());
+                return;
+            };
+            next
         } else {
-            vars[i].name = s
-        }
-        if !resolve(&mut vars) {
-            draft.set(original.clone());
+            let mut next = old.clone();
+            next[i].name = s;
+            next
+        };
+        if vars == old {
             return;
         }
         ed.checkpoint();
@@ -123,6 +98,28 @@ fn cell(ed: Editor, i: usize, v: &Variable, field: bool) -> View {
                 .on_submit(move |_: &str| submit())
                 .on_blur(commit),
         )
+        .when(field, |r| {
+            r.child(dynamic(move || {
+                let s = draft.get();
+                if !s.trim().starts_with('=') {
+                    return view();
+                }
+                let result = if s == saved {
+                    Some(resolved.clone())
+                } else {
+                    ed.vars.with(|vs| {
+                        document::formula::draft(vs, i, &s).map(|next| next[i].value.clone())
+                    })
+                };
+                let ink = if result.is_some() { BLUE } else { 0xdc473b };
+                view().child(
+                    text(result.unwrap_or_else(|| tr("Invalid").into()))
+                        .test_id(&format!("formula-result-{i}"))
+                        .text_size(px(11.))
+                        .text_color(rgb(ink)),
+                )
+            }))
+        })
 }
 pub fn table(ed: Editor) -> View {
     let selected = computed(move || active(ed));
@@ -182,11 +179,202 @@ fn empty(ed: Editor) -> View {
         )
 }
 
+// The export scope is the collection, independent of search and group filters.
+fn handoff(ed: Editor, collection: String) -> View {
+    let css = collection.clone();
+    let json = collection.clone();
+    let copy = move |name: &str, all_modes: bool| {
+        let result = ed.vars.with(|vars| {
+            let tokens = micron_export::tokens::Collection::new(vars, name)?;
+            if all_modes {
+                tokens.css()
+            } else {
+                tokens.active_json()
+            }
+        });
+        match result {
+            Ok(value) => menu::copy_text(ed, value, "Copied"),
+            Err(reason) => ed.notify(reason),
+        }
+    };
+    let action = |key: &'static str| {
+        outline()
+            .h(px(26.))
+            .px(px(9.))
+            .gap(px(5.))
+            .test_id(key)
+            .hover(|s| s.bg(rgb(tone(GRAY))))
+            .child(icon(glyph!("copy"), 14., INK))
+            .child(label(key))
+    };
+    row()
+        .px(px(16.))
+        .py(px(8.))
+        .gap(px(8.))
+        .child(bold("Export collection"))
+        .child(spacer())
+        .child(
+            action("Copy CSS")
+                .tooltip(tip("CSS · All modes"))
+                .on_press(move || copy(&css, true)),
+        )
+        .child(
+            action("Copy JSON")
+                .tooltip(tip("JSON · Current mode"))
+                .on_press(move || copy(&json, false)),
+        )
+        .child(
+            primary_button()
+                .h(px(26.))
+                .px(px(10.))
+                .test_id("Export token ZIP")
+                .tooltip(tip("ZIP · All modes"))
+                .on_press(move || export::save_tokens(ed, collection.clone()))
+                .child(text("ZIP ↓").text_size(px(11.)).text_color(rgb(PAPER))),
+        )
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Usage {
+    count: usize,
+    sources: Vec<String>,
+}
+fn references(ed: Editor) -> std::collections::HashMap<u64, Usage> {
+    let mut refs = std::collections::HashMap::<u64, Usage>::new();
+    let mut mark = |id: u64, name: &str| {
+        let entry = refs.entry(id).or_default();
+        entry.count += 1;
+        if entry.sources.len() < 6 && !entry.sources.iter().any(|s| s == name) {
+            entry.sources.push(name.to_owned())
+        }
+    };
+    ed.vars.with(|vs| {
+        for v in vs {
+            v.dependencies()
+                .for_each(|id| mark(id, &format!("{}/{}", v.group, v.name)))
+        }
+    });
+    ed.layers.with(|ls| {
+        for l in ls {
+            let mut mark = |id| mark(id, &l.name);
+            l.bindings.values().copied().for_each(&mut mark);
+            if let Some(r) = &l.interaction {
+                for (id, expr) in r.condition.iter().chain(&r.actions).chain(&r.else_actions) {
+                    mark(*id);
+                    if let Some(j) = prototype::reference(expr) {
+                        mark(j)
+                    }
+                }
+                for (_, id, expr) in &r.clauses {
+                    mark(*id);
+                    if let Some(j) = prototype::reference(expr) {
+                        mark(j)
+                    }
+                }
+            }
+        }
+    });
+    refs
+}
+fn remove_unused(ed: Editor, remove: std::collections::HashSet<u64>) {
+    ed.checkpoint();
+    ed.vars.update(|vs| vs.retain(|v| !remove.contains(&v.id)));
+    let last = ed.vars.with(Vec::is_empty);
+    if last {
+        ed.backgrounds.update(|ps| {
+            for p in ps {
+                p.variable_mode = None
+            }
+        });
+        ed.layers.update(|ls| {
+            for l in ls {
+                l.variable_mode = None
+            }
+        });
+    }
+    let detach = |l: &mut Layer| {
+        if last {
+            l.variable_mode = None
+        }
+        l.bindings.retain(|_, id| !remove.contains(id))
+    };
+    ed.clipboard.update(|ls| {
+        for (_, l) in ls {
+            detach(l)
+        }
+    });
+    ed.properties_clipboard.update(|l| {
+        if let Some(l) = l {
+            detach(l)
+        }
+    });
+    let collection = active(ed);
+    if let Some(g) = ed.var_group.get()
+        && !ed.vars.with(|vs| {
+            vs.iter()
+                .any(|v| v.group == g && Some(&v.collection) == collection.as_ref())
+        })
+    {
+        ed.var_group.set(None)
+    }
+}
+fn cleanup(ed: Editor, collection: String, used: impl Fn(u64) -> bool + 'static) -> View {
+    let pending = signal(Vec::<u64>::new());
+    let unused = move || {
+        ed.vars.with(|vs| {
+            vs.iter()
+                .filter(|v| v.collection == collection && !used(v.id))
+                .map(|v| v.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let unused = computed(unused);
+    button()
+        .test_id("Remove unused")
+        .h(px(24.))
+        .px(px(6.))
+        .rounded(px(5.))
+        .bg(rgb(tone(GRAY)))
+        .on_press(move || {
+            let ids = unused.get();
+            if ids.is_empty() {
+                return;
+            }
+            if pending.get() != ids {
+                pending.set(ids);
+                return;
+            }
+            remove_unused(ed, ids.into_iter().collect());
+            pending.set(vec![]);
+        })
+        .child(
+            text(move || {
+                let ids = unused.get();
+                format!(
+                    "{} · {}",
+                    tr(if !ids.is_empty() && pending.get() == ids {
+                        "Confirm removal"
+                    } else {
+                        "Remove unused"
+                    }),
+                    ids.len()
+                )
+            })
+            .text_color(rgb(tone(INK)))
+            .text_size(px(11.)),
+        )
+}
 fn contents(ed: Editor, collection: String) -> View {
+    let refs = computed(move || references(ed));
+    let cleanup_button = cleanup(ed, collection.clone(), move |id| {
+        refs.with(|m| m.contains_key(&id))
+    });
+
     let q = signal(String::new());
     let group = ed.var_group;
     let filter = signal(Filter::All);
     let picker = signal(false);
+    let export_collection = collection.clone();
     let mode_collection = collection.clone();
     let theme_collection = collection.clone();
     let themes = move || {
@@ -293,13 +481,25 @@ fn contents(ed: Editor, collection: String) -> View {
                     .child(modes_bar(ed))
                     .child(selection_modes(ed))
                     .child(divider())
+                    .child(handoff(ed, export_collection.clone()))
+                    .child(divider())
             },
         ))
         .child(
             row()
                 .h(px(40.))
                 .child(bold("Name").pl(px(16.)).w(px(200.)))
-                .child(bold("Value").pl(px(16.)))
+                .child(
+                    bold("Value").pl(px(16.)).tooltip(
+                        view().p(px(8.)).bg(rgb(MENU_BG)).child(
+                            text("=Space/base * 4   ·   =mix(primary, black, 10%)")
+                                .text_size(px(11.))
+                                .text_color(rgb(PAPER)),
+                        ),
+                    ),
+                )
+                .child(spacer())
+                .child(cleanup_button)
                 .child(spacer())
                 .child(
                     button()
@@ -387,6 +587,37 @@ fn contents(ed: Editor, collection: String) -> View {
                                     .hover(|s| s.bg(rgb(tone(GRAY))))
                                     .child(cell(ed, i, v, false))
                                     .child(cell(ed, i, v, true))
+                                    .child(
+                                        text(move || {
+                                            refs.with(|m| {
+                                                format!(
+                                                    "{} {}",
+                                                    m.get(&id).map_or(0, |u| u.count),
+                                                    tr("refs")
+                                                )
+                                            })
+                                        })
+                                        .tooltip(
+                                            view()
+                                                .p(px(7.))
+                                                .rounded(px(5.))
+                                                .bg(rgb(MENU_BG))
+                                                .child(
+                                                    text(move || {
+                                                        refs.with(|m| {
+                                                            m.get(&id).map_or_else(
+                                                                || "0".to_string(),
+                                                                |u| u.sources.join("\n"),
+                                                            )
+                                                        })
+                                                    })
+                                                    .text_size(px(11.))
+                                                    .text_color(rgb(PAPER)),
+                                                ),
+                                        )
+                                        .text_size(px(10.))
+                                        .text_color(rgb(tone(MUTED))),
+                                    )
                                     .child(spacer())
                                     .when(bindable, |row| {
                                         row.child(
@@ -407,62 +638,16 @@ fn contents(ed: Editor, collection: String) -> View {
                                             .test_id(&format!("remove-{i}"))
                                             .w(px(44.))
                                             .on_press(move || {
+                                                if refs.with(|m| m.contains_key(&id)) {
+                                                    ed.notify("Remove references first");
+                                                    return;
+                                                }
                                                 if !ed.vars.with(|vs| {
                                                     vs.get(i).is_some_and(|v| v.id == id)
                                                 }) {
                                                     return;
                                                 }
-                                                ed.checkpoint();
-                                                let last = ed.vars.with(|vs| vs.len() == 1);
-                                                if last {
-                                                    ed.backgrounds.update(|pages| {
-                                                        for page in pages {
-                                                            page.variable_mode = None;
-                                                        }
-                                                    });
-                                                }
-                                                ed.layers.update(|ls| {
-                                                    for l in ls {
-                                                        if last {
-                                                            l.variable_mode = None;
-                                                        }
-                                                        l.bindings.retain(|_, v| *v != id)
-                                                    }
-                                                });
-                                                ed.properties_clipboard.update(|sample| {
-                                                    if let Some(l) = sample {
-                                                        l.bindings.retain(|_, v| *v != id);
-                                                    }
-                                                });
-                                                ed.clipboard.update(|ls| {
-                                                    for (_, l) in ls {
-                                                        if last {
-                                                            l.variable_mode = None;
-                                                        }
-                                                        l.bindings.retain(|_, v| *v != id)
-                                                    }
-                                                });
-                                                ed.vars.update(|vs| {
-                                                    let removed = vs.remove(i);
-                                                    if !vs.iter().any(|v| {
-                                                        v.collection == removed.collection
-                                                            && v.group == removed.group
-                                                    }) {
-                                                        ed.var_group.set(None)
-                                                    }
-                                                    for v in vs {
-                                                        if let Some(m) = &mut v.modes {
-                                                            for (_, alias) in m.other.values_mut() {
-                                                                if *alias == Some(id) {
-                                                                    *alias = None
-                                                                }
-                                                            }
-                                                        }
-                                                        if v.alias == Some(id) {
-                                                            v.alias = None
-                                                        }
-                                                    }
-                                                })
+                                                remove_unused(ed, [id].into())
                                             })
                                             .child(icon(glyph!("minus"), 14., MUTED)),
                                     ),

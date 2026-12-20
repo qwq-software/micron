@@ -150,8 +150,7 @@ fn flatten(root: Handle) -> Result<Vec<Node>> {
 #[derive(Default)]
 struct Images {
     fonts: Option<SvgFonts>,
-    cache: std::collections::HashMap<[u8; 32], Bitmap>,
-    decoded: usize,
+    cache: micron_document::bitmaps::BitmapCache<[u8; 32], { 96 << 20 }>,
 }
 impl Images {
     fn load(&mut self, uri: String) -> Result<Bitmap> {
@@ -174,19 +173,9 @@ impl Images {
             use sha2::Digest;
             <[u8; 32]>::from(sha2::Sha256::digest(bytes))
         };
-        if let Some(image) = self.cache.get(&key) {
-            return Ok(image.clone());
-        }
-        if self.decoded >= 96 << 20 {
-            return Err(LARGE);
-        }
-        let image = resources::decode(bytes, self.fonts).ok_or(INVALID)?;
-        self.decoded += image.pixels.len();
-        if self.decoded > 96 << 20 {
-            return Err(LARGE);
-        }
-        self.cache.insert(key, image.clone());
-        Ok(image)
+        let fonts = self.fonts;
+        self.cache
+            .get_or_decode(key, LARGE, |budget| resources::decode(bytes, fonts, budget))
     }
 }
 
@@ -219,6 +208,26 @@ fn reopen(nodes: &[Node], mut doc: Document) -> Result<Document> {
             if let Some(motion) = n.attr("data-motion") {
                 (layer.style.motion_origin, layer.style.keys) =
                     serde_json::from_str(&motion).map_err(|_| INVALID)?;
+            }
+            if let Some(value) = n.attr("data-typography") {
+                layer.style.typography = serde_json::from_str(&value).map_err(|_| INVALID)?;
+            }
+            if let Some(data) = n.attr("data-path-style") {
+                let s = &mut layer.style;
+                (
+                    s.explicit_contours,
+                    s.stroke_dash,
+                    s.miter_angle,
+                    s.endpoints,
+                ) = serde_json::from_str(&data).map_err(|_| INVALID)?;
+            }
+            if let Some(width) = n.attr("data-stroke-milli") {
+                layer.style.stroke_milli = Some(width.parse().map_err(|_| INVALID)?);
+            }
+            if let Some(gradient) = n.attr("data-gradient") {
+                let style = &mut layer.style;
+                (style.gradient_space, style.stop_alpha) =
+                    serde_json::from_str(&gradient).map_err(|_| INVALID)?;
             }
             if let Some(trim) = n.attr("data-trim") {
                 (layer.style.trim_start, layer.style.trim_end) =
@@ -638,6 +647,24 @@ mod tests {
     use super::*;
     fn import(bytes: &[u8]) -> Result<Document> {
         read(bytes, None).map(|v| v.0)
+    }
+    #[test]
+    fn imported_type_survives_editable_html() {
+        let d=import(br#"<p style="text-indent:1em;font:20px 'Missing Family', serif;font-variation-settings:'wdth' 93.5;font-kerning:none;font-variant:small-caps">Text</p>"#).unwrap();
+        let mut l = d.layers.into_iter().find(|l| l.kind == 4).unwrap();
+        assert_eq!(l.font_name(), "Missing Family");
+        let t = &l.style.typography;
+        assert_eq!(t.indent, 20);
+        assert_eq!(t.axes["wdth"], 93500);
+        assert!(t.no_kerning && t.small_caps);
+        l.parent = None;
+        l.style.typography.family = Some("O'Brien & Co".into());
+        let mut svg =
+            String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50">"#);
+        crate::begin(&mut svg, 0, &l).unwrap();
+        svg.push_str("</g></svg>");
+        let out = import(&crate::page(&svg)).unwrap();
+        assert_eq!(out.layers[0].style.typography, l.style.typography);
     }
     #[test]
     fn stylesheet_components_layout_and_cascade() {

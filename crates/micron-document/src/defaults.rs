@@ -2,10 +2,12 @@ use crate::document::{Background, Document, Layer, Style};
 impl Default for Style {
     fn default() -> Self {
         Self {
+            typography: Default::default(),
             subpixels: Default::default(),
             span: [1, 1],
             tracks: None,
             contours: None,
+            explicit_contours: false,
             preferred_swaps: vec![],
             face_fills: vec![],
             exposure: None,
@@ -18,6 +20,7 @@ impl Default for Style {
             stops: vec![],
             stop_alpha: vec![],
             gradient_angle: 0,
+            gradient_space: None,
             paints: vec![],
             bitmap: None,
             playback: Default::default(),
@@ -25,6 +28,7 @@ impl Default for Style {
             crop_zoom: 100,
             crop_position: [50; 2],
             keys: vec![],
+            child_clock: None,
             corners: None,
             corner_smoothing: 0,
             offset_x: 0,
@@ -36,6 +40,7 @@ impl Default for Style {
             muted: false,
             annotation: String::new(),
             sheet: None,
+            behavior: None,
             description: String::new(),
             link: String::new(),
             rank: 0,
@@ -71,6 +76,7 @@ impl Default for Style {
             radial: None,
             arc: None,
             weight: 1,
+            stroke_milli: None,
             stroke_position: 0,
             stroke_join: 0,
             stroke_dash: None,
@@ -122,7 +128,7 @@ impl Default for Background {
 }
 impl Layer {
     pub fn new(name: &str, page: usize) -> Self {
-        Self {
+        Self(std::sync::Arc::new(crate::document::LayerData {
             name: name.into(),
             archive_id: 0,
             library_link: None,
@@ -132,7 +138,7 @@ impl Layer {
             is_group: false,
             repeat: None,
             slice_export: None,
-            ready_for_dev: false,
+            status_id: None,
             dev_updates: Vec::new(),
             locked: false,
             kind: 2,
@@ -168,12 +174,13 @@ impl Layer {
             shadow: false,
             guide: false,
             content: String::new(),
-        }
+        }))
     }
 }
 impl Document {
     pub fn blank() -> Self {
         Self {
+            embedded_fonts: vec![],
             fig_source: None,
             archive_id: 0,
             version: crate::document::VERSION,
@@ -184,6 +191,7 @@ impl Document {
             layers: vec![],
             order: vec![],
             selection: vec![],
+            statuses: crate::document::statuses::defaults(),
             collections: vec![],
             variables: vec![],
         }

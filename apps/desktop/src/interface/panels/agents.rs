@@ -7,6 +7,27 @@ pub fn agents(ed: Editor) -> View {
 pub(crate) fn sheet_agents(ed: Editor, format: editor::sheets::Format) -> View {
     chat(ed, Some(format))
 }
+fn suggestion_card() -> View {
+    view()
+        .rounded(px(12.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(rgb(tone(LINE)))
+        .bg(rgb(tone(PAPER)))
+}
+
+fn suggestion_header(title: &'static str, glyph: &str) -> View {
+    feedback(row())
+        .test_id(title)
+        .h(px(theme::SECTION))
+        .px(px(12.))
+        .gap(px(12.))
+        .hover(|v| v.bg(rgb(tone(theme::HOVER))))
+        .active(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
+        .child(icon(glyph, 16., MUTED))
+        .child(label(title).text_size(px(13.)).flex_1())
+}
+
 fn chat(ed: Editor, workspace: Option<editor::sheets::Format>) -> View {
     let options = signal(false);
     let adding = signal(false);
@@ -45,8 +66,8 @@ fn chat(ed: Editor, workspace: Option<editor::sheets::Format>) -> View {
                             .w(px(40.))
                             .h(px(40.))
                             .rounded(px(20.))
-                            .bg(rgb(tone(SELECT)))
-                            .child(icon(glyph!("chat-shapes"), 20., BLUE)),
+                            .bg(rgb(tone(theme::FIELD)))
+                            .child(icon(glyph!("chat-shapes"), 20., theme::focus())),
                     )
                     .child(bold(guide.title).text_size(px(15.))),
             );
@@ -62,19 +83,15 @@ fn chat(ed: Editor, workspace: Option<editor::sheets::Format>) -> View {
                     ]
                     .into_iter()
                     .map(move |(title, glyph)| {
-                        outline()
-                            .test_id(title)
-                            .h(px(42.))
-                            .px(px(12.))
-                            .gap(px(12.))
+                        suggestion_header(title, glyph)
+                            .border_1()
+                            .border_color(rgb(tone(LINE)))
                             .rounded(px(12.))
-                            .hover(|v| v.bg(rgb(tone(GRAY))))
+                            .h(px(42.))
                             .on_press(move || {
                                 draft.set(tr(title).into());
                                 field.focus();
                             })
-                            .child(icon(glyph, 16., MUTED))
-                            .child(label(title).text_size(px(13.)).flex_1())
                     }),
                 );
             }
@@ -83,33 +100,15 @@ fn chat(ed: Editor, workspace: Option<editor::sheets::Format>) -> View {
                     .iter()
                     .enumerate()
                     .map(move |(i, &(title, svg, cmds))| {
-                        view()
-                            .rounded(px(12.))
-                            .bg(move || {
-                                rgb(tone(if active.get() == Some(i) {
-                                    SELECT
-                                } else {
-                                    PAPER
-                                }))
-                            })
+                        suggestion_card()
                             .child(
-                                outline().test_id(title)
-                                    .h(px(42.))
-                                    .px(px(12.))
-                                    .gap(px(8.))
-                                    .rounded(px(12.))
-                                    .hover(|v| v.bg(rgb(tone(GRAY))))
+                                suggestion_header(title, svg)
                                     .on_press(move || {
                                         active.update(|n| {
                                             *n = if *n == Some(i) { None } else { Some(i) }
                                         })
                                     })
-                                    .child(icon(svg, 16., MUTED).mr(px(4.)))
-                                    .child(label(title).text_size(px(13.)).text_color(move || {
-                                        rgb(tone(if active.get() == Some(i) { BLUE } else { INK }))
-                                    }))
-                                    .child(spacer())
-                                    .child(icon(glyph!("chevron-down"), 12., 0xbbbbbb).rotate(
+                                    .child(icon(glyph!("chevron-down"), 12., MUTED).rotate(
                                         move || {
                                             deg(if active.get() == Some(i) { 180. } else { 0. })
                                         },
@@ -118,12 +117,11 @@ fn chat(ed: Editor, workspace: Option<editor::sheets::Format>) -> View {
                             .child(when(
                                 move || active.get() == Some(i),
                                 move || {
-                                    view().p(px(8.)).gap(px(4.)).children(cmds.iter().map(
+                                    view().px(px(8.)).pb(px(8.)).gap(px(4.)).children(cmds.iter().map(
                                         move |&s| {
                                             button().test_id(s)
-                                                .border_1()
-                                                .border_color(rgb(tone(LINE)))
-                                                .h(px(24.))
+                                                .bg(rgb(tone(GRAY)))
+                                                .h(px(theme::CONTROL))
                                                 .items_start()
                                                 .px(px(12.))
                                                 .on_press(move || {

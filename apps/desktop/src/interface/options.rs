@@ -1,3 +1,4 @@
+mod rulers;
 use crate::*;
 use chrome::{dark, entry};
 #[derive(Clone, Copy)]
@@ -13,6 +14,11 @@ pub struct Options {
     pub pixel_snap: Signal<bool>,
     pub snap: Signal<bool>,
     pub rulers: Signal<bool>,
+    pub compact_nav: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub file_tabs: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub files: Signal<workspace::tabs::Session>,
     pub grid: Signal<bool>,
     pub outlines: Signal<bool>,
     pub outline_hidden: Signal<bool>,
@@ -31,6 +37,9 @@ impl Editor {
             ("Layout guides", o.guides, "⇧G"),
             ("Rulers", o.rulers, "⇧R"),
             ("Additional labels", o.labels, ""),
+            ("Compact navigation", o.compact_nav, ""),
+            #[cfg(not(target_arch = "wasm32"))]
+            ("File tabs", o.file_tabs, ""),
             ("Comments", o.comments, "⇧C"),
             ("Show outlines", o.outlines, "⇧⌘O"),
             ("Include hidden layers", o.outline_hidden, ""),
@@ -52,6 +61,11 @@ impl Options {
             pixel_snap: signal(true),
             snap: signal(true),
             rulers: signal(false),
+            compact_nav: signal(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            file_tabs: signal(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            files: signal(Default::default()),
             grid: signal(true),
             outlines: signal(false),
             outline_hidden: signal(true),
@@ -290,6 +304,7 @@ impl Editor {
 
 fn zoom_toggle(ed: Editor, title: &'static str, flag: Signal<bool>, key: &'static str) -> View {
     feedback(row())
+        .test_id(title)
         .h(px(24.))
         .gap(px(6.))
         .px(px(4.))
@@ -320,7 +335,7 @@ pub fn zoom(ed: Editor) -> View {
     let selection = ed.selected.get().is_some();
     let height = (window().height.0 - 88.).clamp(
         110.,
-        62. + 24. * (14. + if selection { 1. } else { 0. }) + 32.,
+        62. + 24. * (14. + labels.len() as f32 + if selection { 1. } else { 0. }) + 32.,
     );
     dark(200.)
         .absolute()
@@ -461,9 +476,9 @@ pub fn grid(ed: Editor) -> AnyElement {
         if ed.preview.get() || (!rules && !pixels) {
             return body;
         }
+        let range = rules.then(|| computed(move || rulers::selection(ed)));
         let cam = if rules { ed.camera.get() } else { (0., 0.) };
-        let w = ed.canvas_width();
-        let h = ed.canvas_height();
+        let [_, _, w, h] = ed.canvas_viewport();
         for vertical in [false, true] {
             let (len, c) = if vertical { (h, cam.1) } else { (w, cam.0) };
             if pixels {
@@ -487,30 +502,8 @@ pub fn grid(ed: Editor) -> AnyElement {
                     }
                 })))
             }
-            if rules {
-                let step = 10f32.powf((48. / z).log10().ceil());
-                let first = ((c - len / 2. / z) / step).ceil();
-                let bar = view().absolute().bg(rgb(tone(PAPER)));
-                let bar = if vertical {
-                    bar.w(px(19.)).h_full()
-                } else {
-                    bar.h(px(19.)).w_full()
-                };
-                body = body.child(
-                    bar.children((0..=(len / (step * z)) as usize).map(move |i| {
-                        let value = (first + i as f32) * step;
-                        let p = px(len / 2. + (value - c) * z);
-                        let t = text(format!("{value:.0}"))
-                            .text_size(px(9.))
-                            .text_color(rgb(tone(MUTED)))
-                            .absolute();
-                        if vertical {
-                            t.top(p).rotate(deg(-90.))
-                        } else {
-                            t.left(p).top(px(4.))
-                        }
-                    })),
-                )
+            if let Some(range) = range {
+                body = body.child(rulers::bar(range, vertical, len, c, z));
             }
         }
         body
@@ -523,7 +516,7 @@ pub fn share(ed: Editor) -> View {
             "Share page",
             ed.pages.with(|pages| pages[ed.page.get()].clone()),
         ),
-        Some(i) if ed.others.with(Vec::is_empty) => ("Share selection", ed.get(i).name),
+        Some(i) if ed.others.with(Vec::is_empty) => ("Share selection", ed.get(i).name.clone()),
         Some(_) => {
             let n = ed.others.with(Vec::len) + 1;
             ("Share selection", locale::with_value("{} layers", n))

@@ -185,7 +185,8 @@ fn generate(l: &Layer, id: usize, target: Target) -> (String, String) {
                 7 if svg || l.has_vector_path() => format!("stroke-width: {}px", k.weight),
                 8 if svg => {
                     let d = if target == Target::Border && k.radius > 0 {
-                        (l.style.stroke_position as f64 - 1.) * l.style.weight as f64 / 2.
+                        (l.style.stroke_position as f64 - 1.) * f64::from(l.style.stroke_width())
+                            / 2.
                     } else {
                         0.
                     };
@@ -293,7 +294,7 @@ impl Envelope {
                 };
                 e.stroke = e
                     .stroke
-                    .max((k.weight as f64 - l.style.weight as f64) * factor);
+                    .max((k.weight as f64 - f64::from(l.style.stroke_width())) * factor);
             }
         }
         e

@@ -147,15 +147,25 @@ pub(in super::super) fn curve_handles(ed: Editor, i: usize) -> AnyElement {
                                 }
                                 let w = l.exact(2) as f32 * z;
                                 let h = l.exact(3) as f32 * z;
-                                if let Some(c) = l.style.curves.as_mut().and_then(|m| m.get_mut(&n))
+                                let fields = &mut **l;
+                                if let Some(c) =
+                                    fields.style.curves.as_mut().and_then(|m| m.get_mut(&n))
                                 {
-                                    let dx = a + x - sx - w * 0.5;
-                                    let dy = b + y - sy - h * 0.5;
-                                    let (sin, cos) = (l.angle as f32).to_radians().sin_cos();
+                                    let (mut dx, mut dy) =
+                                        (a + x - sx - w * 0.5, b + y - sy - h * 0.5);
+                                    if e.modifiers.shift {
+                                        let (ax, ay) = point(true);
+                                        let (u, v) = (ax - w * 0.5, ay - h * 0.5);
+                                        let (tx, ty) =
+                                            micron_vector::snap_tangent((dx - u, dy - v));
+                                        dx = u + tx;
+                                        dy = v + ty;
+                                    }
+                                    let (sin, cos) = (fields.angle as f32).to_radians().sin_cos();
                                     let u = (0.5 + (cos * dx + sin * dy) / w).clamp(0., 1.);
                                     let v = (0.5 + (cos * dy - sin * dx) / h).clamp(0., 1.);
-                                    c[side * 2] = if l.flip_x { 1. - u } else { u };
-                                    c[side * 2 + 1] = if l.flip_y { 1. - v } else { v };
+                                    c[side * 2] = if fields.flip_x { 1. - u } else { u };
+                                    c[side * 2 + 1] = if fields.flip_y { 1. - v } else { v };
                                     if ed.vector.get() == Some(i) && !e.modifiers.alt {
                                         let anchor = if n + side == l.points.len() - 1
                                             && micron_vector::closed(&l.points)

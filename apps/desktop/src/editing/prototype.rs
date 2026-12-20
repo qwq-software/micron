@@ -1,4 +1,5 @@
 use crate::*;
+pub(crate) mod controls;
 use document::{Interaction, Trigger, Variable};
 
 fn compare(actual: &str, op: &str, rhs: &str) -> bool {
@@ -36,7 +37,8 @@ fn operand<'a>(expr: &'a str, target: &Variable, vars: &'a [Variable]) -> Option
     }
     let id = reference(expr)?;
     let source = vars.iter().find(|v| v.id == id)?;
-    ((source.property() == "Fill") == (target.property() == "Fill"))
+    source
+        .same_value_type(target)
         .then_some(source.value.as_str())
 }
 pub(crate) fn display_expr(expr: &str, vars: &[Variable]) -> String {
@@ -106,7 +108,12 @@ fn execute(vars: &mut [Variable], actions: &[(u64, String)]) -> Result<(), ()> {
         let index = vars.iter().position(|v| v.id == *id).ok_or(())?;
         let v = &vars[index];
         let expr = operand(expr, v, vars).ok_or(())?;
-        let next_value = if v.property() == "Fill" {
+        let next_value = if v.property() == "Easing" {
+            if !document::formula::EASINGS.contains(&expr) {
+                return Err(());
+            }
+            expr.to_string()
+        } else if v.property() == "Fill" {
             if expr.len() != 6 || !expr.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(());
             }
@@ -129,7 +136,10 @@ fn execute(vars: &mut [Variable], actions: &[(u64, String)]) -> Result<(), ()> {
         };
         vars[index].value = next_value;
         vars[index].alias = None;
-        if vars.iter().any(|v| v.alias == Some(*id)) && !document::resolve(vars) {
+        vars[index].formula = None;
+        if vars.iter().any(|v| v.dependencies().any(|dep| dep == *id))
+            && !document::formula::update_dependents(vars, *id)
+        {
             return Err(());
         }
     }
@@ -164,20 +174,21 @@ pub fn trigger(ed: Editor, i: usize, event: Trigger) {
         let mut l = ed.motion.preview_layer(id).unwrap_or_else(|| ed.get(id));
         candidate = l.parent;
         if l.target.is_none()
-            && l.interaction
-                .as_ref()
-                .is_none_or(|r| r.actions.is_empty() && r.else_actions.is_empty())
+            && l.interaction.as_ref().is_none_or(|r| {
+                r.cue_ms.is_none() && r.actions.is_empty() && r.else_actions.is_empty()
+            })
             && let Some(source) = l.master_part.or(l.source)
         {
             let master = ed.get(source);
             l.target = master.target;
-            l.interaction = master.interaction;
+            l.interaction = master.interaction.clone();
         }
         let rule = l.interaction.clone().unwrap_or_default();
         let target = l
             .target
             .filter(|&t| t != id && ed.page_ids().contains(&t) && ed.visible(t));
         if target.is_none()
+            && rule.cue_ms.is_none()
             && (l.target.is_some() || (rule.actions.is_empty() && rule.else_actions.is_empty()))
         {
             continue;
@@ -222,9 +233,36 @@ pub fn trigger(ed: Editor, i: usize, event: Trigger) {
                 return;
             }
         }
+        if target.is_none()
+            && let Some(at) = rule.cue_ms
+        {
+            ed.motion.seek(i32::from(at).min(motion::duration(ed)));
+        }
         let Some(target) = target else { return };
         break (id, l, rule, target);
     };
+    let mut rule = rule;
+    if rule.smart_ms.is_some() {
+        let mode = variables::selection_modes_by_id(ed, &[i]);
+        let token = |key: &str| {
+            let id = layer.bindings.get(key)?;
+            let v = ed
+                .motion
+                .runtime
+                .with(|vs| vs.get(id).cloned())
+                .or_else(|| ed.vars.with(|vs| vs.iter().find(|v| v.id == *id).cloned()))?;
+            Some(v.value_in_mode(mode.get(&i).map(String::as_str)).to_owned())
+        };
+        if let Some(ms) = token("Duration").and_then(|s| s.parse().ok()) {
+            rule.smart_ms = (ms > 0).then_some(ms)
+        }
+        ed.motion.tween_ease.set(match token("Easing").as_deref() {
+            Some("linear") => 0,
+            Some("ease-in") => 1,
+            Some("ease-out") => 2,
+            _ => 3,
+        });
+    }
     if rule.overlay {
         ed.motion.overlay.set(Some(target))
     } else if layer.instance
@@ -241,6 +279,9 @@ pub fn trigger(ed: Editor, i: usize, event: Trigger) {
                 .map(|root| (ms, transition(ed, root, target)))
         });
         motion::jump(ed, target);
+        if let Some(at) = rule.cue_ms {
+            ed.motion.seek(i32::from(at).min(motion::duration(ed)))
+        }
         if let Some((ms, from)) = tween {
             ed.motion.animate(from, ms)
         }
@@ -278,14 +319,21 @@ fn parse(input: &str, vars: &[Variable]) -> Result<Option<(u64, String)>, ()> {
             .filter(|v| format!("{}/{}", v.group, v.name) == name);
         let source = sources.next().ok_or(())?;
         if sources.next().is_some()
-            || (source.property() == "Fill") != (target.property() == "Fill")
-            || (source.property() == "Fill" && !matches!(op, "" | "!="))
+            || !source.same_value_type(target)
+            || (matches!(source.property(), "Fill" | "Easing") && !matches!(op, "" | "!="))
         {
             return Err(());
         }
         return Ok(Some((id, format!("{op}@{}", source.id))));
     }
-    if if target.property() == "Fill" {
+    let value = if target.property() == "Duration" {
+        value.strip_suffix("ms").unwrap_or(value)
+    } else {
+        value
+    };
+    if if target.property() == "Easing" {
+        !matches!(op, "" | "!=") || !document::formula::EASINGS.contains(&value)
+    } else if target.property() == "Fill" {
         !matches!(op, "" | "!=")
             || value.len() != 6
             || !value.bytes().all(|c| c.is_ascii_hexdigit())
@@ -306,7 +354,7 @@ pub(crate) fn options_menu(ed: Editor) -> View {
         return view();
     };
     let layer = ed.get(i);
-    let rule = layer.interaction.unwrap_or_default();
+    let rule = layer.interaction.clone().unwrap_or_default();
     match ed.popup.get() {
         "Prototype position" => menu::choices(
             ed,
@@ -471,7 +519,7 @@ pub fn settings(ed: Editor, i: usize, l: &Layer) -> View {
     });
     let invalid = signal(false);
     let apply = move |s: &str| {
-        let mut next = ed.get(i).interaction.unwrap_or_default();
+        let mut next = ed.get(i).interaction.clone().unwrap_or_default();
         let old = next.clone();
         let bad = ed.vars.with(|vs| set_guard(&mut next, s, vs)).is_err();
         invalid.set(bad);
@@ -482,6 +530,45 @@ pub fn settings(ed: Editor, i: usize, l: &Layer) -> View {
     view()
         .gap(px(7.))
         .child(events)
+        .child(
+            row()
+                .child(label("Seek on trigger (ms)"))
+                .child(spacer())
+                .child(
+                    input()
+                        .test_id("Motion cue")
+                        .w(px(68.))
+                        .h(px(24.))
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .text_size(px(11.))
+                        .text_color(rgb(tone(INK)))
+                        .bg(rgb(tone(GRAY)))
+                        .placeholder("—")
+                        .value(move || {
+                            ed.get(i)
+                                .interaction
+                                .as_ref()
+                                .and_then(|r| r.cue_ms)
+                                .map(|t| t.to_string())
+                                .unwrap_or_default()
+                        })
+                        .on_submit(move |s: &str| {
+                            let cue = if s.trim().is_empty() {
+                                None
+                            } else if let Ok(n) = s.trim().parse::<u16>()
+                                && i32::from(n) <= motion::duration(ed)
+                            {
+                                Some(n)
+                            } else {
+                                return ed.notify("Invalid value");
+                            };
+                            ed.edit(i, |l| {
+                                l.interaction.get_or_insert_with(Default::default).cue_ms = cue
+                            })
+                        }),
+                ),
+        )
         .child(selector(
             ed,
             "Prototype action",
@@ -502,7 +589,28 @@ pub fn settings(ed: Editor, i: usize, l: &Layer) -> View {
                 },
             ));
             if let Some(ms) = rule.smart_ms {
-                v.child(duration_field(ed, i, ms))
+                let mut panel = v.child(duration_field(ed, i, ms));
+                for key in ["Duration", "Easing"] {
+                    if let Some(id) = l.bindings.get(key).copied() {
+                        let msg = ed.vars.with(|vs| {
+                            vs.iter()
+                                .find(|v| v.id == id)
+                                .map(|v| format!("{} · {}  ×", v.name, v.value))
+                                .unwrap_or_default()
+                        });
+                        panel = panel.child(
+                            button()
+                                .h(px(24.))
+                                .on_press(move || {
+                                    ed.edit(i, |l| {
+                                        l.bindings.remove(key);
+                                    })
+                                })
+                                .child(text(msg).text_size(px(11.)).text_color(rgb(PURPLE))),
+                        );
+                    }
+                }
+                panel
             } else {
                 v
             }
@@ -668,7 +776,7 @@ fn action_list(ed: Editor, i: usize, otherwise: bool, items: &[(u64, String)]) -
                 .on_submit(move |s: &str| match ed.vars.with(|vs| assignments(s, vs)) {
                     Ok(actions) => {
                         bad.set(false);
-                        let mut rule = ed.get(i).interaction.unwrap_or_default();
+                        let mut rule = ed.get(i).interaction.clone().unwrap_or_default();
                         if otherwise && rule.condition.is_none() {
                             return;
                         }
@@ -827,7 +935,7 @@ fn change_variant(ed: Editor, i: usize, target: usize, ms: Option<u16>) {
             l.y = root.y + next.y - dst.y
         }
         l.target = next.target;
-        l.interaction = next.interaction;
+        l.interaction = next.interaction.clone();
         std::sync::Arc::make_mut(&mut state).insert(id, l);
     }
     ed.motion.variants.set(state);
@@ -873,6 +981,21 @@ fn compound_guards_are_bounded_and_and_precedes_or() {
     )
     .unwrap();
     assert!(!matches_condition(&r, &vars));
+}
+#[test]
+fn prototype_timing_values_respect_types() {
+    let mut vs = variables::defaults();
+    vs[0].group = "Duration".into();
+    vs[1].group = "Easing".into();
+    vs[1].value = "linear".into();
+    vs[2].group = "Duration".into();
+    let mut vs = document::formula::draft(&vs, 2, "=Duration/Control * 2").unwrap();
+    assert!(parse("Duration/Control=@Easing/Small", &vs).is_err());
+    let a = parse("Duration/Control=150ms", &vs).unwrap().unwrap();
+    let b = parse("Easing/Small=ease-in", &vs).unwrap().unwrap();
+    execute(&mut vs, &[a, b]).unwrap();
+    assert_eq!(vs[2].value, "300");
+    assert_eq!(vs[1].value, "ease-in");
 }
 #[test]
 fn references_follow_renames_and_prior_actions() {
@@ -931,6 +1054,7 @@ fn action_only_control_obeys_guard_and_resets_on_exit() {
         let vars = variables::defaults();
         let mut control = Layer::new("Counter", 0);
         control.interaction = Some(Interaction {
+            cue_ms: Some(310),
             condition: parse("Radius/Control<6", &vars).unwrap(),
             actions: assignments("Radius/Control=+1; Radius/Small=7", &vars).unwrap(),
             else_actions: assignments("Radius/Small=9", &vars).unwrap(),
@@ -943,6 +1067,7 @@ fn action_only_control_obeys_guard_and_resets_on_exit() {
         for _ in 0..3 {
             trigger(ed, 0, Trigger::Click);
         }
+        assert_eq!(ed.motion.time.get(), 310);
         assert_eq!(ed.motion.runtime.get()[&0].value, "6");
         assert_eq!(ed.motion.runtime.get()[&1].value, "9");
         assert!(ed.vars.get() == vars);

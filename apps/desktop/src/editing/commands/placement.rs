@@ -144,7 +144,8 @@ fn prepare(
                     l.parent = if over { frame.parent } else { Some(*target) };
                     l.style.absolute = over && frame.parent.is_some();
                 }
-                for field in [&mut l.source, &mut l.master_part, &mut l.target] {
+                let data = &mut *l;
+                for field in [&mut data.source, &mut data.master_part, &mut data.target] {
                     if let Some(next) = field.and_then(|j| ids.get(&j)) {
                         *field = Some(*next)
                     }

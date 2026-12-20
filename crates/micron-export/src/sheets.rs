@@ -28,7 +28,7 @@ pub fn render(out: &mut String, layer: &Layer, id: usize) {
         outline(layer)
     );
     match sheet {
-        CanvasSheet::Code(_) | CanvasSheet::Wgsl(_) => {
+        CanvasSheet::Code(_) => {
             let _ = write!(
                 out,
                 r##"<defs><pattern id="dots{id}" width="10.5" height="10.5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="#c7ddff"/></pattern></defs><rect width="{w}" height="{h}" fill="url(#dots{id})"/>"##

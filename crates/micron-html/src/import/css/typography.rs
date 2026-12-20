@@ -16,7 +16,21 @@ pub(super) fn length(value: &str, em: f32) -> Option<f32> {
     px(value)
 }
 
-pub(super) fn family(names: &str) -> Option<usize> {
+pub(super) fn apply_family(font: &mut Font, v: &str) {
+    let name = v
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(['\'', '"']);
+    font.family = family(v).unwrap_or_default();
+    font.typography.family = if family(name).is_none() {
+        document::font_index(name).1
+    } else {
+        None
+    };
+}
+fn family(names: &str) -> Option<usize> {
     names.split(',').find_map(|name| {
         let name = name.trim().trim_matches(['\'', '"']);
         let family = match name {
@@ -102,7 +116,10 @@ pub(super) fn shorthand(
     if rest.is_empty() || size <= 0. {
         return None;
     }
-    font.family = family(rest).unwrap_or_default();
+    apply_family(font, rest);
+    font.typography.axes.clear();
+    font.typography.no_kerning = false;
+    font.typography.small_caps = false;
     font.weight = w;
     font.size = size;
     font.size_id = None;

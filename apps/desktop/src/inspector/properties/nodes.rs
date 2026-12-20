@@ -32,16 +32,43 @@ fn move_nodes(ed: Editor, i: usize, axis: usize, value: Option<f32>, align: usiz
     if !target.is_finite() || target.abs() > 1_000_000. {
         return;
     }
+    apply_positions(ed, i, &l, &points, ids, axis, |_| target)
+}
+
+fn distribute(ed: Editor, i: usize, axis: usize) {
+    if !gestures::vector::writable(ed, i) {
+        return;
+    }
+    let l = ed.get(i);
+    let p = positions(&l);
+    let mut ids = ed.vertices.get();
+    if ids.len() < 3 || ids.iter().any(|&n| n >= p.len()) {
+        return;
+    }
+    ids.sort_by(|&a, &b| p[a][axis].total_cmp(&p[b][axis]));
+    let start = p[ids[0]][axis];
+    let step = (p[ids[ids.len() - 1]][axis] - start) / (ids.len() - 1) as f32;
+    apply_positions(ed, i, &l, &p, ids, axis, |k| start + k as f32 * step)
+}
+
+fn apply_positions(
+    ed: Editor,
+    i: usize,
+    l: &Layer,
+    points: &[[f32; 2]],
+    ids: Vec<usize>,
+    axis: usize,
+    target: impl Fn(usize) -> f32,
+) {
     let mut offsets = vec![None; points.len()];
-    for n in ids {
-        let d = target - points[n][axis];
+    for (k, n) in ids.into_iter().enumerate() {
+        let d = target(k) - points[n][axis];
         if d.abs() > 0.0001 {
-            offsets[n] = Some(if axis == 0 { (d, 0.) } else { (0., d) });
+            offsets[n] = Some(if axis == 0 { (d, 0.) } else { (0., d) })
         }
     }
     if offsets.iter().any(Option::is_some)
-        && let Some(next) =
-            micron_vector::translate_nodes(&l, |n| offsets.get(n).copied().flatten())
+        && let Some(next) = micron_vector::translate_nodes(l, |n| offsets.get(n).copied().flatten())
     {
         ed.edit(i, |l| *l = next);
     }
@@ -189,59 +216,40 @@ pub(super) fn inspector(ed: Editor, i: usize) -> View {
             view()
                 .gap(px(4.))
                 .child(caption("Alignment"))
-                .child(
-                    row()
-                        .gap(px(8.))
-                        .child(position::group(
-                            ed,
-                            [
-                                ("Left", glyph!("layout-align-left")),
-                                ("Center", glyph!("layout-align-center")),
-                                ("Right", glyph!("layout-align-right")),
-                            ],
-                            align,
-                        ))
-                        .child(position::group(
-                            ed,
-                            [
-                                ("Top", glyph!("layout-align-top")),
-                                ("Middle", glyph!("layout-align-middle")),
-                                ("Bottom", glyph!("layout-align-bottom")),
-                            ],
-                            move |n, shift| align(n + 3, shift),
-                        ))
-                        .child(action(
-                            "Distribute vertically",
-                            glyph!("layout-distribute-vertical"),
-                            move || {
-                                let l = ed.get(i);
-                                if !gestures::vector::writable(ed, i) {
-                                    return;
-                                }
-                                let p = positions(&l);
-                                let mut ids = ed.vertices.get();
-                                if ids.len() < 3 || ids.iter().any(|&n| n >= p.len()) {
-                                    return;
-                                }
-                                ids.sort_by(|&a, &b| p[a][1].total_cmp(&p[b][1]));
-                                let start = p[ids[0]][1];
-                                let step =
-                                    (p[ids[ids.len() - 1]][1] - start) / (ids.len() - 1) as f32;
-                                let mut offsets = vec![None; p.len()];
-                                for (j, &n) in ids.iter().enumerate() {
-                                    let dy = start + j as f32 * step - p[n][1];
-                                    offsets[n] = (dy.abs() > 0.0001).then_some((0., dy));
-                                }
-                                if offsets.iter().any(Option::is_some)
-                                    && let Some(next) = micron_vector::translate_nodes(&l, |n| {
-                                        offsets.get(n).copied().flatten()
-                                    })
+                .child(position::alignment(ed, align))
+                .child(when(
+                    move || ed.vertices.with(|v| v.len() >= 3),
+                    move || {
+                        row()
+                            .gap(px(6.))
+                            .child(caption("Distribute").flex_1())
+                            .child(action(
+                                "Distribute horizontally",
+                                glyph!("spacing-x"),
+                                move || distribute(ed, i, 0),
+                            ))
+                            .child(action(
+                                "Distribute vertically",
+                                glyph!("spacing-y"),
+                                move || distribute(ed, i, 1),
+                            ))
+                    },
+                ))
+                .child(when(
+                    move || compound::multiple(&ed.get(i)) && !ed.vertices.with(Vec::is_empty),
+                    move || {
+                        button()
+                            .test_id("Select subpath")
+                            .on_press(move || {
+                                if let Some(&n) = ed.vertices.get().first()
+                                    && let Some(range) = compound::contour_nodes(&ed.get(i), n)
                                 {
-                                    ed.edit(i, |l| *l = next);
+                                    ed.vertices.set(range.collect())
                                 }
-                            },
-                        )),
-                )
+                            })
+                            .child(label("Select subpath"))
+                    },
+                ))
                 .child(caption("Position").mt(px(4.)))
                 .child(
                     row()

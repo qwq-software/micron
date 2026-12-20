@@ -25,9 +25,10 @@ pub fn pull_curve(source: &Layer, n: usize, t: Option<f32>, (dx, dy): Point) -> 
     let x = (c * dx + s * dy) / l.exact(2).max(0.001) as f32 * if l.flip_x { -1. } else { 1. };
     let y = (c * dy - s * dx) / l.exact(3).max(0.001) as f32 * if l.flip_y { -1. } else { 1. };
     let &(a, b) = l.points.get(n)?;
-    let map = l.style.curves.get_or_insert_with(Default::default);
+    let data = &mut *l;
+    let map = data.style.curves.get_or_insert_with(Default::default);
     if let Some(t) = t {
-        let &(u, v) = l.points.get(n + 1)?;
+        let &(u, v) = data.points.get(n + 1)?;
         // Moving both controls by the same amount displaces B(t) by 3t(1-t) times that amount.
         let t = t.clamp(0.05, 0.95);
         let weight = 3. * t * (1. - t);
@@ -42,16 +43,16 @@ pub fn pull_curve(source: &Layer, n: usize, t: Option<f32>, (dx, dy): Point) -> 
             p[1] += y / weight;
         }
     } else {
-        if let Some(&(u, v)) = l.points.get(n + 1) {
+        if let Some(&(u, v)) = data.points.get(n + 1) {
             let p = map.entry(n).or_insert([a, b, u, v]);
             p[0] = a + x;
             p[1] = b + y;
         }
         if let Some(prev) = n
             .checked_sub(1)
-            .or_else(|| closed(&l.points).then(|| l.points.len() - 2))
+            .or_else(|| closed(&data.points).then(|| data.points.len() - 2))
         {
-            let (u, v) = l.points[prev];
+            let (u, v) = data.points[prev];
             let p = map.entry(prev).or_insert([u, v, a, b]);
             p[2] = a - x;
             p[3] = b - y;
@@ -226,14 +227,25 @@ pub fn path_copy(mut l: Layer) -> Option<Layer> {
     let p = crate::editable_points(&l)?;
     crate::set_path(&mut l, p);
     if l.filled && l.points.len() >= 3 && !closed(&l.points) {
-        l.points.push(l.points[0]);
+        let first = l.points[0];
+        l.points.push(first);
     }
     Some(l)
 }
 pub fn sample(l: &Layer, n: usize, t: f32) -> Point {
     let ((x, y), (a, b)) = (l.points[n], l.points[n + 1]);
+    interpolate(
+        (x, y),
+        (a, b),
+        l.style.curves.as_ref().and_then(|c| c.get(&n)),
+        t,
+    )
+}
+
+/// Use the same polynomial for editor handles, stroke profiles and boolean contours.
+pub(crate) fn interpolate((x, y): Point, (a, b): Point, curve: Option<&[f32; 4]>, t: f32) -> Point {
     let s = 1. - t;
-    if let Some(&[u, v, r, q]) = l.style.curves.as_ref().and_then(|c| c.get(&n)) {
+    if let Some(&[u, v, r, q]) = curve {
         (
             s * s * s * x + 3. * s * s * t * u + 3. * s * t * t * r + t * t * t * a,
             s * s * s * y + 3. * s * s * t * v + 3. * s * t * t * q + t * t * t * b,

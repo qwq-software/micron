@@ -89,6 +89,7 @@ pub struct Catalog {
     pub category: Signal<String>,
     pub kind: Signal<String>,
     pub price: Signal<String>,
+    pub trial: Signal<Option<library::playground::Source>>,
     pub detail: Signal<Option<usize>>,
     pub recent: Signal<Vec<usize>>,
 }
@@ -108,6 +109,7 @@ impl Catalog {
             category: signal(String::new()),
             kind: signal(String::new()),
             price: signal(String::new()),
+            trial: signal(None),
             detail: signal(None),
             recent: signal(vec![]),
         }
@@ -222,13 +224,15 @@ impl AssetExt for Asset {
             item.font_size = 14;
             item.content = self.label.clone();
             item.filled = false;
-            item.style.runs.push(document::Run {
+            let run = document::Run {
+                custom_family: item.style.typography.family.clone(),
                 start: 0,
                 end: item.content.len(),
                 color: self.ink,
                 family: item.style.family,
                 weight: item.weight(),
-            });
+            };
+            item.style.runs.push(run);
             item.h = 20;
             item.w = (self.label.chars().count() as i32 * 8 + 2).min(self.width);
             item.x = (self.width - item.w) / 2;
@@ -237,24 +241,7 @@ impl AssetExt for Asset {
         vec![frame, item]
     }
     fn insert(&self, ed: Editor) {
-        let mut ls = self.layers(ed.page.get());
-        let mut child = ls.pop().unwrap();
-        let mut frame = ls.pop().unwrap();
-        let (x, y) = ed.camera.get();
-        frame.x = x as i32 - frame.w / 2;
-        frame.y = y as i32 - frame.h / 2;
-        ed.add(frame);
-        let i = ed.selected.get().unwrap();
-        let root = ed.get(i);
-        child.parent = Some(i);
-        child.x += root.x;
-        child.y += root.y;
-        let j = ed.layers.with(Vec::len);
-        ed.layers.update(|ls| ls.push(child));
-        ed.order.update(|o| o.push(j));
-        ed.open_layers.update(|v| v.push(i));
-        ed.relayout(None);
-        ed.tab.set(0)
+        library::playground::insert_kit(ed, self.layers(ed.page.get()));
     }
 }
 fn menu_row(name: String, selected: bool, action: impl Fn() + 'static) -> View {

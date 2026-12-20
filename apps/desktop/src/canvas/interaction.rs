@@ -1,4 +1,5 @@
 use crate::*;
+mod bands;
 mod smart;
 pub(crate) use smart::{smart_handles, spacing_drag};
 use std::time::Duration;
@@ -171,7 +172,7 @@ fn measurement_is_symmetric_and_preserves_both_insets() {
 
 use ui::{TouchEvent, TouchPhase};
 mod layer_drag;
-pub use layer_drag::{INDENT, ROW_HEIGHT, tree_drag};
+pub use layer_drag::{ROW_HEIGHT, indent, tree_drag};
 pub fn port(ed: Editor, i: usize) -> View {
     view()
         .absolute()
@@ -265,7 +266,7 @@ fn spacing(l: &Layer, a: usize) -> i32 {
     match a {
         4 => l.gap,
         6 => l.style.gap_y,
-        _ => l.style.insets.unwrap_or([l.style.padding; 4])[a],
+        _ => l.style.padding_edges()[a],
     }
 }
 
@@ -274,7 +275,7 @@ fn set_spacing(l: &mut Layer, a: usize, value: i32, scope: PaddingScope) {
         4 => l.gap = value.clamp(if l.flow == 3 { 0 } else { -10000 }, 10000),
         6 => l.style.gap_y = value.clamp(0, 10000),
         _ => {
-            let mut edges = l.style.insets.unwrap_or([l.style.padding; 4]);
+            let mut edges = l.style.padding_edges();
             edges[a] = value;
             match scope {
                 PaddingScope::All => edges.fill(value),
@@ -293,240 +294,326 @@ pub fn style_handles(ed: Editor, i: usize) -> View {
         .w_full()
         .h_full()
         .pointer_events(PointerEvents::BoxNone);
+
     let gaps = computed(move || {
         if !ed.get(i).style.container {
-            return [None; 2];
+            return [Vec::new(), Vec::new()];
         }
         let ids = ed.children_of(i);
-        ed.layers.with(|ls| layout::gap_centers(ls, i, &ids))
+        ed.layers.with(|ls| layout::gap_marks(ls, i, &ids))
     });
-    for a in 0..7 {
-        let gap_axis = move || usize::from((ed.get(i).flow == 1) != (a == 6));
-        let point = move || {
+    let active = signal(None::<(usize, usize)>);
+    v = v.child(when(
+        move || {
             let l = ed.get(i);
-            let z = ed.zoom_factor();
-            let w = l.w as f32 * z;
-            let h = l.h as f32 * z;
-            let pad = l.style.insets.unwrap_or([l.style.padding; 4])[a.min(3)] as f32 * z;
-            match a {
-                0 => (w * 0.35, (pad / 2.).max(7.)),
-                1 => (w - (pad / 2.).max(7.), h * 0.35),
-                2 => (w * 0.65, h - (pad / 2.).max(7.)),
-                3 => ((pad / 2.).max(7.), h * 0.65),
-                4 | 6 => {
-                    let [x, y] = gaps.get()[gap_axis()].unwrap_or_default();
-                    (x as f32 * z, y as f32 * z)
-                }
-                _ => {
-                    let theta = (l.style.gradient_angle as f32).to_radians();
-                    let r = w.min(h) * 0.38;
-                    (w / 2. + r * theta.cos(), h / 2. + r * theta.sin())
-                }
+            l.style.container && !l.locked && l.w.min(l.h) as f32 * ed.zoom_factor() > 32.
+        },
+        move || bands::bands(ed, i, gaps),
+    ));
+    for a in 0..7 {
+        if matches!(a, 4 | 6) {
+            v = v.child(each(
+                move || {
+                    let axis = usize::from((ed.get(i).flow == 1) != (a == 6));
+                    let z = ed.zoom_factor();
+                    let [left, top, right, bottom] = bands::viewport(ed, i, z);
+                    let mut slots = gaps.with(|g| {
+                        g[axis]
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(k, m)| {
+                                let [x, y] = m.center.map(|v| v as f32 * z);
+                                (x >= left && x <= right && y >= top && y <= bottom).then_some(k)
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    // Keep a captured handle alive if a drag reflows the last row.
+                    if let Some((field, k)) = active.get()
+                        && field == a
+                        && slots.binary_search(&k).is_err()
+                        && !ed.ui.cancelled.get()
+                        && (ed.ui.adjusting.with(Option::is_some)
+                            || ed.ui.spacing_input.get() == Some((i, a)))
+                    {
+                        slots.push(k);
+                    }
+                    slots
+                },
+                |k| *k,
+                move |k, _| style_control(ed, i, a, k.get_untracked(), gaps, active),
+            ));
+        } else {
+            v = v.child(style_control(ed, i, a, 0, gaps, active));
+        }
+    }
+    v
+}
+fn style_control(
+    ed: Editor,
+    i: usize,
+    a: usize,
+    slot: usize,
+    gaps: bands::Marks,
+    active: Signal<Option<(usize, usize)>>,
+) -> View {
+    let mut v = view()
+        .absolute()
+        .w_full()
+        .h_full()
+        .pointer_events(PointerEvents::BoxNone);
+    let gap_axis = move || usize::from((ed.get(i).flow == 1) != (a == 6));
+    let point = move || {
+        let l = ed.get(i);
+        let z = ed.zoom_factor();
+        let w = l.w as f32 * z;
+        let h = l.h as f32 * z;
+        let pad = l.style.padding_edges()[a.min(3)] as f32 * z;
+        match a {
+            0 => (w * 0.35, (pad / 2.).max(7.)),
+            1 => (w - (pad / 2.).max(7.), h * 0.35),
+            2 => (w * 0.65, h - (pad / 2.).max(7.)),
+            3 => ((pad / 2.).max(7.), h * 0.65),
+            4 | 6 => {
+                let [x, y] = gaps.with(|g| {
+                    g[gap_axis()]
+                        .get(slot)
+                        .map(|m| m.center)
+                        .unwrap_or_default()
+                });
+                (x as f32 * z, y as f32 * z)
             }
-        };
-        let scope = signal(PaddingScope::Single);
-        let start = signal(None::<(f32, f32, Layer)>);
+            _ => {
+                let theta = (l.style.gradient_angle as f32).to_radians();
+                let r = w.min(h) * 0.38;
+                let (cx, cy) = l.style.gradient_center(w, h);
+                (cx + r * theta.cos(), cy + r * theta.sin())
+            }
+        }
+    };
+    let scope = signal(PaddingScope::Single);
+    let start = signal(None::<(f32, f32, Layer)>);
+    v = v.child(when(
+        move || {
+            let l = ed.get(i);
+            if start.with(Option::is_some) && !ed.ui.cancelled.get() {
+                return true;
+            }
+            !l.locked
+                && l.w.min(l.h) as f32 * ed.zoom_factor() > 32.
+                && if a == 5 {
+                    l.style.gradient == 1 && l.filled
+                } else {
+                    l.style.container && (a < 4 || gaps.with(|g| g[gap_axis()].get(slot).is_some()))
+                }
+        },
+        move || {
+            let vertical = move || a == 1 || a == 3 || matches!(a, 4 | 6) && gap_axis() == 0;
+            let size = move || {
+                if a == 5 {
+                    (12., 12.)
+                } else if matches!(a, 4 | 6) {
+                    if vertical() { (4., 14.) } else { (14., 4.) }
+                } else if vertical() {
+                    (6., 16.)
+                } else {
+                    (16., 6.)
+                }
+            };
+            let id = [
+                "Inset top",
+                "Inset right",
+                "Inset bottom",
+                "Inset left",
+                "Layout gap",
+                "Gradient direction",
+                "Layout cross gap",
+            ][a];
+            let key = if slot == 0 {
+                id.to_owned()
+            } else {
+                format!("{id} {slot}")
+            };
+            let extra = if matches!(a, 4 | 6) { 3. } else { 0. };
+            view()
+                .absolute()
+                .test_id(&key)
+                .left(move || px(point().0 - size().0 / 2. - extra))
+                .top(move || px(point().1 - size().1 / 2. - extra))
+                .w(move || px(size().0 + extra * 2.))
+                .h(move || px(size().1 + extra * 2.))
+                .child(
+                    view()
+                        .absolute()
+                        .left(px(extra))
+                        .top(px(extra))
+                        .pointer_events(PointerEvents::None)
+                        .w(move || px(size().0))
+                        .h(move || px(size().1))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(PAPER))
+                        .bg(rgb(if a == 5 { BLUE } else { 0xf2488a })),
+                )
+                .cursor(move || {
+                    if a == 5 {
+                        Cursor::Move
+                    } else if vertical() {
+                        Cursor::EwResize
+                    } else {
+                        Cursor::NsResize
+                    }
+                })
+                .on_context_menu(move |e: &ContextMenuEvent| ed.context(Some(i), e))
+                .on_touch(move |e: &TouchEvent| {
+                    if e.phase == TouchPhase::Cancel {
+                        start.set(None);
+                        active.set(None);
+                        ed.cancel_adjustment();
+                        return;
+                    }
+                    let Some(p) = e.points.first() else { return };
+                    let (x, y) = (p.page.x.0, p.page.y.0);
+                    if e.phase == TouchPhase::Start {
+                        active.set(Some((a, slot)));
+                        ed.ui.cancelled.set(false);
+                        ed.ui.adjusting.set(Some((i, ed.get(i))));
+                        start.set(Some((x, y, ed.get(i))));
+                        return;
+                    }
+                    let Some((sx, sy, old)) = start.get() else {
+                        return;
+                    };
+                    if e.phase == TouchPhase::End {
+                        start.set(None)
+                    }
+                    if ed.ui.cancelled.get() {
+                        return;
+                    }
+                    let step = if e.modifiers.shift && !(a < 4 && e.modifiers.alt) {
+                        ed.settings.nudge_step(true) as f32
+                    } else {
+                        1.
+                    };
+                    let distance = if vertical() { x - sx } else { y - sy };
+                    let delta =
+                        ((distance / ed.zoom_factor() / step).round() * step).round() as i32;
+                    let (wx, wy) = ed.world(x, y);
+                    let sides = match (e.modifiers.alt, e.modifiers.shift) {
+                        (true, true) => PaddingScope::All,
+                        (true, false) => PaddingScope::Opposite,
+                        _ => PaddingScope::Single,
+                    };
+                    if a != 5
+                        && e.phase == TouchPhase::End
+                        && delta == 0
+                        && (x - sx).abs().max((y - sy).abs()) < 2.
+                    {
+                        ed.ui.adjusting.set(None);
+                        ed.layers.update(|ls| ls[i] = old);
+                        ed.relayout(None);
+                        scope.set(sides);
+                        ed.ui.spacing_input.set(Some((i, a)));
+                        return;
+                    }
+                    let update = |l: &mut Layer| match a {
+                        5 => {
+                            let (cx, cy) = old.style.gradient_center(old.w as f32, old.h as f32);
+                            l.style.gradient_angle = ((wy - old.y) as f32 - cy)
+                                .atan2((wx - old.x) as f32 - cx)
+                                .to_degrees()
+                                .round() as i32
+                        }
+                        _ => {
+                            let n = spacing(&old, a);
+                            let value = if matches!(a, 1 | 2) {
+                                n.saturating_sub(delta)
+                            } else {
+                                n.saturating_add(delta)
+                            };
+                            l.style.padding = old.style.padding;
+                            l.style.insets = old.style.insets;
+                            set_spacing(l, a, value, sides);
+                        }
+                    };
+                    if e.phase == TouchPhase::End {
+                        ed.ui.adjusting.set(None);
+                        ed.layers.update(|ls| ls[i] = old.clone());
+                        ed.relayout(None);
+                        let mut next = old.clone();
+                        update(&mut next);
+                        if (a == 5 || delta != 0) && next != old {
+                            ed.edit(i, update)
+                        }
+                    } else {
+                        ed.layers.update(|ls| {
+                            if a != 5 && delta == 0 {
+                                ls[i] = old.clone()
+                            } else {
+                                update(&mut ls[i])
+                            }
+                        });
+                        ed.relayout(None)
+                    }
+                })
+        },
+    ));
+    if a != 5 {
         v = v.child(when(
             move || {
-                let l = ed.get(i);
-                if start.with(Option::is_some) && !ed.ui.cancelled.get() {
-                    return true;
-                }
-                !l.locked
-                    && l.w.min(l.h) as f32 * ed.zoom_factor() > 32.
-                    && if a == 5 {
-                        l.style.gradient == 1 && l.filled
-                    } else {
-                        l.style.container && (a < 4 || gaps.get()[gap_axis()].is_some())
-                    }
+                active.get() == Some((a, slot))
+                    && ed.ui.spacing_input.get() == Some((i, a))
+                    && ed.get(i).style.container
             },
             move || {
-                let vertical = move || a == 1 || a == 3 || matches!(a, 4 | 6) && gap_axis() == 0;
-                let size = move || {
-                    if a == 5 {
-                        (12., 12.)
-                    } else if vertical() {
-                        (6., 16.)
-                    } else {
-                        (16., 6.)
-                    }
-                };
-                view()
+                let draft = signal(spacing(&ed.get(i), a).to_string());
+                let invalid = signal(false);
+                input()
                     .absolute()
-                    .test_id(
-                        [
-                            "Inset top",
-                            "Inset right",
-                            "Inset bottom",
-                            "Inset left",
-                            "Layout gap",
-                            "Gradient direction",
-                            "Layout cross gap",
-                        ][a],
-                    )
-                    .left(move || px(point().0 - size().0 / 2.))
-                    .top(move || px(point().1 - size().1 / 2.))
-                    .w(move || px(size().0))
-                    .h(move || px(size().1))
-                    .rounded(px(6.))
+                    .left(move || px(point().0 - 30.))
+                    .top(move || px(point().1 - 12.))
+                    .w(px(60.))
+                    .h(px(24.))
+                    .px(px(6.))
+                    .rounded(px(5.))
                     .border_1()
-                    .border_color(rgb(PAPER))
-                    .bg(rgb(if a == 5 { BLUE } else { 0xf2488a }))
-                    .cursor(move || {
-                        if a == 5 {
-                            Cursor::Move
-                        } else if vertical() {
-                            Cursor::EwResize
-                        } else {
-                            Cursor::NsResize
+                    .border_color(move || rgb(if invalid.get() { 0xe13b36 } else { BLUE }))
+                    .text_size(px(11.))
+                    .text_color(rgb(tone(INK)))
+                    .bg(rgb(tone(PAPER)))
+                    .test_id("Canvas spacing")
+                    .auto_focus(true)
+                    .select_text_on_focus(true)
+                    .value(move || draft.get())
+                    .on_change(move |s: &str| {
+                        draft.set(s.to_owned());
+                        invalid.set(false);
+                    })
+                    .on_blur(move || {
+                        if ed.ui.spacing_input.get() == Some((i, a)) {
+                            ed.ui.spacing_input.set(None);
                         }
                     })
-                    .on_context_menu(move |e: &ContextMenuEvent| ed.context(Some(i), e))
-                    .on_touch(move |e: &TouchEvent| {
-                        if e.phase == TouchPhase::Cancel {
-                            start.set(None);
-                            ed.cancel_adjustment();
+                    .on_submit(move |s: &str| {
+                        if ed.ui.spacing_input.get() != Some((i, a)) {
                             return;
                         }
-                        let Some(p) = e.points.first() else { return };
-                        let (x, y) = (p.page.x.0, p.page.y.0);
-                        if e.phase == TouchPhase::Start {
-                            ed.ui.cancelled.set(false);
-                            ed.ui.adjusting.set(Some((i, ed.get(i))));
-                            start.set(Some((x, y, ed.get(i))));
-                            return;
-                        }
-                        let Some((sx, sy, old)) = start.get() else {
+                        let Some(n) = numeric::decimal(s) else {
+                            invalid.set(true);
                             return;
                         };
-                        if e.phase == TouchPhase::End {
-                            start.set(None)
-                        }
-                        if ed.ui.cancelled.get() {
+                        ed.ui.spacing_input.set(None);
+                        let old = ed.get(i);
+                        if old.locked || !old.style.container {
                             return;
                         }
-                        let step = if e.modifiers.shift && !(a < 4 && e.modifiers.alt) {
-                            ed.settings.nudge_step(true) as f32
-                        } else {
-                            1.
-                        };
-                        let distance = if vertical() { x - sx } else { y - sy };
-                        let delta =
-                            ((distance / ed.zoom_factor() / step).round() * step).round() as i32;
-                        let (wx, wy) = ed.world(x, y);
-                        let sides = match (e.modifiers.alt, e.modifiers.shift) {
-                            (true, true) => PaddingScope::All,
-                            (true, false) => PaddingScope::Opposite,
-                            _ => PaddingScope::Single,
-                        };
-                        if a != 5
-                            && e.phase == TouchPhase::End
-                            && delta == 0
-                            && (x - sx).abs().max((y - sy).abs()) < 2.
-                        {
-                            ed.ui.adjusting.set(None);
-                            ed.layers.update(|ls| ls[i] = old);
-                            ed.relayout(None);
-                            scope.set(sides);
-                            ed.ui.spacing_input.set(Some((i, a)));
-                            return;
-                        }
-                        let update = |l: &mut Layer| match a {
-                            5 => {
-                                l.style.gradient_angle = ((wy - old.y - old.h / 2) as f32)
-                                    .atan2((wx - old.x - old.w / 2) as f32)
-                                    .to_degrees()
-                                    .round()
-                                    as i32
-                            }
-                            _ => {
-                                let n = spacing(&old, a);
-                                let value = if matches!(a, 1 | 2) {
-                                    n.saturating_sub(delta)
-                                } else {
-                                    n.saturating_add(delta)
-                                };
-                                l.style.padding = old.style.padding;
-                                l.style.insets = old.style.insets;
-                                set_spacing(l, a, value, sides);
-                            }
-                        };
-                        if e.phase == TouchPhase::End {
-                            ed.ui.adjusting.set(None);
-                            ed.layers.update(|ls| ls[i] = old.clone());
-                            ed.relayout(None);
-                            let mut next = old.clone();
-                            update(&mut next);
-                            if (a == 5 || delta != 0) && next != old {
-                                ed.edit(i, update)
-                            }
-                        } else {
-                            ed.layers.update(|ls| {
-                                if a != 5 && delta == 0 {
-                                    ls[i] = old.clone()
-                                } else {
-                                    update(&mut ls[i])
-                                }
-                            });
-                            ed.relayout(None)
+                        let mut next = old.clone();
+                        set_spacing(&mut next, a, n.round() as i32, scope.get());
+                        if next != old {
+                            ed.edit(i, |l| *l = next);
                         }
                     })
             },
         ));
-        if a != 5 {
-            v = v.child(when(
-                move || ed.ui.spacing_input.get() == Some((i, a)) && ed.get(i).style.container,
-                move || {
-                    let draft = signal(spacing(&ed.get(i), a).to_string());
-                    let invalid = signal(false);
-                    input()
-                        .absolute()
-                        .left(move || px(point().0 - 30.))
-                        .top(move || px(point().1 - 12.))
-                        .w(px(60.))
-                        .h(px(24.))
-                        .px(px(6.))
-                        .rounded(px(5.))
-                        .border_1()
-                        .border_color(move || rgb(if invalid.get() { 0xe13b36 } else { BLUE }))
-                        .text_size(px(11.))
-                        .text_color(rgb(tone(INK)))
-                        .bg(rgb(tone(PAPER)))
-                        .test_id("Canvas spacing")
-                        .auto_focus(true)
-                        .select_text_on_focus(true)
-                        .value(move || draft.get())
-                        .on_change(move |s: &str| {
-                            draft.set(s.to_owned());
-                            invalid.set(false);
-                        })
-                        .on_blur(move || {
-                            if ed.ui.spacing_input.get() == Some((i, a)) {
-                                ed.ui.spacing_input.set(None);
-                            }
-                        })
-                        .on_submit(move |s: &str| {
-                            if ed.ui.spacing_input.get() != Some((i, a)) {
-                                return;
-                            }
-                            let Some(n) = numeric::decimal(s) else {
-                                invalid.set(true);
-                                return;
-                            };
-                            ed.ui.spacing_input.set(None);
-                            let old = ed.get(i);
-                            if old.locked || !old.style.container {
-                                return;
-                            }
-                            let mut next = old.clone();
-                            set_spacing(&mut next, a, n.round() as i32, scope.get());
-                            if next != old {
-                                ed.edit(i, |l| *l = next);
-                            }
-                        })
-                },
-            ));
-        }
     }
     v
 }

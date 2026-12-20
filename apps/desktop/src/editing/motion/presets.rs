@@ -154,7 +154,12 @@ fn pair(l: &Layer, t: usize) -> Option<Preset> {
     let mut keys = l.style.keys.iter().filter(|k| k.track == t);
     let a = keys.next()?;
     let b = keys.next()?;
-    if keys.next().is_some() || a.curve.is_some() || b.curve.is_some() {
+    if keys.next().is_some()
+        || a.curve.is_some()
+        || b.curve.is_some()
+        || a.spring.is_some()
+        || b.spring.is_some()
+    {
         return None;
     }
     let base = |k: &Key| match t {
@@ -707,7 +712,7 @@ pub(crate) fn palette(ed: Editor, menu: &'static str) -> View {
                     };
                     let mut l = ed.get(i);
                     p.apply(&mut l, duration(ed))?;
-                    ed.edit(i, |v| v.style.keys = l.style.keys);
+                    ed.edit(i, |v| v.style.keys = l.style.keys.clone());
                     select(ed, track);
                     seek_to(ed, p.delay_ms);
                     ed.dismiss_popup();

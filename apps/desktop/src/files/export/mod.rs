@@ -1,6 +1,10 @@
+pub(crate) mod lottie;
 mod render;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod video;
 use crate::*;
 use micron_export::{Format, shape::paint_bounds};
+pub(crate) use render::gradient_def;
 use render::render;
 
 pub(crate) use micron_export::{ExportOptions, Profile};
@@ -81,94 +85,85 @@ pub(crate) fn archive_thumbnail(layers: &[Layer]) -> Option<String> {
         .ok()
         .map(|v| v.0)
 }
+// The active font database can change on import. Full markup includes
+// wrapping, runs, axes and paint, so remounts can reuse shaped outlines
+// without relying on layer IDs (which are reused after imports and undo).
+#[derive(Default)]
+struct Outlines {
+    fonts: std::sync::Weak<usvg::fontdb::Database>,
+    values: std::collections::HashMap<std::rc::Rc<str>, String>,
+    order: std::collections::VecDeque<std::rc::Rc<str>>,
+    bytes: usize,
+}
+
+impl Outlines {
+    const BUDGET: usize = 12 * 1024 * 1024;
+    fn insert(&mut self, xml: String, result: &str) {
+        let size = xml.len() + result.len();
+        if size > Self::BUDGET / 16 || self.values.contains_key(xml.as_str()) {
+            return;
+        }
+        while self.bytes + size > Self::BUDGET || self.order.len() >= 2048 {
+            let oldest = self.order.pop_front().unwrap();
+            self.bytes -= oldest.len() + self.values.remove(&oldest).unwrap().len();
+        }
+        let key = std::rc::Rc::<str>::from(xml);
+        self.order.push_back(key.clone());
+        self.values.insert(key, result.to_owned());
+        self.bytes += size;
+    }
+}
+
 pub(crate) fn preview_markup(xml: String) -> String {
     if !xml.contains("<text ") {
         return xml;
     }
-    match usvg::Tree::from_str(&xml, &raster_options(true)) {
-        Ok(tree) => tree.to_string(&usvg::WriteOptions::default()),
+    thread_local! {
+        static CACHE: std::cell::RefCell<Outlines> = Default::default();
+    }
+    let options = raster_options(true);
+    if let Some(hit) = CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        let fonts = std::sync::Arc::downgrade(&options.fontdb);
+        if !cache.fonts.ptr_eq(&fonts) {
+            *cache = Outlines {
+                fonts,
+                ..Default::default()
+            };
+        }
+        cache.values.get(xml.as_str()).cloned()
+    }) {
+        return hit;
+    }
+    match usvg::Tree::from_str(&xml, &options) {
+        Ok(tree) => {
+            let result = tree.to_string(&usvg::WriteOptions::default());
+            CACHE.with(|c| c.borrow_mut().insert(xml, &result));
+            result
+        }
         Err(_) => xml,
     }
 }
-pub(crate) fn raster_options(has_text: bool) -> usvg::Options<'static> {
-    use std::sync::{Arc, OnceLock};
-    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    let mut opt = usvg::Options::default();
-    if has_text {
-        let fallback = usvg::FontResolver::default_fallback_selector();
-        let resolve: usvg::FallbackSelectionFn = Box::new(move |ch, used, db| {
-            use usvg::fontdb::{Family, Query};
-            let weight = used
-                .first()
-                .and_then(|id| db.face(*id))
-                .map(|f| f.weight)
-                .unwrap_or_default();
-            for family in [
-                "Noto Sans SC",
-                "PingFang SC",
-                "Hiragino Sans GB",
-                "Microsoft YaHei",
-                "Noto Sans CJK SC",
-                "Noto Sans",
-            ] {
-                let Some(id) = db.query(&Query {
-                    families: &[Family::Name(family)],
-                    weight,
-                    ..Default::default()
-                }) else {
-                    continue;
-                };
-                if !used.contains(&id)
-                    && db.with_face_data(id, |bytes, index| {
-                        skrifa::FontRef::from_index(bytes, index)
-                            .ok()
-                            .and_then(|face| skrifa::charmap::Charmap::new(&face).map(ch))
-                            .is_some()
-                    }) == Some(true)
-                {
-                    return Some(id);
-                }
-            }
-            fallback(ch, used, db)
-        });
-        // Missing glyphs can otherwise rescan every installed font for each line.
-        // IDs are local to a database; never reuse hits after a caller forks it.
-        opt.font_resolver.select_fallback = Box::new(move |ch, used, db| {
-            use usvg::fontdb::ID;
-            type Choices = std::collections::HashMap<(char, Vec<ID>), Option<ID>>;
-            thread_local! {static CHOICES:std::cell::RefCell<Choices>=std::cell::RefCell::default();}
-            if used.len() > 16 || !FONTS.get().is_some_and(|fonts| Arc::ptr_eq(fonts, db)) {
-                return resolve(ch, used, db);
-            }
-            let key = (ch, used.to_vec());
-            if let Some(hit) = CHOICES.with(|c| c.borrow().get(&key).copied()) {
-                return hit;
-            }
-            let found = resolve(ch, used, db);
-            CHOICES.with(|c| {
-                let mut c = c.borrow_mut();
-                if c.len() >= 2048 {
-                    c.clear();
-                }
-                c.insert(key, found);
-            });
-            found
-        });
-        opt.fontdb = FONTS
-            .get_or_init(|| {
-                let mut db = usvg::fontdb::Database::new();
-                for &(_, bytes) in fonts::BUNDLED {
-                    db.load_font_data(bytes.to_vec());
-                }
 
-                db.load_system_fonts();
-                db.set_sans_serif_family("Inter");
-                Arc::new(db)
-            })
-            .clone();
+#[test]
+fn outline_cache_limits_keys_and_payload() {
+    let mut cache = Outlines::default();
+    for i in 0..2050 {
+        cache.insert(i.to_string(), "glyph");
     }
-    opt
+    assert_eq!(cache.values.len(), 2048);
+    assert!(!cache.values.contains_key("1"));
+    let big = "x".repeat(Outlines::BUDGET / 20);
+    for i in 0..25 {
+        cache.insert(format!("text{i}"), &big);
+    }
+    assert!(cache.bytes <= Outlines::BUDGET);
+    assert_eq!(cache.values.len(), cache.order.len());
+    assert!(!cache.values.contains_key("text0"));
+    assert_eq!(cache.values["text24"], big);
 }
+
+pub(crate) use crate::platform::fonts::raster_options;
 
 pub use micron_export::FORMATS;
 pub(crate) fn encode(
@@ -369,18 +364,24 @@ pub fn compact_selection(ed: Editor, live: &[usize]) -> Vec<Layer> {
             .filter(|&j| ls[j].kind != document::SLICE_KIND)
             .collect::<Vec<_>>()
     });
-    let map: std::collections::HashMap<_, _> =
-        live.iter().enumerate().map(|(n, &i)| (i, n)).collect();
-    let mut layers = live
-        .iter()
-        .map(|&i| {
-            let mut l = ed.get(i);
-            l.parent = l.parent.and_then(|p| map.get(&p).copied());
-            l
-        })
-        .collect();
+    let mut layers = compact_layers(&live, |i| ed.get(i));
     commands::repeat::expand(&mut layers);
     layers
+}
+
+pub(crate) fn compact_layers(live: &[usize], get: impl Fn(usize) -> Layer) -> Vec<Layer> {
+    let map: std::collections::HashMap<_, _> =
+        live.iter().enumerate().map(|(n, &i)| (i, n)).collect();
+    live.iter()
+        .map(|&i| {
+            let mut l = get(i);
+            let parent = l.parent.and_then(|p| map.get(&p).copied());
+            if parent != l.parent {
+                l.parent = parent;
+            }
+            l
+        })
+        .collect()
 }
 pub fn target_name(ed: Editor) -> String {
     if ed.others.with(Vec::is_empty)
@@ -392,6 +393,36 @@ pub fn target_name(ed: Editor) -> String {
     }
     ed.title.get()
 }
+pub(crate) fn save_tokens(ed: Editor, collection: String) {
+    let name = project::suggested_name(&collection, "zip");
+    let vars = ed.vars.get();
+    let encode = move || micron_export::tokens::Collection::new(&vars, &collection)?.archive();
+
+    let dialog = SaveDialog::new()
+        .file_name(name)
+        .filter(FileFilter::new("ZIP", ["zip"]));
+    ed.spawn(async move {
+        let path = match pick_save_path(dialog).await {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(_) => return ed.popup.set("Save dialog unavailable"),
+        };
+        let job = std::thread::spawn(move || {
+            let data = encode()?;
+            project::write_atomic(&path, &data)
+                .map_err(|_| "Export failed. Check size or file permissions.")
+        });
+        while !job.is_finished() {
+            timer(std::time::Duration::from_millis(32)).await
+        }
+        ed.notify(match job.join() {
+            Ok(Ok(())) => "Export complete",
+            Ok(Err(reason)) => reason,
+            Err(_) => "Export failed. Check size or file permissions.",
+        });
+    });
+}
+
 pub fn save(ed: Editor, scale: usize, format: &'static str) {
     let (layers, viewport) = region(ed, format != "PDF" && ed.include_overlaps.get());
     save_region(
@@ -565,6 +596,7 @@ fn animation_layers(layers: &[Layer], opt: &mut usvg::Options<'_>) -> Result<Vec
     Ok(frame)
 }
 
+#[cfg(test)]
 fn gif_bytes(
     layers: &[Layer],
     lines: Option<&[Lines]>,
@@ -572,29 +604,48 @@ fn gif_bytes(
     duration: i32,
     playback: motion::Playback,
 ) -> Result<Vec<u8>, String> {
+    encode_motion(layers, lines, bg, duration, playback, "gif", 20)
+}
+fn include_pose(bounds: &mut [i32; 4], pose: motion::Key) {
+    let (sin, cos) = (pose.angle as f64).to_radians().sin_cos();
+    let expand =
+        |w: i32, h: i32| ((w as f64 * (cos.abs() - 1.) + h as f64 * sin.abs()) / 2.).ceil() as i32;
+    let (dx, dy) = (expand(pose.w, pose.h), expand(pose.h, pose.w));
+    bounds[0] = bounds[0].min(pose.x - dx);
+    bounds[1] = bounds[1].min(pose.y - dy);
+    bounds[2] = bounds[2].max(pose.x + pose.w + dx);
+    bounds[3] = bounds[3].max(pose.y + pose.h + dy);
+}
+
+fn encode_motion(
+    layers: &[Layer],
+    lines: Option<&[Lines]>,
+    bg: Option<editor::Background>,
+    duration: i32,
+    playback: motion::Playback,
+    ext: &str,
+    rate: i32,
+) -> Result<Vec<u8>, String> {
+    if matches!(ext, "lottie" | "json") {
+        return lottie::encode(layers, duration, rate, playback, ext == "lottie");
+    }
     if layers.is_empty() {
         return Err("No layers".into());
     }
-    let (mut x, mut y, mut r, mut b) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
     // Measure exactly the encoded poses. A reverse pass visits the same
     // positions, without holding either endpoint for an extra frame.
-    let frames = duration / 50;
+    let fps = if ext == "gif" { 20 } else { rate };
+    let frames = (duration * fps / 1000).max(2);
     let ping_pong = playback == motion::Playback::PingPong;
     let last = if ping_pong { frames } else { frames - 1 };
     let at = |n: i32| n.min(2 * last - n) * duration / last;
     for n in 0..=last {
         for l in motion::poses(layers, at(n)) {
-            let (sin, cos) = (l.angle as f64).to_radians().sin_cos();
-            let dx =
-                ((l.w as f64 * cos.abs() + l.h as f64 * sin.abs() - l.w as f64) / 2.).ceil() as i32;
-            let dy =
-                ((l.h as f64 * cos.abs() + l.w as f64 * sin.abs() - l.h as f64) / 2.).ceil() as i32;
-            x = x.min(l.x - dx);
-            y = y.min(l.y - dy);
-            r = r.max(l.x + l.w + dx);
-            b = b.max(l.y + l.h + dy);
+            include_pose(&mut bounds, l);
         }
     }
+    let [x, y, r, b] = bounds;
     let (w, h) = ((r - x) as u32, (b - y) as u32);
     if w > 8192 || h > 8192 || w * h > 4000000 {
         return Err("Animation exceeds size limit".into());
@@ -607,12 +658,23 @@ fn gif_bytes(
     let mut frame = animation_layers(layers, &mut opt)?;
     let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("Invalid dimensions")?;
     let mut out = vec![];
-    let mut enc =
-        gif::Encoder::new(&mut out, w as u16, h as u16, &[]).map_err(|e| e.to_string())?;
-    if playback != motion::Playback::Once {
-        enc.set_repeat(gif::Repeat::Infinite)
-            .map_err(|e| e.to_string())?;
-    }
+    let mut enc = if ext == "gif" {
+        let mut e =
+            gif::Encoder::new(&mut out, w as u16, h as u16, &[]).map_err(|e| e.to_string())?;
+        if playback != motion::Playback::Once {
+            e.set_repeat(gif::Repeat::Infinite)
+                .map_err(|e| e.to_string())?
+        }
+        Some(e)
+    } else {
+        None
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut video = if enc.is_none() {
+        Some(video::Encoder::new(ext, w, h, fps)?)
+    } else {
+        None
+    };
     let count = if ping_pong { 2 * frames } else { frames };
     for n in 0..count {
         motion::sample_into(layers, at(n), &mut frame);
@@ -642,23 +704,47 @@ fn gif_bytes(
                     .min(255) as u8;
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(v) = video.as_mut() {
+            v.push(pix.data())?;
+            continue;
+        }
         let mut f = gif::Frame::from_rgba_speed(w as u16, h as u16, pix.data_mut(), 15);
         f.delay = 5;
         f.dispose = gif::DisposalMethod::Background;
-        enc.write_frame(&f).map_err(|e| e.to_string())?;
+        enc.as_mut()
+            .ok_or("Unsupported format")?
+            .write_frame(&f)
+            .map_err(|e| e.to_string())?;
     }
     drop(enc);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(v) = video {
+        return v.finish();
+    }
     Ok(out)
 }
-pub fn animation(ed: Editor) {
+pub fn animation_as(ed: Editor, ext: &'static str) {
+    let fps = ed.motion.strip.rate.get();
+    let fps = if fps == 0 { 30 } else { fps };
+    // Carry static parents (including their clocks) and siblings with animated artwork.
+    let roots = ed.layers.with(|ls| {
+        let mut roots = std::collections::BTreeSet::new();
+        for mut i in ed.page_ids() {
+            if ls[i].style.keys.is_empty() || !ed.visible(i) {
+                continue;
+            }
+            while let Some(parent) = ls[i].parent {
+                i = parent
+            }
+            roots.insert(i);
+        }
+        roots.into_iter().collect()
+    });
     let ids: Vec<_> = ed
-        .page_ids()
+        .branch_of(roots)
         .into_iter()
-        .filter(|&i| {
-            ed.visible(i)
-                && (!ed.get(i).style.keys.is_empty()
-                    || ed.ancestors_match(i, |_, l| !l.style.keys.is_empty()))
-        })
+        .filter(|&i| ed.visible(i))
         .collect();
     if ids.is_empty() {
         ed.notify("Add a keyframe first");
@@ -671,8 +757,8 @@ pub fn animation(ed: Editor) {
 
     {
         let dialog = SaveDialog::new()
-            .file_name(project::filename(ed, "gif"))
-            .filter(FileFilter::new("GIF", ["gif"]));
+            .file_name(project::filename(ed, ext))
+            .filter(FileFilter::new(ext, [ext]));
         ed.spawn(async move {
             let path = match pick_save_path(dialog).await {
                 Ok(Some(path)) => path,
@@ -684,18 +770,22 @@ pub fn animation(ed: Editor) {
                 // line breaks before encoding; do not shape the same text per frame.
                 let lines: Vec<_> = layers.iter().map(line_ranges).collect();
                 let job = std::thread::spawn(move || {
-                    gif_bytes(&layers, Some(&lines), bg, duration, playback).and_then(|bytes| {
-                        project::write_atomic(&path, &bytes).map_err(|e| e.to_string())
-                    })
+                    encode_motion(&layers, Some(&lines), bg, duration, playback, ext, fps).and_then(
+                        |bytes| project::write_atomic(&path, &bytes).map_err(|e| e.to_string()),
+                    )
                 });
                 while !job.is_finished() {
                     timer(std::time::Duration::from_millis(100)).await
                 }
-                let ok = matches!(job.join(), Ok(Ok(())));
-                ed.notify(if ok {
-                    "GIF exported"
-                } else {
-                    "GIF export failed · check bounds or permissions"
+                ed.notify(match job.join() {
+                    Ok(Ok(())) if ext == "gif" => "GIF exported",
+                    Ok(Ok(())) => "Export complete",
+                    Ok(Err(e)) if e == "FFmpeg unavailable" => "FFmpeg unavailable",
+                    Ok(Err(e)) if e == "Animation exceeds 20 seconds" => {
+                        "Animation exceeds 20 seconds"
+                    }
+                    Ok(Err(e)) if e == "Unsupported Lottie layer" => "Unsupported Lottie layer",
+                    _ => "Animation export failed",
                 });
             }
         });

@@ -51,7 +51,7 @@ fn poster(path: &Path, output: &Path) -> Option<Bitmap> {
             return Bitmap::load(&std::fs::read(output).ok()?).ok();
         }
     }
-    let ok = std::process::Command::new("ffmpeg")
+    let ok = std::process::Command::new(crate::export::video::executable())
         .args([
             "-nostdin",
             "-v",

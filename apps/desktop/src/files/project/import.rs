@@ -4,10 +4,11 @@ use std::io::Read;
 use std::path::PathBuf;
 
 const OPENING: &str = "Opening project…";
-const EXPECTED: &str = "Drop one .micron, .fig, .svg or .html file";
+const EXPECTED: &str = "Drop one .micron, .fig, .svg, .html, .json or .lottie file";
 const UNREADABLE: &str = "Cannot read project file";
 
 enum Source {
+    Draft(PathBuf),
     Path(PathBuf),
     Contents(String, ui::ImageData),
 }
@@ -39,6 +40,7 @@ enum Format {
     Fig,
     Html,
     Svg,
+    Lottie,
 }
 fn format(path: &Path) -> Result<Format, &'static str> {
     match path
@@ -49,6 +51,7 @@ fn format(path: &Path) -> Result<Format, &'static str> {
     {
         Some("micron") => Ok(Format::Micron),
         Some("fig") => Ok(Format::Fig),
+        Some("lottie" | "json") => Ok(Format::Lottie),
         Some("svg") => Ok(Format::Svg),
         Some("html" | "htm") => Ok(Format::Html),
         _ => Err(EXPECTED),
@@ -62,6 +65,7 @@ fn decode_import(
 ) -> Result<Imported, &'static str> {
     match kind {
         Format::Micron => archive::read(io::Cursor::new(&bytes)).map(|d| (d, 0, Some(bytes))),
+        Format::Lottie => crate::export::lottie::decode(&bytes).map(|d| (d, 0, None)),
         Format::Fig => micron_fig::import(&bytes).map(|d| (d, 0, None)),
         Format::Svg => html::read_svg(&bytes, crate::export::raster_options).map(|d| (d, 0, None)),
         Format::Html => html::read_with_fonts(&bytes, path, Some(crate::export::raster_options))
@@ -76,6 +80,7 @@ fn read_import(path: &Path) -> Result<Imported, &'static str> {
     let limit = match kind {
         Format::Micron => return read_copy(path).map(|(d, b)| (d, 0, Some(b))),
         Format::Fig => micron_fig::LIMIT,
+        Format::Lottie => crate::export::lottie::LIMIT,
         Format::Html => html::LIMIT,
         Format::Svg => html::SVG_LIMIT,
     };
@@ -176,8 +181,8 @@ fn pick(ed: Editor, insert: bool) {
             FileFilter::new("HTML", ["html", "htm"])
         } else {
             FileFilter::new(
-                "Micron / FIG / SVG / HTML",
-                ["micron", "fig", "svg", "html", "htm"],
+                "Micron / FIG / SVG / HTML / Lottie",
+                ["micron", "fig", "svg", "html", "htm", "lottie", "json"],
             )
         };
         let dialog = OpenDialog::files().filter(filter);
@@ -197,7 +202,17 @@ fn pick(ed: Editor, insert: bool) {
     });
 }
 
+pub(crate) fn open_draft(ed: Editor, path: PathBuf) {
+    start(ed, Source::Draft(path), false)
+}
 fn start(ed: Editor, source: Source, insert: bool) {
+    // A workspace card reopens its existing file. External drops always
+    // publish a separate copy, even when the source has a .micron extension.
+    let draft = match &source {
+        Source::Draft(path) => Some(path.clone()),
+        _ => None,
+    };
+    let importing = draft.is_none() && !insert;
     let destination = (ed.archive_id.get(), ed.page.get());
     let home = ed.popup.get() == "Projects" || !ed.project_open.get();
     // A canceled decode can finish after a second drop has reopened the same popup.
@@ -212,7 +227,7 @@ fn start(ed: Editor, source: Source, insert: bool) {
         let (tx, rx) = std::sync::mpsc::channel();
         let job = std::thread::spawn(move || {
             let (mut doc, missed, mut original) = source.read()?;
-            if !insert {
+            if importing {
                 archive::prepare(&mut doc);
                 if original.is_none() {
                     tx.send("Saving…").map_err(|_| UNREADABLE)?;
@@ -220,13 +235,19 @@ fn start(ed: Editor, source: Source, insert: bool) {
                         Some(archive::encode(&doc).map_err(|_| "Could not save local draft")?);
                 }
             }
-            Ok((doc, missed, original))
+            let baseline = (!insert).then(|| {
+                let mut snapshot = doc.clone();
+                snapshot.page = 0;
+                snapshot.selection.clear();
+                snapshot
+            });
+            Ok(((doc, missed, original), baseline))
         });
         while current() && !job.is_finished() {
             if let Ok(phase) = rx.try_recv() {
                 ed.import_phase.set(phase);
             }
-            let angle = started.elapsed().as_secs_f32() * std::f32::consts::TAU / 1.6;
+            let angle = started.elapsed().as_secs_f32() * std::f32::consts::TAU / 1.15;
             ed.import_pulse.set(0.5 - 0.5 * angle.cos());
             timer(std::time::Duration::from_millis(16)).await;
         }
@@ -234,7 +255,7 @@ fn start(ed: Editor, source: Source, insert: bool) {
             return;
         }
         match job.join().unwrap_or(Err(UNREADABLE)) {
-            Ok((doc, missed, _)) if insert => {
+            Ok(((doc, missed, _), None)) => {
                 ed.popup.set("");
                 if destination != (ed.archive_id.get(), ed.page.get())
                     || ed.tool.get() != toolbar::CODE
@@ -251,14 +272,24 @@ fn start(ed: Editor, source: Source, insert: bool) {
                     }
                 }
             }
-            Ok(doc) => {
+            Ok((doc, Some(baseline))) => {
                 if started.elapsed().as_millis() > 250 {
                     ed.import_phase.set("Rendering canvas…");
                     timer(std::time::Duration::from_millis(32)).await;
                 }
                 // Publish only after the final cancellation check, including during encoding.
                 if current() {
-                    finish(ed, home, doc);
+                    if let Some(path) = draft {
+                        workspace::load_prepared(ed, doc.0, Some(path), Some(baseline));
+                    } else {
+                        if !home {
+                            ed.import_phase.set("Saving…");
+                            if !save_before_navigation(ed).await || !current() {
+                                return;
+                            }
+                        }
+                        finish(ed, doc, baseline);
+                    }
                 }
             }
             Err(reason) => ed.popup.set(reason),
@@ -316,6 +347,7 @@ fn code_html_insertion_is_one_undo_step() {
 impl Source {
     fn read(self) -> Result<Imported, &'static str> {
         match self {
+            Self::Draft(path) => read_checked(&path).map(|d| (d, 0, None)),
             Self::Path(path) => read_import(&path),
             Self::Contents(name, data) => {
                 decode_import(format(Path::new(&name))?, data.as_ref().to_vec(), None)
@@ -324,17 +356,14 @@ impl Source {
     }
 }
 
-fn finish(ed: Editor, home: bool, (doc, missed, original): Imported) {
-    if !home && !workspace::stash(ed) {
-        return;
-    }
+fn finish(ed: Editor, (doc, missed, original): Imported, baseline: Document) {
     let Some(dir) = workspace::root(ed) else {
         ed.popup.set("Home folder unavailable");
         return;
     };
     match workspace::save_import(&dir, &doc, original.as_deref()) {
         Ok(path) => {
-            workspace::load(ed, doc, Some(path));
+            workspace::load_prepared(ed, doc, Some(path), Some(baseline));
             if missed > 0 {
                 ed.popup.set("Imported with missing HTML resources")
             }
@@ -490,6 +519,8 @@ fn drag_highlight_only_accepts_one_local_project() {
         "icon.svg",
         "page.html",
         "page.htm",
+        "motion.json",
+        "clip.LOTTIE",
     ] {
         event.uris = vec![format!("file:///C:/tmp/{name}")];
         assert!(offers_project(&event));

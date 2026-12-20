@@ -90,7 +90,7 @@ pub(crate) fn add_from_master(ed: Editor, i: usize) {
         };
         ed.layers.update(|ls| {
             ls[set].component = true;
-            ls[set].name = l.name;
+            ls[set].name = l.name.clone();
             ls[i].name = "State=Default".into();
             ls[copy].name = "State=Variant 2".into();
         });
@@ -174,7 +174,7 @@ pub fn swap(ed: Editor, i: usize, source: usize, next: usize) {
     let roots = if ed.contains(i) { ed.ids() } else { vec![i] };
     commit_swaps(ed, roots.into_iter().map(|id| (id, source, next)).collect());
 }
-fn commit_swaps(ed: Editor, changes: Vec<(usize, usize, usize)>) {
+pub(crate) fn commit_swaps(ed: Editor, changes: Vec<(usize, usize, usize)>) {
     if changes.iter().all(|&(_, src, next)| src == next)
         || changes.iter().any(|&(id, src, next)| {
             let l = ed.get(id);
@@ -282,10 +282,7 @@ fn apply_axis(ed: Editor, groups: &[TargetGroup]) {
 }
 // Share one ordered membership index between canvas outlines and instance creation.
 // Looking up every root separately would scan and clone the page per component.
-pub(crate) fn set_defaults(
-    layers: &[Layer],
-    order: &[usize],
-) -> std::collections::HashMap<usize, usize> {
+pub(crate) fn variant_groups(layers: &[Layer], order: &[usize]) -> Vec<(usize, Vec<usize>)> {
     let mut groups = std::collections::HashMap::<usize, Vec<usize>>::new();
     for &i in order {
         if let Some(parent) = layers.get(i).and_then(|l| l.parent)
@@ -302,6 +299,35 @@ pub(crate) fn set_defaults(
             if children.len() < 2 {
                 return None;
             }
+            let first = children[0];
+            // Borrow names for the canvas index; only the editable panel needs owned strings.
+            let mut index = Combinations::default();
+            index.seen.reserve(children.len());
+            for &i in &children {
+                let l = &layers[i];
+                if !l.component || l.instance || l.kind != layers[first].kind {
+                    return None;
+                }
+                index.insert(fields(&l.name)?).ok()?;
+            }
+            Some((root, children))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn set_defaults(layers: &[Layer], order: &[usize]) -> std::collections::HashMap<usize, usize> {
+    defaults_for_groups(layers, &variant_groups(layers, order))
+}
+
+// Translation can change the top-left member without changing the variant matrix.
+pub(crate) fn defaults_for_groups(
+    layers: &[Layer],
+    groups: &[(usize, Vec<usize>)],
+) -> std::collections::HashMap<usize, usize> {
+    groups
+        .iter()
+        .filter_map(|(root, children)| {
             // Insertion and asset thumbnails follow the top-left member, not z-order.
             let first = *children.iter().min_by(|&&a, &&b| {
                 layers[a]
@@ -309,17 +335,7 @@ pub(crate) fn set_defaults(
                     .total_cmp(&layers[b].exact(1))
                     .then_with(|| layers[a].exact(0).total_cmp(&layers[b].exact(0)))
             })?;
-            // Borrow names for the canvas index; only the editable panel needs owned strings.
-            let mut index = Combinations::default();
-            index.seen.reserve(children.len());
-            for i in children {
-                let l = &layers[i];
-                if !l.component || l.instance || l.kind != layers[first].kind {
-                    return None;
-                }
-                index.insert(fields(&l.name)?).ok()?;
-            }
-            Some((root, first))
+            Some((*root, first))
         })
         .collect()
 }
@@ -341,7 +357,9 @@ fn set_outlines_follow_valid_variant_membership_and_order() {
     let mut layers = [root, a, b];
     let order = [0, 2, 1];
     assert_eq!(set_defaults(&layers, &order).get(&0), Some(&2));
+    let cached = variant_groups(&layers, &order);
     layers[2].x += 100;
+    assert_eq!(defaults_for_groups(&layers, &cached).get(&0), Some(&1));
     assert_eq!(set_defaults(&layers, &order).get(&0), Some(&1));
     layers[2].instance = true;
     assert!(set_defaults(&layers, &order).is_empty());
@@ -497,6 +515,7 @@ pub fn panel(ed: Editor, i: usize) -> View {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let instance = l.instance;
         let axis = text(key.clone())
             .number_of_lines(1)
             .text_size(px(11.))
@@ -584,7 +603,7 @@ pub fn panel(ed: Editor, i: usize) -> View {
                             expanded.set(None);
                             if let Some(map) = &batch {
                                 apply_axis(ed, map)
-                            } else if l.instance && source != root {
+                            } else if instance && source != root {
                                 swap(ed, i, source, j)
                             } else {
                                 ed.switch(ed.get(j).page);

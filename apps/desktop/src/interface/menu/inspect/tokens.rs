@@ -13,20 +13,6 @@ pub(in crate::interface::menu) struct Binding {
     value: String,
 }
 
-fn identifier(v: &document::Variable) -> String {
-    let name = v
-        .name
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-    if name.is_empty() {
-        format!("--token-{}", v.id)
-    } else {
-        format!("--{name}")
-    }
-}
-
 pub(in crate::interface::menu) fn apply(
     spec: &mut Handoff,
     l: &Layer,
@@ -37,18 +23,7 @@ pub(in crate::interface::menu) fn apply(
         return;
     }
     let by_id: HashMap<_, _> = vars.iter().map(|v| (v.id, v)).collect();
-    let mut names = HashSet::new();
-    let mut keys = HashMap::new();
-    for v in vars {
-        let mut key = identifier(v);
-        if !names.insert(key.clone()) {
-            key.push_str(&format!("-{}", v.id));
-            while !names.insert(key.clone()) {
-                key.push('_')
-            }
-        }
-        keys.insert(v.id, key);
-    }
+    let keys = micron_export::tokens::keys(vars);
     for (field, id) in &l.bindings {
         let Some(first) = by_id.get(id).filter(|v| v.property() == field) else {
             continue;
@@ -88,9 +63,9 @@ pub(in crate::interface::menu) fn apply(
             "Radius" if l.style.corners.is_none() && l.kind != 7 => {
                 ("border-radius", format!("{}px", l.radius))
             }
-            "Font Size" if l.kind == 4 => ("font-size", format!("{}px", l.font_size)),
+            "Font Size" if l.kind == 4 => ("font-size", format!("{}px", l.font_px())),
             "Weight" if l.kind == 4 => ("font-weight", l.weight().to_string()),
-            "Line Height" if l.kind == 4 => ("line-height", format!("{}px", l.leading())),
+            "Line Height" if l.kind == 4 => ("line-height", format!("{}px", l.leading_px())),
             "Height" => ("height", format!("{}px", l.exact(3))),
             "Stroke" if l.stroke && l.has_vector_path() => {
                 ("stroke-width", format!("{}px", l.style.weight))

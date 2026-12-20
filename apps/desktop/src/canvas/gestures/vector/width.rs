@@ -115,7 +115,10 @@ impl Rail {
         } else {
             // Original nodes occur in order in the flattened path. Keep this scan linear.
             let mut cursor = 0;
-            for node in path_copy(l.clone()).into_iter().flat_map(|v| v.points) {
+            for node in path_copy(l.clone())
+                .into_iter()
+                .flat_map(|v| v.points.clone())
+            {
                 let pt = screen(l, node, z);
                 if let Some(j) = self.samples[cursor..]
                     .iter()
@@ -410,56 +413,98 @@ pub(super) fn surface(ed: Editor, i: usize) -> View {
 }
 pub(super) fn field(ed: Editor) -> View {
     let draft = signal(None::<String>);
-    view().child(
-        input()
-            .test_id("Width value")
-            .select_text_on_focus(true)
-            .w(px(56.))
-            .h(px(24.))
-            .px(px(6.))
-            .rounded(px(5.))
-            .bg(rgb(tone(GRAY)))
-            .text_size(px(11.))
-            .text_color(rgb(tone(INK)))
-            .value(move || {
-                draft.get().unwrap_or_else(|| {
-                    let Some(i) = ed.vector.get() else {
-                        return String::new();
-                    };
-                    let l = ed.get(i);
-                    let map = points(&l);
-                    let keys = ed.width_selection.get();
-                    let mut values = keys.iter().filter_map(|k| map.get(k));
-                    let Some(&v) = values.next() else {
-                        return String::new();
-                    };
-                    if values.any(|w| *w != v) {
-                        return "—".to_owned();
-                    }
-                    (v as f32 * base(&l) / 100.).to_string()
+    row()
+        .gap(px(4.))
+        .child(
+            input()
+                .test_id("Width value")
+                .select_text_on_focus(true)
+                .w(px(56.))
+                .h(px(24.))
+                .px(px(6.))
+                .rounded(px(5.))
+                .bg(rgb(tone(GRAY)))
+                .text_size(px(11.))
+                .text_color(rgb(tone(INK)))
+                .value(move || {
+                    draft.get().unwrap_or_else(|| {
+                        let Some(i) = ed.vector.get() else {
+                            return String::new();
+                        };
+                        let l = ed.get(i);
+                        let map = points(&l);
+                        let keys = ed.width_selection.get();
+                        let mut values = keys.iter().filter_map(|k| map.get(k));
+                        let Some(&v) = values.next() else {
+                            return String::new();
+                        };
+                        if values.any(|w| *w != v) {
+                            return "—".to_owned();
+                        }
+                        (v as f32 * base(&l) / 100.).to_string()
+                    })
                 })
-            })
-            .on_change(move |s: &str| draft.set(Some(s.to_owned())))
-            .on_blur(move || draft.set(None))
-            .on_submit(move |s: &str| {
-                draft.set(None);
-                if let Some(i) = ed.vector.get()
-                    && writable(ed, i)
-                    && let Ok(px) = s.trim().parse::<f32>()
-                {
-                    let l = ed.get(i);
-                    let mut map = points(&l);
-                    let keys = ed.width_selection.get();
-                    if !keys.is_empty()
-                        && keys.iter().all(|k| map.contains_key(k))
-                        && set_width(&mut map, &keys, px, base(&l)).is_ok()
-                        && map != points(&l)
+                .on_change(move |s: &str| draft.set(Some(s.to_owned())))
+                .on_blur(move || draft.set(None))
+                .on_submit(move |s: &str| {
+                    draft.set(None);
+                    if let Some(i) = ed.vector.get()
+                        && writable(ed, i)
+                        && let Ok(px) = s.trim().parse::<f32>()
                     {
-                        ed.edit(i, |l| apply(l, map));
+                        let l = ed.get(i);
+                        let mut map = points(&l);
+                        let keys = ed.width_selection.get();
+                        if !keys.is_empty()
+                            && keys.iter().all(|k| map.contains_key(k))
+                            && set_width(&mut map, &keys, px, base(&l)).is_ok()
+                            && map != points(&l)
+                        {
+                            ed.edit(i, |l| apply(l, map));
+                        }
                     }
-                }
-            }),
-    )
+                }),
+        )
+        .child(label("px"))
+        .child(
+            input()
+                .test_id("Width position")
+                .select_text_on_focus(true)
+                .w(px(48.))
+                .h(px(24.))
+                .rounded(px(5.))
+                .bg(rgb(tone(GRAY)))
+                .text_size(px(11.))
+                .text_color(rgb(tone(INK)))
+                .value(move || {
+                    ed.width_selection.with(|ids| {
+                        ids.first()
+                            .map(|&k| (k as f32 / 100.).to_string())
+                            .unwrap_or_default()
+                    })
+                })
+                .on_submit(move |raw: &str| {
+                    let keys = ed.width_selection.get();
+                    if let Some(i) = ed.vector.get()
+                        && writable(ed, i)
+                        && let Some(&first) = keys.first()
+                        && let Ok(t) = raw.trim().parse::<f32>()
+                        && (0. ..=100.).contains(&t)
+                    {
+                        let map = points(&ed.get(i));
+                        let (next, new_keys) = micron_vector::width::shift(
+                            &map,
+                            &keys,
+                            (t * 100.).round() as i32 - first as i32,
+                        );
+                        if next != map {
+                            ed.edit(i, |l| apply(l, next));
+                            ed.width_selection.set(new_keys)
+                        }
+                    }
+                }),
+        )
+        .child(label("%"))
 }
 #[test]
 fn width_linked_handles() {

@@ -143,11 +143,29 @@ pub(in crate::interface::menu) fn header(ed: Editor, i: usize, spec: &Handoff) -
     );
     if let Some(id) = source {
         let diff = differences(&handoff(ed, id).css, &spec.css);
+        if !diff.is_empty() {
+            head = head.child(
+                row()
+                    .rounded(px(6.))
+                    .bg(rgb(tone(GRAY)))
+                    .p(px(10.))
+                    .gap(px(6.))
+                    .test_id("Inspect changes")
+                    .child(bold("CSS changes"))
+                    .child(spacer())
+                    .child(
+                        text(diff.len().to_string())
+                            .text_size(px(11.))
+                            .text_color(rgb(tone(MUTED))),
+                    ),
+            );
+        }
         head = head.child(
             outline()
                 .h(px(26.))
                 .justify_center()
                 .test_id("Compare component")
+                .hover(|v| v.bg(rgb(tone(GRAY))))
                 .on_press(move || state.compare.update(|on| *on = !*on))
                 .child(label("Compare with main component")),
         );
@@ -169,13 +187,13 @@ pub(in crate::interface::menu) fn header(ed: Editor, i: usize, spec: &Handoff) -
     }
     if !master.style.description.is_empty() {
         head = head.child(
-            text(master.style.description)
+            text(master.style.description.clone())
                 .text_size(px(11.))
                 .text_color(rgb(tone(INK))),
         )
     }
     if !master.style.link.is_empty() {
-        let link = master.style.link;
+        let link = master.style.link.clone();
         head = head.child(
             row()
                 .gap(px(5.))
@@ -211,8 +229,8 @@ pub(in crate::interface::menu) fn header(ed: Editor, i: usize, spec: &Handoff) -
         let child = ed.get(id);
         let exposed = child
             .master_part
-            .map(|id| ed.get(id).style.exposure)
-            .unwrap_or(child.style.exposure);
+            .map(|id| ed.get(id).style.exposure.clone())
+            .unwrap_or(child.style.exposure.clone());
         let Some(prop) = exposed else { continue };
         let name = if prop.name.is_empty() {
             &child.name
@@ -223,7 +241,7 @@ pub(in crate::interface::menu) fn header(ed: Editor, i: usize, spec: &Handoff) -
             head = head.child(detail(name, child.visible));
         }
         if prop.text {
-            head = head.child(detail(name, child.content));
+            head = head.child(detail(name, child.content.clone()));
         }
         if prop.fill {
             head = head.child(detail(name, css_color(child.fill, child.style.alpha)));
@@ -232,7 +250,11 @@ pub(in crate::interface::menu) fn header(ed: Editor, i: usize, spec: &Handoff) -
     if !l.overrides.is_empty() {
         head = head.child(detail(
             tr("Overrides"),
-            l.overrides.into_iter().collect::<Vec<_>>().join(", "),
+            l.overrides
+                .clone()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", "),
         ))
     }
     head.child(
@@ -282,7 +304,7 @@ pub(super) fn nested_assets(ed: Editor, ids: &[usize], i: usize) -> (View, bool)
                         .flex_1()
                         .gap(px(4.))
                         .child(
-                            text(l.name)
+                            text(l.name.clone())
                                 .number_of_lines(1)
                                 .text_color(rgb(tone(INK)))
                                 .text_size(px(11.)),
@@ -303,6 +325,7 @@ pub(super) fn nested_assets(ed: Editor, ids: &[usize], i: usize) -> (View, bool)
 
 pub(in crate::interface::menu) fn interactions(ed: Editor, i: usize) -> View {
     let mut l = ed.get(i);
+    let behavior = l.style.behavior.clone();
     if l.target.is_none()
         && l.interaction
             .as_ref()
@@ -311,10 +334,10 @@ pub(in crate::interface::menu) fn interactions(ed: Editor, i: usize) -> View {
     {
         l = ed.get(id);
     }
-    if l.interaction.is_none() && l.target.is_none() {
+    if l.interaction.is_none() && l.target.is_none() && behavior.is_none() {
         return view();
     }
-    let rule = l.interaction.unwrap_or_default();
+    let rule = l.interaction.clone().unwrap_or_default();
     let state = ed.ui.inspect;
     let mut panel = view()
         .px(px(16.))
@@ -323,6 +346,12 @@ pub(in crate::interface::menu) fn interactions(ed: Editor, i: usize) -> View {
         .child(disclosure("Interactions", state.events));
     if !state.events.get() {
         return panel;
+    }
+    if let Some(b) = behavior {
+        panel = panel.child(detail("Behaviour", tr(b.kind.label())));
+        if l.interaction.is_none() && l.target.is_none() {
+            return panel;
+        }
     }
     let events = rule
         .events
@@ -369,7 +398,7 @@ pub(in crate::interface::menu) fn interactions(ed: Editor, i: usize) -> View {
                 } else {
                     "Navigate to"
                 }),
-                ed.get(dest).name,
+                ed.get(dest).name.clone(),
             )
             .test_id("inspect-destination")
             .on_press(move || focus(ed, dest)),
@@ -391,60 +420,51 @@ fn compare_ignores_position_but_includes_removed_and_added_properties() {
     assert_eq!(changes[2].1, "80px → 120px");
 }
 // Local JSX uses the inspected CSS. It never invents a package or a component import.
-fn react_style(css: &str) -> String {
-    use std::fmt::Write;
-    let mut code = String::from("<div style={{\n");
-    for line in css.lines() {
-        let Some((name, value)) = line.trim_end_matches(';').split_once(": ") else {
-            continue;
-        };
-        let mut parts = name.split('-');
-        let mut key = parts.next().unwrap_or_default().to_string();
-        for part in parts {
-            let mut chars = part.chars();
-            if let Some(first) = chars.next() {
-                key.push(first.to_ascii_uppercase());
-                key.push_str(chars.as_str());
-            }
-        }
-        let _ = writeln!(
-            code,
-            "  {key}: {},",
-            serde_json::Value::String(value.to_owned())
-        );
-    }
-    code.push_str("}} />");
-    code
-}
-
-pub(in crate::interface::menu) fn recommended(ed: Editor, css: &str) -> View {
+pub(in crate::interface::menu) fn recommended(ed: Editor, i: usize, css: &str) -> View {
     let open = ed.ui.inspect.recommended;
-    let mut panel = view().px(px(16.)).gap(px(6.)).child(divider()).child(
-        row()
-            .child(disclosure("Recommended code", open))
-            .child(spacer())
-            .child(
-                label("React")
-                    .text_size(px(10.))
-                    .text_color(rgb(tone(MUTED))),
-            ),
-    );
+    let target = ed.ui.inspect.code_target;
+    let mut panel = view()
+        .px(px(16.))
+        .gap(px(6.))
+        .child(divider())
+        .child(disclosure("Recommended code", open));
     if open.get() {
-        let code = react_style(css);
+        let format = target.get();
+        let code = menu::codegen::component(ed, i, css, format);
+        let copy = menu::codegen::COPY[format];
         panel = panel
+            .child(inspector_choices(
+                target,
+                menu::codegen::FORMATS,
+                "Code target ",
+            ))
             .child(
-                row().child(label("Style")).child(spacer()).child(
-                    button()
-                        .h(px(24.))
-                        .w(px(24.))
-                        .test_id("Copy React")
-                        .tooltip(tip("Copy React"))
-                        .on_press({
-                            let code = code.clone();
-                            move || copy_text(ed, code.clone(), "Copied")
-                        })
-                        .child(icon(glyph!("copy"), 14., INK)),
-                ),
+                row()
+                    .child(label(["TSX", "Vue SFC", "HTML attributes"][format]))
+                    .child(spacer())
+                    .child(
+                        button()
+                            .h(px(24.))
+                            .w(px(24.))
+                            .test_id(copy)
+                            .tooltip(tip(copy))
+                            .on_press({
+                                let code = code.clone();
+                                move || copy_text(ed, code.clone(), "Copied")
+                            })
+                            .child(icon(glyph!("copy"), 14., INK)),
+                    ),
+            )
+            .child(
+                label(
+                    [
+                        "React 18+ · Supply child content and assets",
+                        "Vue 3.5+ · Supply slot content and assets",
+                        "Tailwind 4 · Other styles stay inline",
+                    ][format],
+                )
+                .text_size(px(10.))
+                .text_color(rgb(tone(MUTED))),
             )
             .child(
                 scroll()
@@ -463,11 +483,4 @@ pub(in crate::interface::menu) fn recommended(ed: Editor, css: &str) -> View {
             );
     }
     panel
-}
-
-#[test]
-fn jsx_escapes_quotes_and_uses_react_property_names() {
-    let jsx = react_style("border-top: 1px solid #000;\nfont-family: \"Example\";");
-    assert!(jsx.contains("borderTop: \"1px solid #000\""));
-    assert!(jsx.contains(r#"fontFamily: "\"Example\"""#));
 }

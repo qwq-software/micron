@@ -1,6 +1,7 @@
 use super::*;
 
 pub fn tracks(ed: Editor) -> View {
+    let show_formats = signal(false);
     let tick_ms = duration(ed) / 20;
     let m = ed.motion;
     // Only membership changes should add/remove rows, not a layer's geometry or paint.
@@ -42,12 +43,42 @@ pub fn tracks(ed: Editor) -> View {
         .child(
             row().child(bold("Timeline")).child(spacer()).child(
                 button()
-                    .p(px(4.))
-                    .on_press(move || export::animation(ed))
-                    .child(label("Export GIF…").text_color(rgb(tone(BLUE)))),
+                    .h(px(24.))
+                    .test_id("Motion formats")
+                    .on_press(move || show_formats.update(|v| *v = !*v))
+                    .child(label("Export…").text_color(rgb(tone(BLUE)))),
             ),
         )
+        .child(when(
+            move || show_formats.get(),
+            move || {
+                let mut v = view().gap(px(4.));
+                for (title, ext) in [
+                    ("GIF", "gif"),
+                    ("Lottie JSON", "json"),
+                    ("dotLottie", "lottie"),
+                    ("MP4", "mp4"),
+                    ("WebM", "webm"),
+                ] {
+                    if cfg!(target_arch = "wasm32") && matches!(ext, "mp4" | "webm") {
+                        continue;
+                    }
+                    v = v.child(
+                        outline()
+                            .h(px(24.))
+                            .test_id(title)
+                            .on_press(move || {
+                                show_formats.set(false);
+                                export::animation_as(ed, ext)
+                            })
+                            .child(label(title)),
+                    )
+                }
+                v
+            },
+        ))
         .child(duration_control(ed, "Duration seconds"))
+        .child(dynamics::panel(ed))
         .child(when(move || has_key.get(), move || strip::curve_field(ed)))
         .child(
             row().child(label("Current time")).child(spacer()).child(

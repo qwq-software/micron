@@ -1,11 +1,35 @@
 use crate::document::Layer;
 impl Layer {
+    /// Convert between physical [x,y] and [main,cross] order. The mapping
+    /// is its own inverse. Grid tracks always use column then row order.
+    pub fn flow_axes<T>(&self, [x, y]: [T; 2]) -> [T; 2] {
+        if self.flow == 1 { [y, x] } else { [x, y] }
+    }
+    pub fn gaps_xy(&self) -> [i32; 2] {
+        self.flow_axes([if self.auto_gap() { 0 } else { self.gap }, self.style.gap_y])
+    }
+
+    pub fn contour_closed(&self, ring: &[[f64; 2]]) -> bool {
+        !self.style.explicit_contours || ring.first() == ring.last()
+    }
+
+    pub fn stroke_outset(&self) -> f64 {
+        let position = if self.closed_outline() {
+            self.style.stroke_position as f64
+        } else {
+            1.
+        };
+        f64::from(self.style.stroke_width()) * position * 0.5
+    }
+
     /// Native outlines remain closed when their paint is hidden. Open pen paths
     /// only acquire a closing segment through fill or an explicit closing node.
     pub fn closed_outline(&self) -> bool {
+        if let Some(paths) = &self.style.contours {
+            return paths.iter().all(|path| self.contour_closed(path));
+        }
         self.kind != 4
             && (self.points.is_empty()
-                || self.style.contours.is_some()
                 || self.style.radial.is_some()
                 || self.style.arc.is_some()
                 || (self.points.len() >= 3
@@ -59,6 +83,24 @@ pub fn thousandths(v: f64) -> f64 {
 }
 
 impl Layer {
+    pub fn set_padding_edges(&mut self, edges: [i32; 4]) {
+        let edges = edges.map(|v| v.clamp(0, 10000));
+        self.style.padding = edges[0];
+        self.style.insets = (edges != [edges[0]; 4]).then_some(edges);
+    }
+    pub fn auto_gap(&self) -> bool {
+        matches!(self.flow, 1 | 2)
+            && self.style.distribute
+            && self.style.sizing[usize::from(self.flow == 1)] != crate::document::Size::Hug
+    }
+    /// Paint can use the half-pixel radius of odd-sized capsules.
+    pub fn paint_radii(&self) -> [f32; 4] {
+        let max = self.w.min(self.h).max(0) as f32 * 0.5;
+        self.style
+            .corners
+            .unwrap_or([self.radius; 4])
+            .map(|r| (r as f32).clamp(0., max))
+    }
     pub fn radii(&self) -> [i32; 4] {
         self.style
             .corners
@@ -68,6 +110,24 @@ impl Layer {
 }
 
 impl crate::document::Style {
+    /// Preserve imported precision while integer controls and keyframes keep
+    /// their existing range. Ignore stale precision after an integer edit.
+    pub fn stroke_width(&self) -> f32 {
+        self.stroke_milli
+            .map(|v| v as f32 / 1000.)
+            .filter(|v| v.round().max(1.) as i32 == self.weight)
+            .unwrap_or(self.weight as f32)
+    }
+    pub fn set_stroke_width(&mut self, value: f32) {
+        let value = if value.is_finite() {
+            value.clamp(0.001, 200.)
+        } else {
+            1.
+        };
+        let milli = (value * 1000.).round() as u32;
+        self.weight = ((milli + 500) / 1000).max(1) as i32;
+        self.stroke_milli = (milli % 1000 != 0).then_some(milli);
+    }
     /// Relative width along the path, shared by the preset picker and stroke tessellation.
     pub fn width_at(&self, fraction: f64) -> f64 {
         let t = if self.width_reversed {
@@ -151,7 +211,7 @@ impl Layer {
             return paths;
         };
         let xy = |(x, y): (f32, f32)| (x * l.exact(2) as f32, y * l.exact(3) as f32);
-        let w = l.style.weight as f32;
+        let w = l.style.stroke_width();
         for (side, id) in ends.into_iter().enumerate() {
             if id == 0 {
                 continue;

@@ -1,6 +1,7 @@
 use super::*;
 
 mod curves;
+mod layout_preview;
 mod line;
 mod primitives;
 mod radius;
@@ -128,6 +129,7 @@ pub fn handles(ed: Editor, i: usize) -> View {
             .pointer_events(PointerEvents::BoxNone)
             .rotate(move || deg(motion::world_pose(ed, i).angle as f32))
     };
+    let size = (layer.w, layer.h);
     view()
         .absolute()
         .w_full()
@@ -149,19 +151,21 @@ pub fn handles(ed: Editor, i: usize) -> View {
                 .map(move |(x, y)| {
                     let origin = signal(None::<(f32, f32, Bounds)>);
                     let started = std::cell::Cell::new(false);
+                    let preview = std::cell::RefCell::new(None);
+                    let last = std::cell::Cell::new(None);
                     let smart = std::cell::RefCell::new(None);
                     let descendants = std::cell::RefCell::new(Vec::new());
                     let originals = signal(Vec::<(usize, Layer)>::new());
                     let index = std::cell::RefCell::new(None::<SnapIndex>);
                     let edge = center().absolute();
-                    let edge = if x == 0 && layer.w as f32 * ed.zoom_factor() > 36. {
+                    let edge = if x == 0 && size.0 as f32 * ed.zoom_factor() > 36. {
                         edge.left(px(8.)).right(px(8.))
                     } else {
                         edge.w(px(12.))
                             .left(relative((x + 1) as f32 / 2.))
                             .ml(px(-6.))
                     };
-                    let edge = if y == 0 && layer.h as f32 * ed.zoom_factor() > 36. {
+                    let edge = if y == 0 && size.1 as f32 * ed.zoom_factor() > 36. {
                         edge.top(px(8.)).bottom(px(8.))
                     } else {
                         edge.h(px(12.))
@@ -192,6 +196,7 @@ pub fn handles(ed: Editor, i: usize) -> View {
                                 || (e.phase != TouchPhase::Start && ed.ui.cancelled.get())
                             {
                                 origin.set(None);
+                                preview.take();
                                 smart.replace(None);
                                 originals.set(vec![]);
                                 index.replace(None);
@@ -202,6 +207,8 @@ pub fn handles(ed: Editor, i: usize) -> View {
                             let (px, py) = (p.page.x.0, p.page.y.0);
                             match e.phase {
                                 TouchPhase::Start => {
+                                    preview.take();
+                                    last.set(None);
                                     smart.replace(None);
                                     if ed.tool.get() == 0
                                         && !ed.motion.recording()
@@ -226,15 +233,10 @@ pub fn handles(ed: Editor, i: usize) -> View {
                                         }
                                     }
                                     if ed.tool.get() == 19 {
-                                        originals.set(
-                                            ed.page_ids()
-                                                .into_iter()
-                                                .filter(|&j| {
-                                                    i == j || ed.ancestors_match(j, |p, _| p == i)
-                                                })
-                                                .map(|j| (j, ed.get(j)))
-                                                .collect(),
-                                        );
+                                        let ids = ed.branch_of(vec![i]);
+                                        originals.set(ed.layers.with_untracked(|ls| {
+                                            ids.into_iter().map(|j| (j, ls[j].clone())).collect()
+                                        }));
                                     }
                                     index.replace(None);
                                     let mut b = ed.bounds(&[i]).unwrap();
@@ -284,22 +286,41 @@ pub fn handles(ed: Editor, i: usize) -> View {
                                             b.x + ((b.w as f32 - ax) * 0.5).round() as i32,
                                             b.y + ((b.h as f32 - ay) * 0.5).round() as i32,
                                         );
-                                        originals.with(|items| {
-                                            ed.layers.update(|ls| {
-                                                for (j, l) in items {
-                                                    ls[*j] = scaled(l.clone(), anchor, factor);
-                                                }
-                                            })
-                                        });
-                                        if e.phase != TouchPhase::Move {
-                                            if e.phase == TouchPhase::End {
-                                                for (j, l) in originals.get() {
-                                                    ed.sync_component(j, &l)
-                                                }
-                                                ed.relayout(None);
+                                        if e.phase == TouchPhase::Move {
+                                            let mut state = preview.borrow_mut();
+                                            if state.is_none() {
+                                                *state = layout_preview::Plan::new(ed, i);
                                             }
-                                            ed.finish_resize(false);
+                                            if let Some(plan) = state.as_ref() {
+                                                ed.branch_preview
+                                                    .set(Some(plan.scale(anchor, factor)));
+                                            }
+                                        } else {
+                                            batch(|| {
+                                                originals.with(|items| {
+                                                    ed.layers.update(|ls| {
+                                                        for (j, l) in items {
+                                                            ls[*j] =
+                                                                scaled(l.clone(), anchor, factor);
+                                                        }
+                                                        library::propagate_many(
+                                                            ls,
+                                                            items
+                                                                .iter()
+                                                                .filter(|(_, l)| {
+                                                                    l.parent.is_some()
+                                                                        || (l.component
+                                                                            && !l.instance)
+                                                                })
+                                                                .map(|(j, l)| (*j, l)),
+                                                        );
+                                                    })
+                                                });
+                                                ed.relayout(None);
+                                                ed.finish_resize(false);
+                                            });
                                             originals.set(vec![]);
+                                            preview.take();
                                             origin.set(None);
                                         }
                                         return;
@@ -422,6 +443,30 @@ pub fn handles(ed: Editor, i: usize) -> View {
                                     let ignore = frame
                                         && (e.modifiers.cmd
                                             || (e.modifiers.ctrl && !prev.style.lock_ratio));
+                                    let flow_child = !prev.is_group
+                                        && prev.parent.is_some_and(|p| {
+                                            ed.layers.with_untracked(|ls| ls[p].style.container)
+                                        });
+                                    if (frame || flow_child)
+                                        && e.phase == TouchPhase::Move
+                                        && !ed.motion.sampling()
+                                    {
+                                        let sample = (next, ignore);
+                                        if last.get() == Some(sample) {
+                                            return;
+                                        }
+                                        let mut state = preview.borrow_mut();
+                                        if state.is_none() {
+                                            *state = layout_preview::Plan::new(ed, i);
+                                        }
+                                        if let Some(plan) = state.as_ref() {
+                                            last.set(Some(sample));
+                                            ed.branch_preview
+                                                .set(Some(plan.sample(b, next, ignore)));
+                                            return;
+                                        }
+                                    }
+                                    preview.take();
                                     if !frame
                                         && e.phase == TouchPhase::Move
                                         && (prev.x, prev.y, prev.w, prev.h) == (nx, ny, w, h)
@@ -438,71 +483,54 @@ pub fn handles(ed: Editor, i: usize) -> View {
                                     } else {
                                         None
                                     };
-                                    ed.layers.update(|ls| {
-                                        let l = &mut ls[i];
-                                        (l.x, l.y, l.w, l.h) = (nx, ny, w, h);
-                                        ed.ui.resizing.with_untracked(|snapshot| {
-                                            for (a, start) in [b.w, b.h].into_iter().enumerate() {
-                                                if l.dim(a) != start {
-                                                    l.style.sizing[a] = layout::Size::Fixed;
-                                                    l.style.subpixels[a + 2] = (l.dim(a), 0);
-                                                } else if let Some(doc) = snapshot {
-                                                    let original = &doc.layers[i].style;
-                                                    l.style.sizing[a] = original.sizing[a];
-                                                    l.style.subpixels[a + 2] =
-                                                        original.subpixels[a + 2];
-                                                }
-                                            }
-                                        });
-                                        // Solve each frame preview from the original geometry:
-                                        // scaling tiny layers incrementally loses pixels, and a
-                                        // modifier can change while the pointer is stationary.
-                                        if frame {
+                                    batch(|| {
+                                        ed.layers.update(|ls| {
                                             ed.ui.resizing.with_untracked(|snapshot| {
-                                                let Some(doc) = snapshot else { return };
-                                                for &j in
-                                                    descendants.borrow().iter().filter(|&&j| j != i)
-                                                {
-                                                    let original = &doc.layers[j];
-                                                    let child = &mut ls[j];
-                                                    (child.x, child.y, child.w, child.h) = (
-                                                        original.x, original.y, original.w,
-                                                        original.h,
+                                                if let Some(doc) = snapshot {
+                                                    let ids = descendants.borrow();
+                                                    layout_preview::resize(
+                                                        ls,
+                                                        &doc.layers,
+                                                        i,
+                                                        if frame { &ids[..] } else { &[] },
+                                                        b,
+                                                        next,
+                                                        ignore,
                                                     );
-                                                    child.style.subpixels =
-                                                        original.style.subpixels;
-                                                    if !ignore {
-                                                        child.translate_precise(
-                                                            (nx - b.x) as f64,
-                                                            (ny - b.y) as f64,
-                                                        );
-                                                    }
                                                 }
                                             });
+                                            if let Some(ids) = &siblings {
+                                                ls[i].style.sizing =
+                                                    layout::drag_sizing(ls, ids, i, [b.w, b.h]);
+                                            }
+                                        });
+                                        if prev.is_group {
+                                            let now = ed.get(i);
+                                            ed.shift_children(i, now.x - prev.x, now.y - prev.y);
                                         }
-                                        if let Some(ids) = &siblings {
-                                            ls[i].style.sizing =
-                                                layout::drag_sizing(ls, ids, i, [b.w, b.h]);
+                                        let previous = if ignore {
+                                            None
+                                        } else if frame {
+                                            Some((i, b.w, b.h))
+                                        } else {
+                                            Some((i, prev.w, prev.h))
+                                        };
+                                        if frame || flow_child {
+                                            ed.relayout_local(
+                                                i,
+                                                previous.map(|(id, w, h)| (id, w as f64, h as f64)),
+                                            );
+                                        } else {
+                                            ed.relayout(previous);
+                                        }
+                                        if e.phase != TouchPhase::Move {
+                                            if e.phase == TouchPhase::End && prev.kind == 5 {
+                                                ed.adopt_section(i)
+                                            }
+                                            ed.finish_resize(false);
+                                            origin.set(None)
                                         }
                                     });
-                                    if prev.is_group {
-                                        let now = ed.get(i);
-                                        ed.shift_children(i, now.x - prev.x, now.y - prev.y);
-                                    }
-                                    ed.relayout(if ignore {
-                                        None
-                                    } else if frame {
-                                        Some((i, b.w, b.h))
-                                    } else {
-                                        Some((i, prev.w, prev.h))
-                                    });
-                                    if e.phase != TouchPhase::Move {
-                                        if e.phase == TouchPhase::End && prev.kind == 5 {
-                                            ed.adopt_section(i)
-                                        }
-                                        ed.finish_resize(false);
-                                        origin.set(None)
-                                    }
                                 }
                             }
                         })

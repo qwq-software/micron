@@ -24,12 +24,27 @@ DATA = {
 }
 
 
+VENDOR_FILES = {
+    'vendor/nsh-platform-macos/Cargo.toml', 'vendor/nsh-platform-macos/LICENSE-APACHE',
+    'vendor/nsh-platform-macos/README.md', 'vendor/nsh-platform-macos/src/lib.rs',
+    'vendor/svg2pdf/Cargo.toml', 'vendor/svg2pdf/LICENSE-APACHE',
+    'vendor/svg2pdf/LICENSE-MIT', 'vendor/svg2pdf/NOTICE',
+    'vendor/svg2pdf/src/icc/sGrey-v4.icc', 'vendor/svg2pdf/src/icc/sRGB-v4.icc',
+    'vendor/svg2pdf/src/lib.rs',
+}
+
+
 def sources():
-    required = TOP | DATA | SITE
+    required = TOP | DATA | VENDOR_FILES | SITE
     for name in required:
         if not (ROOT / name).is_file() or (ROOT / name).is_symlink():
             raise FileNotFoundError(name)
     for name in sorted(SITE):
+        yield name, ROOT / name
+    for name in sorted(VENDOR_FILES | {
+            path.relative_to(ROOT).as_posix()
+            for crate in ('svg2pdf', 'nsh-platform-macos')
+            for path in (ROOT / 'vendor' / crate / 'src').rglob('*.rs') if not path.is_symlink()}):
         yield name, ROOT / name
     for directory, children, files in os.walk(ROOT):
         folder = Path(directory)

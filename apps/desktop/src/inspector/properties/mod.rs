@@ -1,5 +1,27 @@
 mod draw_stroke;
+mod image_controls;
+
+fn segmented() -> View {
+    row()
+        .h(px(theme::CONTROL + 2.))
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(6.))
+        .bg(rgb(tone(GRAY)))
+}
+fn segment(active: impl Fn() -> bool + Copy + 'static) -> View {
+    feedback(row())
+        .h(px(theme::CONTROL - 2.))
+        .flex_1()
+        .justify_center()
+        .rounded(px(4.))
+        .bg(move || rgb(tone(if active() { PAPER } else { GRAY })))
+        .hover(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
+        .active(|v| v.bg(rgb(tone(theme::HOVER))))
+}
+
 mod styles;
+mod vector_tools;
 pub(crate) use styles::styles as style_picker;
 mod geometry;
 mod nodes;
@@ -12,12 +34,14 @@ pub(crate) use fields::field;
 pub(crate) use fields::number;
 mod position;
 pub use position::axis_menu;
-use position::{axis_button, position};
+use position::position;
+mod responsive;
 mod sizing;
 use sizing::layout;
 mod paint_fields;
 use paint_fields::{appearance, color};
 pub(crate) use paint_fields::{blend_menu, checker};
+pub(crate) mod font_panel;
 mod text;
 pub(crate) use text::font_menu;
 use text::{exposure_editor, typography};
@@ -45,7 +69,7 @@ fn action(id: &'static str, src: &'static str, f: impl Fn() + 'static) -> View {
         .child(icon(src, 16., INK))
 }
 fn title(name: &'static str) -> View {
-    row().h(px(40.)).child(bold(name)).child(spacer())
+    row().h(px(36.)).child(bold(name)).child(spacer())
 }
 fn caption(name: &'static str) -> Text {
     label(name)
@@ -61,7 +85,7 @@ fn block() -> View {
     view()
         .pl(px(16.))
         .pr(px(8.))
-        .pb(px(16.))
+        .pb(px(12.))
         .border_b_1()
         .border_color(rgb(tone(LINE)))
 }
@@ -73,20 +97,19 @@ fn option(
     row()
         .test_id(name)
         .tooltip(tip(name))
-        .h(px(24.))
-        .gap(px(6.))
+        .h(px(theme::CONTROL))
+        .gap(px(8.))
         .on_press(run)
-        .child(dynamic(move || {
-            icon(
-                if active() {
-                    glyph!("check")
-                } else {
-                    glyph!("paint-add")
-                },
-                14.,
-                if active() { BLUE } else { MUTED },
-            )
-        }))
+        .child(
+            outline()
+                .w(px(16.))
+                .h(px(16.))
+                .rounded(px(3.))
+                .justify_center()
+                .bg(rgb(tone(GRAY)))
+                .hover(|s| s.bg(rgb(tone(theme::FIELD_HOVER))))
+                .child(when(active, || icon(glyph!("check"), 14., INK))),
+        )
         .child(label(name))
 }
 
@@ -287,18 +310,14 @@ fn layer_properties(ed: Editor, i: usize, l: &Layer, draw: bool) -> View {
                         .h(px(40.))
                         .gap(px(4.))
                         .child(
-                            text(move || {
+                            heading_text(text(move || {
                                 if named {
-                                    ed.get(i).name
+                                    ed.get(i).name.clone()
                                 } else {
                                     tr(category).to_owned()
                                 }
-                            })
+                            }))
                             .test_id("Inspector layer title")
-                            .text_size(px(if draw { 13. } else { 11. }))
-                            .font_family("Inter")
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(tone(INK)))
                             .number_of_lines(1)
                             .flex_shrink(1.),
                         )
@@ -414,7 +433,7 @@ fn layer_properties(ed: Editor, i: usize, l: &Layer, draw: bool) -> View {
                                 .on_selection_change(move |s: &ui::element::Selection| {
                                     advanced::selection(ed, i, s)
                                 })
-                                .value(move || ed.get(i).content)
+                                .value(move || ed.get(i).content.clone())
                                 .text_size(px(11.))
                                 .text_color(rgb(tone(INK)))
                                 .on_change(move |s: &str| ed.edit(i, |l| l.content = s.into())),
@@ -493,97 +512,7 @@ fn layer_properties(ed: Editor, i: usize, l: &Layer, draw: bool) -> View {
             position(ed, i)
         })
         .child(layout(ed, i))
-        .child(when(
-            move || ed.get(i).style.bitmap.is_some(),
-            move || {
-                let movie = ed.get(i).style.bitmap.is_some_and(|b| b.video.is_some());
-                block()
-                    .child(title(if movie { "Video" } else { "Image" }))
-                    .when(movie, |v| {
-                        v.child(option(
-                            "Autoplay",
-                            move || ed.get(i).style.playback.autoplay,
-                            move || ed.edit(i, |l| l.style.playback.autoplay ^= true),
-                        ))
-                        .child(option(
-                            "Loop",
-                            move || ed.get(i).style.playback.looping,
-                            move || ed.edit(i, |l| l.style.playback.looping ^= true),
-                        ))
-                        .child(option(
-                            "Sound",
-                            move || ed.get(i).style.playback.sound,
-                            move || ed.edit(i, |l| l.style.playback.sound ^= true),
-                        ))
-                    })
-                    .child(
-                        view()
-                            .child(
-                                button()
-                                    .on_press(move || {
-                                        media::choose_fill(ed, Some(i), None, Some(movie))
-                                    })
-                                    .child(label(if movie {
-                                        "Replace video"
-                                    } else {
-                                        "Replace image"
-                                    })),
-                            )
-                            .child(
-                                row().gap(px(3.)).children(
-                                    ["Fill", "Fit", "Crop", "Stretch", "Tile"]
-                                        .into_iter()
-                                        .take(if movie { 4 } else { 5 })
-                                        .enumerate()
-                                        .map(move |(n, name)| {
-                                            button()
-                                                .test_id(&format!("image-{name}"))
-                                                .h(px(24.))
-                                                .flex_1()
-                                                .bg(move || {
-                                                    rgb(tone(if ed.get(i).style.image_mode == n {
-                                                        SELECT
-                                                    } else {
-                                                        GRAY
-                                                    }))
-                                                })
-                                                .on_press(move || {
-                                                    ed.edit(i, |l| l.style.image_mode = n)
-                                                })
-                                                .child(label(name))
-                                        }),
-                                ),
-                            ),
-                    )
-                    .child(when(
-                        move || ed.get(i).style.image_mode == 2,
-                        move || {
-                            view()
-                                .pt(px(8.))
-                                .gap(px(6.))
-                                .child(caption("Zoom % · Position X / Y %"))
-                                .child(number(
-                                    ed,
-                                    i,
-                                    "Crop zoom",
-                                    "Zoom",
-                                    |l| l.style.crop_zoom,
-                                    |l, n| l.style.crop_zoom = n.clamp(100, 800),
-                                ))
-                                .child(row().gap(px(8.)).children([0, 1].map(move |a| {
-                                    number(
-                                        ed,
-                                        i,
-                                        ["Crop X", "Crop Y"][a],
-                                        ["X", "Y"][a],
-                                        move |l| l.style.crop_position[a],
-                                        move |l, n| l.style.crop_position[a] = n.clamp(0, 100),
-                                    )
-                                })))
-                        },
-                    ))
-            },
-        ))
+        .child(image_controls::section(ed, i))
         .when(l.kind != 5, |v| v.child(appearance(ed, i)))
 }
 
@@ -628,9 +557,8 @@ pub fn properties(ed: Editor, i: usize) -> View {
             v.child(dynamic(move || {
                 ed.layers
                     .with(|ls| match ls.get(i).and_then(|l| l.style.sheet.as_ref()) {
-                        Some(document::CanvasSheet::Wgsl(_)) => caption("Shader").mr(px(8.)),
                         Some(document::CanvasSheet::Code(s)) if !s.is_empty() => {
-                            caption("HTML + CSS").mr(px(8.))
+                            caption("HTML + CSS + JS").mr(px(8.))
                         }
                         _ => caption(""),
                     })
@@ -668,9 +596,9 @@ pub fn properties(ed: Editor, i: usize) -> View {
         return view()
             .child(
                 block().child(
-                    row()
-                        .h(px(40.))
-                        .child(text(move || ed.get(i).name).text_size(px(13.))),
+                    row().h(px(40.)).child(
+                        heading_text(text(move || ed.get(i).name.clone())).number_of_lines(1),
+                    ),
                 ),
             )
             .child(position(ed, i))
@@ -1129,6 +1057,8 @@ pub fn properties(ed: Editor, i: usize) -> View {
             },
         ))
         .child(untracked(|| advanced_panel(ed, i)))
+        .when(l.kind == 4, |v| v.child(font_panel::manager(ed)))
+        .child(vector_tools::path_type(ed))
         .child(selection_colors(ed))
         .when(l.kind == 1 || l.component || l.guide, |v| {
             v.child(sections::guides(ed, i))
@@ -1200,13 +1130,13 @@ pub fn popover(ed: Editor, menu: &'static str) -> View {
             body.children([false, true].into_iter().map(move |link| {
                 let id = if link { "Link" } else { "Description" };
                 let draft = signal(if link {
-                    untracked(|| ed.get(i).style.link)
+                    untracked(|| ed.get(i).style.link.clone())
                 } else {
-                    untracked(|| ed.get(i).style.description)
+                    untracked(|| ed.get(i).style.description.clone())
                 });
                 let save = move || {
                     let val = draft.get();
-                    let style = ed.get(i).style;
+                    let style = ed.get(i).style.clone();
                     if val != if link { style.link } else { style.description } {
                         ed.edit(i, |l| {
                             if link {

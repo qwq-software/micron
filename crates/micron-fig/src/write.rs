@@ -2,7 +2,6 @@
 //! executable plugin metadata or stale preview into a different document.
 use super::*;
 use kiwi::Value::{Bool, Enum, Float, Str, Uint};
-use micron_document::document::FONTS;
 
 pub(super) fn obj<const N: usize>(fields: [(&str, V); N]) -> V {
     V::Object(fields.into_iter().collect())
@@ -65,8 +64,8 @@ fn layout(n: &mut kiwi::Fields, l: &Layer, p: Option<&Layer>) -> Result<()> {
     }
     if l.flow != 0 {
         let main = usize::from(l.flow == 1);
-        let [top, right, bottom, left] = s.insets.unwrap_or([s.padding; 4]);
-        let align = [s.alignment % 3, s.alignment / 3].map(|i| ["MIN", "CENTER", "MAX"][i]);
+        let [top, right, bottom, left] = s.padding_edges();
+        let align = s.alignment_xy().map(|i| ["MIN", "CENTER", "MAX"][i]);
         n.insert(
             "stackMode",
             Enum(if main == 1 { "VERTICAL" } else { "HORIZONTAL" }),
@@ -136,7 +135,7 @@ fn layout(n: &mut kiwi::Fields, l: &Layer, p: Option<&Layer>) -> Result<()> {
     }
     Ok(())
 }
-fn text(n: &mut kiwi::Fields, l: &Layer) {
+pub(super) fn text(n: &mut kiwi::Fields, l: &Layer) {
     let s = &l.style;
     n.insert("textData", obj([("characters", Str(l.content.clone()))]));
     n.insert(
@@ -147,7 +146,7 @@ fn text(n: &mut kiwi::Fields, l: &Layer) {
             _ => "NONE",
         }),
     );
-    n.insert("fontSize", Float(l.font_size as f32));
+    n.insert("fontSize", Float(l.font_px()));
     n.insert(
         "textAlignHorizontal",
         Enum(["LEFT", "CENTER", "RIGHT"][s.text_align[0]]),
@@ -160,16 +159,19 @@ fn text(n: &mut kiwi::Fields, l: &Layer) {
         "textDecoration",
         Enum(["NONE", "UNDERLINE", "STRIKETHROUGH"][s.decoration]),
     );
-    n.insert("paragraphSpacing", Float(s.paragraph as f32));
-    for (k, v) in [("letterSpacing", s.tracking), ("lineHeight", s.line_height)] {
-        if v != 0 {
-            n.insert(
-                k,
-                obj([("value", Float(v as f32)), ("units", Enum("PIXELS"))]),
-            );
+    n.insert("paragraphSpacing", Float(l.text_px(TextMetric::Paragraph)));
+    for (k, v) in [
+        ("letterSpacing", l.text_px(TextMetric::Tracking)),
+        ("lineHeight", l.text_px(TextMetric::Line)),
+    ] {
+        if v != 0. {
+            n.insert(k, obj([("value", Float(v)), ("units", Enum("PIXELS"))]));
         }
     }
-    let family = FONTS[s.family];
+    let family = l.font_name();
+    if l.text_px(TextMetric::Indent) > 0. {
+        n.insert("paragraphIndent", Float(l.text_px(TextMetric::Indent)));
+    }
     let style = match s.font_weight {
         0 if l.bold => "Bold",
         0 => "Regular",
@@ -183,14 +185,26 @@ fn text(n: &mut kiwi::Fields, l: &Layer) {
         750..=849 => "Extra Bold",
         _ => "Black",
     };
-    if s.font_weight != 0 {
+    if s.font_weight != 0 || !s.typography.axes.is_empty() {
         n.insert(
             "fontVariations",
-            V::Array(vec![obj([
-                ("axisTag", Uint(u32::from_be_bytes(*b"wght"))),
-                ("axisName", Str("Weight".into())),
-                ("value", Float(s.font_weight as f32)),
-            ])]),
+            V::Array(
+                l.variations()
+                    .map(|(tag, value)| {
+                        obj([
+                            (
+                                "axisTag",
+                                Uint(u32::from_be_bytes(tag.as_bytes().try_into().unwrap())),
+                            ),
+                            (
+                                "axisName",
+                                Str(if tag == "wght" { "Weight" } else { tag }.into()),
+                            ),
+                            ("value", Float(value)),
+                        ])
+                    })
+                    .collect(),
+            ),
         );
     }
     n.insert(
@@ -267,25 +281,16 @@ pub fn export_with_preview(
         }
         let l = &doc.layers[index];
         let p = l.parent.map(|i| &doc.layers[i]);
-        let kind = match l.kind {
-            1 if plan.linked.contains_key(&index) => "INSTANCE",
-            1 if l.component => "SYMBOL",
-            1 if l.is_group => "GROUP",
-            1 => "FRAME",
-            2 => "ROUNDED_RECTANGLE",
-            3 | 9 | 10 | 14 | 15 => "VECTOR",
-            11 | 13 => "REGULAR_POLYGON",
-            12 => "STAR",
-            micron_document::document::SLICE_KIND => "SLICE",
-            4 => "TEXT",
-            5 => "SECTION",
-            7 => "ELLIPSE",
-            _ => return Err(UNSUPPORTED),
-        };
-        let mut n = kiwi::Fields::new();
-        n.insert("guid", id(base + index));
-        n.insert("phase", Enum("CREATED"));
-        n.insert("type", Enum(kind));
+        let mut n = node(
+            l,
+            p,
+            id(base + index),
+            parent(l.parent.map_or(3 + l.page, |i| base + i), order),
+            plan.linked.contains_key(&index),
+            &mut images,
+            &mut file.images,
+            &mut blobs,
+        )?;
         if let Some(&source) = plan.linked.get(&index) {
             n.insert(
                 "symbolData",
@@ -295,47 +300,6 @@ pub fn export_with_preview(
                     ("uniformScaleFactor", Float(1.)),
                 ]),
             );
-        }
-        n.insert("name", Str(l.name.clone()));
-        n.insert(
-            "parentIndex",
-            parent(l.parent.map_or(3 + l.page, |i| base + i), order),
-        );
-        let (w, h) = (l.exact(2) as f32, l.exact(3) as f32);
-        n.insert("size", obj([("x", Float(w)), ("y", Float(h))]));
-        if matches!(l.kind, 3 | 10 | 15) {
-            blobs.push(vector(&mut n, l, blobs.len())?);
-        }
-        // Editor transforms are about the center, archive matrices about the local origin.
-        let (sin, cos) = (l.angle as f32).to_radians().sin_cos();
-        let sx = if l.flip_x { -1. } else { 1. };
-        let sy = if l.flip_y { -1. } else { 1. };
-        let (a, b, c, d) = (sx * cos, -sy * sin, sx * sin, sy * cos);
-        let local = |i| (l.exact(i) - p.map_or(0., |p| p.exact(i))) as f32;
-        n.insert(
-            "transform",
-            matrix([
-                a,
-                b,
-                local(0) + ((1. - a) * w - b * h) / 2.,
-                c,
-                d,
-                local(1) + ((1. - d) * h - c * w) / 2.,
-            ]),
-        );
-        n.insert("visible", Bool(l.visible));
-        n.insert("locked", Bool(l.locked));
-        n.insert("opacity", Float(l.opacity as f32 / 100.));
-        n.insert("cornerRadius", Float(l.radius as f32));
-        n.insert("frameMaskDisabled", Bool(!l.clip));
-        layout(&mut n, l, p)?;
-        if l.kind == 4 {
-            text(&mut n, l);
-        }
-        images.paint(&mut n, l, &mut file.images)?;
-        shape::write(&mut n, l)?;
-        if matches!(l.kind, 9 | 14) {
-            shape::line(&mut n, l, [local(0), local(1)], &mut blobs)?;
         }
         prototype::write(&mut n, l, base, &mut next);
         motion::write(&mut n, l, timelines + l.page, &mut next, nodes)?;
@@ -389,4 +353,60 @@ pub(super) fn vector(n: &mut kiwi::Fields, l: &Layer, index: usize) -> Result<V>
         ]),
     );
     Ok(obj([("bytes", V::Bytes(network::encode(l, ends)?))]))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn node(
+    l: &Layer,
+    p: Option<&Layer>,
+    node_id: V,
+    parent_index: V,
+    linked: bool,
+    images: &mut appearance::Images,
+    assets: &mut Vec<(String, Vec<u8>)>,
+    blobs: &mut Vec<V>,
+) -> Result<kiwi::Fields> {
+    let kind = match l.kind {
+        1 if linked => "INSTANCE",
+        1 if l.component => "SYMBOL",
+        1 if l.is_group => "GROUP",
+        1 => "FRAME",
+        2 => "ROUNDED_RECTANGLE",
+        3 | 10 | 15 => "VECTOR",
+        9 | 14 => "LINE",
+        11 | 13 => "REGULAR_POLYGON",
+        12 => "STAR",
+        micron_document::document::SLICE_KIND => "SLICE",
+        4 => "TEXT",
+        5 => "SECTION",
+        7 => "ELLIPSE",
+        _ => return Err(UNSUPPORTED),
+    };
+    let mut n = kiwi::Fields::new();
+    n.insert("guid", node_id);
+    n.insert("phase", Enum("CREATED"));
+    n.insert("type", Enum(kind));
+    n.insert("name", Str(l.name.clone()));
+    n.insert("parentIndex", parent_index);
+    let (w, h) = (l.exact(2) as f32, l.exact(3) as f32);
+    n.insert("size", obj([("x", Float(w)), ("y", Float(h))]));
+    if matches!(l.kind, 3 | 10 | 15) {
+        blobs.push(vector(&mut n, l, blobs.len())?);
+    }
+    n.insert("transform", Transform::layer(l).relative(p));
+    n.insert("visible", Bool(l.visible));
+    n.insert("locked", Bool(l.locked));
+    n.insert("opacity", Float(l.opacity as f32 / 100.));
+    n.insert("cornerRadius", Float(l.radius as f32));
+    n.insert("frameMaskDisabled", Bool(!l.clip));
+    layout(&mut n, l, p)?;
+    if l.kind == 4 {
+        text(&mut n, l);
+    }
+    images.paint(&mut n, l, assets)?;
+    shape::write(&mut n, l)?;
+    if matches!(l.kind, 9 | 14) {
+        shape::line(&mut n, l, p, blobs)?;
+    }
+    Ok(n)
 }

@@ -225,17 +225,20 @@ impl Editor {
         if shifts.is_empty() {
             return Ok(());
         }
+        let roots: Vec<_> = shifts.keys().copied().collect();
+        let top_level = self
+            .layers
+            .with(|ls| roots.iter().all(|&i| ls[i].parent.is_none()));
+        let ids = self.branch_of(roots);
         let valid = self.layers.with(|ls| {
-            self.stacking.with(|ids| {
-                ids.iter().all(|&i| {
-                    let layer = &ls[i];
-                    if let Some(delta) = layer.parent.and_then(|p| shifts.get(&p).copied()) {
-                        shifts.entry(i).or_insert(delta);
-                    }
-                    shifts.get(&i).is_none_or(|d| {
-                        (0..2).all(|a| {
-                            numeric::thousandths(layer.exact(a) + d[a]).round().abs() < 10_000_000.
-                        })
+            ids.iter().all(|&i| {
+                let layer = &ls[i];
+                if let Some(delta) = layer.parent.and_then(|p| shifts.get(&p).copied()) {
+                    shifts.entry(i).or_insert(delta);
+                }
+                shifts.get(&i).is_none_or(|d| {
+                    (0..2).all(|a| {
+                        numeric::thousandths(layer.exact(a) + d[a]).round().abs() < 10_000_000.
                     })
                 })
             })
@@ -251,7 +254,10 @@ impl Editor {
                 ls[i].translate_precise(dx, dy);
             }
         });
-        self.relayout(None);
+        // Top-level translation leaves all internal constraints intact.
+        if !top_level {
+            self.relayout(None);
+        }
         Ok(())
     }
 }

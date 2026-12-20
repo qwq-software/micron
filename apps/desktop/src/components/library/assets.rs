@@ -69,7 +69,7 @@ fn card(
     action: impl Fn() + 'static,
 ) -> View {
     // Rail, right border and horizontal padding are outside the card grid.
-    let width = move || cover_width(ed.left_width() - 57. - 1. - 32., ed.catalog.grid.get());
+    let width = move || cover_width(ed.left_width() - ed.rail_width() - 1. - 32., ed.catalog.grid.get());
     let mut cover = center()
         .test_id("kit-cover")
         .h(move || px(width() * 9. / 16.))
@@ -328,36 +328,56 @@ pub fn assets(ed: Editor) -> View {
                 return body;
             }
             let mut cells = vec![];
-            let tile = move |name: String, id: String, preview: Vec<Layer>| {
+            let tile = move |name: String,
+                             id: String,
+                             preview: Vec<Layer>,
+                             source: playground::Source,
+                             action: Box<dyn Fn()>| {
                 let large = grid.get();
 
+                let preview_button = button()
+                    .test_id(&format!("try-{id}"))
+                    .w(px(22.))
+                    .h(px(22.))
+                    .rounded(px(5.))
+                    .bg(rgb(tone(PAPER)))
+                    .on_press(move || playground::open(ed, source.clone()))
+                    .child(icon(glyph!("eye"), 14., PURPLE));
                 row()
-                    .test_id(&id)
-                    .when(large, |v| v.flex_col().justify_center())
                     .flex_1()
-                    .h(px(if large { 94. } else { 40. }))
-                    .rounded(px(6.))
-                    .gap(px(6.))
-                    .hover(|v| v.bg(rgb(tone(SELECT))))
+                    .when(large, |v| v.flex_col())
                     .child(
-                        center()
-                            .rounded(px(5.))
-                            .bg(rgb(tone(GRAY)))
-                            .w(px(if large { 86. } else { 32. }))
-                            .h(px(if large { 64. } else { 32. }))
-                            .child(thumbnail(
-                                &preview,
-                                if large { 74. } else { 26. },
-                                if large { 52. } else { 24. },
-                            )),
+                        row()
+                            .test_id(&id)
+                            .on_press(move || action())
+                            .when(large, |v| v.flex_col().justify_center())
+                            .flex_1()
+                            .h(px(if large { 94. } else { 40. }))
+                            .rounded(px(6.))
+                            .gap(px(6.))
+                            .hover(|v| v.bg(rgb(tone(SELECT))))
+                            .child(
+                                center()
+                                    .rounded(px(5.))
+                                    .bg(rgb(tone(GRAY)))
+                                    .w(px(if large { 86. } else { 32. }))
+                                    .h(px(if large { 64. } else { 32. }))
+                                    .child(thumbnail(
+                                        &preview,
+                                        if large { 74. } else { 26. },
+                                        if large { 52. } else { 24. },
+                                    )),
+                            )
+                            .child(
+                                text(name)
+                                    .text_size(px(11.))
+                                    .text_color(rgb(tone(INK)))
+                                    .number_of_lines(1)
+                                    .when(large, |v| v.w(px(84.)))
+                                    .when(!large, |v| v.flex_1()),
+                            ),
                     )
-                    .child(
-                        text(name)
-                            .text_size(px(11.))
-                            .text_color(rgb(tone(INK)))
-                            .number_of_lines(1)
-                            .when(large, |v| v.w(px(84.))),
-                    )
+                    .child(preview_button.when(large, |v| v.absolute().right(px(0.)).top(px(0.))))
             };
             if lib.is_none() && searching {
                 let ids = ed
@@ -398,15 +418,17 @@ pub fn assets(ed: Editor) -> View {
 
                 for i in ids {
                     let layer = ed.get(i);
-                    cells.push(
-                        tile(layer.name.clone(), format!("asset-{i}"), local(i)).on_press(
-                            move || {
-                                let mut l = ed.get(i);
-                                l.source = Some(i);
-                                insert(ed, l)
-                            },
-                        ),
-                    )
+                    cells.push(tile(
+                        layer.name.clone(),
+                        format!("asset-{i}"),
+                        local(i),
+                        playground::Source::Local(i),
+                        Box::new(move || {
+                            let mut l = ed.get(i);
+                            l.source = Some(i);
+                            insert(ed, l)
+                        }),
+                    ))
                 }
             }
             for (n, k) in kits.iter().enumerate() {
@@ -429,14 +451,13 @@ pub fn assets(ed: Editor) -> View {
                     {
                         continue;
                     }
-                    cells.push(
-                        tile(
-                            asset.name.clone(),
-                            format!("kit-{n}-{}", asset.name),
-                            asset.layers(0),
-                        )
-                        .on_press(move || asset.insert(ed)),
-                    )
+                    cells.push(tile(
+                        asset.name.clone(),
+                        format!("kit-{n}-{}", asset.name),
+                        asset.layers(0),
+                        playground::Source::Kit(asset.clone()),
+                        Box::new(move || asset.insert(ed)),
+                    ))
                 }
             }
             if cells.is_empty() {

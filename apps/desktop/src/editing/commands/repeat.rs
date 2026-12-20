@@ -99,12 +99,7 @@ impl Editor {
             return;
         }
         let before = self.snapshot();
-        let name = names::Names::collect(
-            self.page_ids()
-                .iter()
-                .map(|&j| before.layers[j].name.as_str()),
-        )
-        .next(tr("Transform"));
+        let name = self.next_layer_name(tr("Transform"));
         if let Err(reason) = self.try_wrap_layers(false, true, None, false) {
             self.notify(reason);
             return;

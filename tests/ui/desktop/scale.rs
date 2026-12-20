@@ -540,6 +540,10 @@ fn continuous_shape_resize() -> Result<(), String> {
                 .0
         };
         let start = width(&app);
+        let overlay = app.screen().layout("id:Canvas selection")?.unwrap().bounds;
+        assert_eq!(overlay.size.width.0, start);
+        assert_eq!(app.screen().count("id:Layer outline")?, 1);
+        assert_eq!(app.screen().count(&format!("id:resize-{}-1-1", k + 4))?, 1);
         let canvas = app.screen().id("id:canvas")?;
         tick(
             &mut app,
@@ -627,6 +631,248 @@ fn rotated_resize_uses_canvas_delta() -> Result<(), String> {
             app.screen().layout(&object)?.unwrap().bounds.size,
             bounds.size
         );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn sidebar_toggle_preserves_canvas() -> Result<(), String> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    for (root, id) in [
+        (Root::of::<crate::SidebarScene>(), 87),
+        (Root::of::<crate::LargeCatalogScene>(), 6),
+    ] {
+        let mut config = nsh_engine::EngineConfig::new(root);
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+        config.environment.os = Os::Windows;
+        config.environment.idiom = Idiom::Desktop;
+        let mut app = Headless::start(config).unwrap();
+        app.first_render()?;
+        let object = format!("id:object-{id}");
+        let layer = app.screen().id(&object)?;
+        let canvas = app.screen().id("id:canvas")?;
+        let width = |app: &Headless| {
+            app.screen()
+                .layout("id:canvas")
+                .unwrap()
+                .unwrap()
+                .bounds
+                .size
+                .width
+                .0
+        };
+        let original = width(&app);
+        let viewport = app.screen().id("id:Layer viewport")?;
+        app.wheel("id:Layer viewport", point(px(0.), px(960.)))?;
+        let visible = |app: &Headless| {
+            app.screen()
+                .texts()
+                .into_iter()
+                .filter(|t| t.starts_with("Rectangle ") || *t == "Catalog card")
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let scrolled = visible(&app);
+        assert!(!scrolled.is_empty());
+        let ops = Arc::new(AtomicUsize::new(0));
+        let count = ops.clone();
+        app.observe(move |_, batch| {
+            count.fetch_add(batch.items.len(), Ordering::Relaxed);
+        });
+        for _ in 0..3 {
+            for button in ["Minimize UI", "Expand UI"] {
+                ops.store(0, Ordering::Relaxed);
+                let t = std::time::Instant::now();
+                app.press(&format!("id:{button}"))?;
+                eprintln!(
+                    "toggle {id} {button} {:?} ops {}",
+                    t.elapsed(),
+                    ops.load(Ordering::Relaxed)
+                );
+                assert_eq!(canvas, app.screen().id("id:canvas")?);
+                assert_eq!(layer, app.screen().id(&object)?);
+                assert_eq!(app.shows("Layers"), button == "Expand UI");
+                if button == "Minimize UI" {
+                    assert!(width(&app) > original);
+                } else {
+                    assert_eq!(width(&app), original);
+                    assert_eq!(viewport, app.screen().id("id:Layer viewport")?);
+                    assert_eq!(scrolled, visible(&app));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[nsh_core::prelude::component]
+fn ClippedSelection() -> impl nsh_core::prelude::IntoElement {
+    micron::desktop(Some(|| {
+        let (mut doc, catalog) = crate::scene();
+        let mut frame = micron_document::document::Layer::new("Clip", 1);
+        frame.kind = 1;
+        frame.clip = true;
+        frame.w = 240;
+        frame.h = 96;
+        let mut child = micron_document::document::Layer::new("Illumination", 1);
+        child.parent = Some(4);
+        child.component = true;
+        child.w = frame.w;
+        child.h = 48;
+        let mut sibling = micron_document::document::Layer::new("Adjacent", 1);
+        sibling.x = frame.w;
+        sibling.h = frame.h;
+        doc.layers.extend([frame, child, sibling]);
+        doc.order.extend([4, 5, 6]);
+        doc.selection = vec![5];
+        (doc, catalog)
+    }))
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn clipped_component_keeps_complete_selection() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<ClippedSelection>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport.width = px(1440.);
+    config.viewport.height = px(900.);
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press_key("shift+0")?;
+    app.wait_for("id:Canvas selection")?;
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let selection = bounds("id:Canvas selection");
+    let outline = bounds("id:Layer outline");
+    assert_eq!(selection.size, outline.size);
+    assert_eq!(selection.size.width, bounds("id:object-5").size.width);
+    for x in [-1, 1] {
+        for y in [-1, 1] {
+            let handle = bounds(&format!("id:resize-5-{x}-{y}"));
+            assert_eq!(handle.size.width.0, 12.);
+            assert_eq!(handle.size.height.0, 12.);
+        }
+    }
+    app.hover("id:object-6")?;
+    app.wait_for("id:Canvas hover")?;
+    assert_eq!(app.screen().count("id:Layer outline")?, 2);
+    assert_eq!(app.screen().count("id:Canvas selection")?, 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn continuous_auto_layout_preview() -> Result<(), String> {
+    use nsh_testing::{TouchAction, TouchPointer};
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for x in [100., 270.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(210.)))?;
+    }
+    app.press_key("mod+a")?;
+    app.press_key("shift+a")?;
+    let tick = |app: &mut Headless, action| app.touch(&[TouchPointer::new(1, vec![action])]);
+    let width = |app: &Headless, id: &str| {
+        app.screen()
+            .layout(id)
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0
+    };
+    for tool in ["v", "k"] {
+        app.press_key(tool)?;
+        let frame = "id:object-6";
+        let start = width(&app, frame);
+        let child = width(&app, "id:object-4");
+        tick(
+            &mut app,
+            TouchAction::Down {
+                target: "id:resize-6-1-0".into(),
+                position: Some(point(px(6.), px(6.))),
+            },
+        )?;
+        let mut times = vec![];
+        for dx in [42., 80., 30., 105., 55., 90.] {
+            let now = std::time::Instant::now();
+            tick(
+                &mut app,
+                TouchAction::Move {
+                    position: point(px(6. + dx), px(6.)),
+                },
+            )?;
+            times.push(now.elapsed());
+            assert!(
+                (width(&app, frame) - start - dx).abs() < 6.,
+                "{tool} at {dx}"
+            );
+        }
+        times.sort();
+        eprintln!("{tool} auto layout median {:?}", times[3]);
+        if tool == "k" {
+            assert!(width(&app, "id:object-4") > child);
+        }
+        let preview = width(&app, frame);
+        tick(&mut app, TouchAction::Up)?;
+        assert_eq!(width(&app, frame), preview);
+        app.press_key("ctrl+z")?;
+        assert_eq!(width(&app, frame), start);
+    }
+    Ok(())
+}
+
+#[nsh_core::prelude::component]
+fn NestedTokens() -> impl nsh_core::prelude::IntoElement {
+    micron::desktop(Some(|| {
+        let (mut doc, catalog) = crate::scene();
+        for (i, name) in ["Tokens", "Theme", "Row", "Swatch"].into_iter().enumerate() {
+            let mut l = micron_document::document::Layer::new(name, 1);
+            l.kind = if i == 3 { 2 } else { 1 };
+            l.parent = (i > 0).then_some(i + 3);
+            l.w = 240 - 50 * i as i32;
+            l.h = 120 - 20 * i as i32;
+            l.clip = i == 0;
+            l.is_group = i == 1;
+            l.style.container = i == 2;
+            doc.layers.push(l);
+            doc.order.push(i + 4);
+        }
+        doc.selection = vec![4];
+        (doc, catalog)
+    }))
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn clicks_descend_from_selected_frame_into_auto_layout() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<NestedTokens>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press_key("shift+0")?;
+    for i in 5..=7 {
+        app.press("id:object-7")?;
+        let selection = app.screen().layout("id:Canvas selection")?.unwrap().bounds;
+        let layer = app
+            .screen()
+            .layout(&format!("id:object-{i}"))?
+            .unwrap()
+            .bounds;
+        assert_eq!(selection.size, layer.size, "selected layer {i}");
     }
     Ok(())
 }

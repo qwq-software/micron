@@ -726,7 +726,8 @@ pub(super) fn resolve_bindings(
                 && !prev.style.runs.is_empty()
                 && l.style.runs == prev.style.runs
             {
-                advanced::adjust_runs(&mut l.style.runs, &prev.content, &l.content);
+                let data = &mut **l;
+                advanced::adjust_runs(&mut data.style.runs, &prev.content, &data.content);
             }
             if !l.bindings.is_empty() {
                 variables::detach_changes(l, prev)

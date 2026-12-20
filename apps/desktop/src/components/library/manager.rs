@@ -56,7 +56,9 @@ pub fn manage(ed: Editor) -> View {
                 .ml(px(6.))
                 .mb(px(4.)),
         )
-        .child(nav("UI kits", glyph!("components"), true));
+        .child(nav("UI kits", glyph!("components"), true))
+        .child(divider().my(px(6.)))
+        .child(local::picker(ed));
     let main = view()
         .flex_1()
         .p(px(16.))

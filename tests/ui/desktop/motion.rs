@@ -39,6 +39,13 @@ fn variable_filters_alias_modes_and_creation() -> Result<(), String> {
     };
     edit(&mut app, "id:var-1-false", "Control")?;
     assert_eq!(app.screen().input_text("id:var-1-false")?, Some("Small"));
+    app.clear("id:var-1-true")?;
+    app.type_text("id:var-1-true", "=Radius/Control * 4")?;
+    app.wait_for("id:formula-result-1")?;
+    app.submit("id:var-1-true")?;
+    app.press("id:apply-1")?;
+    assert_eq!(app.screen().input_text("id:Corner radius")?, Some("16"));
+    app.press("Variables")?;
     edit(&mut app, "id:var-1-true", "=Radius/Control")?;
     app.press("id:apply-1")?;
     assert_eq!(app.screen().input_text("id:Corner radius")?, Some("4"));
@@ -275,6 +282,90 @@ fn property_shortcuts_and_auto_gap_round_trip() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires isolated seeded UI environment"]
+fn design_checks_review_cancel_apply_and_undo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("r")?;
+    app.press_at("id:canvas", point(px(190.), px(200.)))?;
+    app.clear("id:Corner radius")?;
+    app.type_text("id:Corner radius", "5")?;
+    app.submit("id:Corner radius")?;
+    app.wait_for("Checks")?;
+    let checks = app.screen().layout("id:Design checks")?.unwrap().bounds;
+    let zoom = app.screen().layout("id:View zoom")?.unwrap().bounds;
+    assert!(checks.size.width.0 > 24.);
+    assert!(checks.origin.x.0 + checks.size.width.0 <= zoom.origin.x.0);
+    app.press("id:Design checks")?;
+    app.press("id:Checks Entire file")?;
+    app.wait_for("id:issue-marker-4")?;
+    app.press("id:Checks Current page")?;
+    assert_eq!(app.screen().count("id:check-Radius-4-None")?, 0);
+    let group = app
+        .screen()
+        .layout("id:Corner radius suggestions")?
+        .unwrap()
+        .bounds;
+    assert_eq!(group.size.height.0, 40.);
+    let caret = app
+        .screen()
+        .layout("id:check-caret-Radius")?
+        .unwrap()
+        .bounds;
+    assert_eq!(
+        group.origin.x.0 + group.size.width.0 - caret.origin.x.0 - caret.size.width.0,
+        8.
+    );
+    app.hover("id:Corner radius suggestions")?;
+    assert_eq!(
+        app.screen()
+            .layout("id:Corner radius suggestions")?
+            .unwrap()
+            .bounds,
+        group
+    );
+    app.press("id:check-caret-Radius")?;
+    let finding = "id:check-Radius-4-None";
+    app.wait_for(finding)?;
+    let bounds = app.screen().layout(finding)?.unwrap().bounds;
+    assert_eq!(bounds.size.height.0, 44.);
+    assert_eq!(bounds.origin.x.0, group.origin.x.0 + 8.);
+    assert_eq!(bounds.size.width.0, group.size.width.0 - 16.);
+    app.hover(finding)?;
+    assert_eq!(app.screen().layout(finding)?.unwrap().bounds, bounds);
+    assert_eq!(
+        app.screen()
+            .layout("id:check-caret-Radius")?
+            .unwrap()
+            .bounds,
+        caret
+    );
+    app.press("id:Corner radius suggestions")?;
+    assert_eq!(app.screen().count("id:check-Radius-4-None")?, 0);
+    assert_eq!(app.screen().count("id:Search checks")?, 0);
+    assert_eq!(app.screen().count("id:Style usage")?, 0);
+    app.press("id:Checks filters")?;
+    app.wait_for("id:Search checks")?;
+    app.press("id:Checks Layout")?;
+    app.press("id:Checks actions")?;
+    app.wait_for("id:Style usage")?;
+    app.press("id:Review layout fixes")?;
+    app.press("id:Toggle fix 0")?;
+    app.press("id:Cancel fixes")?;
+    app.press("id:Review layout fixes")?;
+    app.press("id:Toggle fix 0")?;
+    app.press("id:Apply fixes")?;
+    app.press("id:Design")?;
+    assert_eq!(app.screen().input_text("id:Corner radius")?, Some("6"));
+    app.press_key("ctrl+z")?;
+    assert_eq!(app.screen().input_text("id:Corner radius")?, Some("5"));
+    Ok(())
+}
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
 fn dev_mode_inspects_and_copies_live_selection() -> Result<(), String> {
     let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
     config.environment.os = Os::Windows;
@@ -300,11 +391,31 @@ fn dev_mode_inspects_and_copies_live_selection() -> Result<(), String> {
     let timeout = std::time::Duration::from_secs(5);
     app.wait_for_within("id:inspect-width", timeout)?;
     app.wait_for("id:inspect-box")?;
+    app.wait_for("Audit")?;
+    let checks = app.screen().layout("id:Design checks")?.unwrap().bounds;
+    let zoom = app.screen().layout("id:View zoom")?.unwrap().bounds;
+    assert!(checks.size.width.0 > 24.);
+    assert!(checks.origin.x.0 + checks.size.width.0 <= zoom.origin.x.0);
+    app.press("id:Design checks")?;
+    app.wait_for("id:Page checks")?;
+    assert_eq!(app.screen().count("id:Search checks")?, 0);
+    assert_eq!(app.screen().count("id:Style usage")?, 0);
+    app.press("id:Checks filters")?;
+    app.wait_for("id:Search checks")?;
+    app.press("id:Checks Layout")?;
+    app.press("id:Checks actions")?;
+    app.wait_for("id:Style usage")?;
+    assert_eq!(app.screen().count("id:Review layout fixes")?, 0);
+    app.press("id:Checks All")?;
+    app.press("id:Checks Selection")?;
+    app.wait_for("id:Checks Current page")?;
+    app.press("id:Checks Current page")?;
+    assert_eq!(app.screen().count("id:inspect-box")?, 0);
     app.press("id:Inspect plugins")?;
+    assert_eq!(app.screen().count("id:Page checks")?, 0);
     app.wait_for("id:Dev plugins")?;
-    app.press("id:Plugin options")?;
-    app.wait_for("id:Dev run file")?;
-    app.press("id:Plugin options")?;
+    assert_eq!(app.screen().count("id:Plugin options")?, 0);
+    assert_eq!(app.screen().count("id:Dev run file")?, 0);
     app.type_text("id:Search plugins", "missing-example-plugin")?;
     app.wait_for("No results")?;
     app.clear("id:Search plugins")?;
@@ -758,6 +869,12 @@ fn dev_mode_component_handoff_and_navigation() -> Result<(), String> {
             .unwrap()
             .contains("width: \"180px\"")
     );
+    app.press("id:Code target Vue")?;
+    app.press("id:Copy Vue")?;
+    assert!(app.screen().clipboard().unwrap().contains("<script setup"));
+    app.press("id:Code target Tailwind")?;
+    app.press("id:Copy Tailwind")?;
+    assert!(app.screen().clipboard().unwrap().contains("w-[180px]"));
     app.press_key("escape")?;
     app.press("id:Inspect main component")?;
     app.wait_for("id:inspect-Component information")?;
@@ -788,13 +905,36 @@ fn dev_mode_inspects_interactions_and_nested_assets() -> Result<(), String> {
     let mut app = Headless::start(config).unwrap();
     app.first_render()?;
     app.press_key("shift+d")?;
-    app.press("id:inspect-Layer properties")?;
+    let check_caret = |app: &Headless, title: &str| -> Result<(), String> {
+        let header = app
+            .screen()
+            .layout(&format!("id:inspect-{title}"))?
+            .unwrap()
+            .bounds;
+        let caret = app
+            .screen()
+            .layout(&format!("id:inspect-caret-{title}"))?
+            .unwrap()
+            .bounds;
+        assert_eq!(
+            caret.origin.x + caret.size.width,
+            header.origin.x + header.size.width
+        );
+        Ok(())
+    };
+    check_caret(&app, "Layer properties")?;
+    app.press("id:inspect-caret-Layer properties")?;
+    check_caret(&app, "Layer properties")?;
     app.wait_for("id:inspect-destination")?;
+    check_caret(&app, "Interactions")?;
     app.press("id:inspect-Interactions")?;
     assert_eq!(app.screen().count("id:inspect-destination")?, 0);
-    app.press("id:inspect-Assets")?;
+    check_caret(&app, "Assets")?;
+    app.press("id:inspect-caret-Assets")?;
+    check_caret(&app, "Assets")?;
     app.press("id:inspect-asset-0")?;
     app.wait_for("id:inspect-Component information")?;
+    check_caret(&app, "Component information")?;
     Ok(())
 }
 
@@ -1038,5 +1178,468 @@ fn alignment_keys_stay_inside_the_focused_layout_box() -> Result<(), String> {
     app.press("id:layer-4")?;
     app.press_key("s")?;
     assert_eq!(app.screen().count("id:alignment-0")?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn responsive_presets_and_flow_drag() -> Result<(), String> {
+    use nsh_testing::{TouchAction, TouchPointer};
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for x in [130., 300.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+    }
+    app.press_key("mod+a")?;
+    app.press_key("shift+a")?;
+    let width = app.screen().input_text("id:Width")?.unwrap().to_owned();
+    let heading = app.screen().layout("id:Responsive layout")?.unwrap().bounds;
+    assert_eq!(heading.size.height.0, 24.);
+    let caret = app
+        .screen()
+        .layout("id:fold-Responsive layout")?
+        .unwrap()
+        .bounds;
+    assert_eq!(
+        caret.origin.x.0 + caret.size.width.0,
+        heading.origin.x.0 + heading.size.width.0
+    );
+    app.press("id:Responsive layout")?;
+    for device in ["Phone", "Tablet", "Desktop"] {
+        app.wait_for(&format!("id:responsive-{device}"))?;
+    }
+    app.press("id:preset-Phone")?;
+    assert!(app.shows("iPhone 14 Plus"));
+    assert_eq!(app.screen().input_text("id:Width")?, Some(width.as_str()));
+    app.press("id:Responsive layout")?;
+    app.press("id:layer-4")?;
+    let tick = |app: &mut Headless, a| app.touch(&[TouchPointer::new(1, vec![a])]);
+    tick(
+        &mut app,
+        TouchAction::Down {
+            target: "id:object-4".into(),
+            position: Some(point(px(20.), px(20.))),
+        },
+    )?;
+    tick(
+        &mut app,
+        TouchAction::Move {
+            position: point(px(60.), px(20.)),
+        },
+    )?;
+    assert_eq!(app.screen().count("id:Flow insertion")?, 1);
+    tick(&mut app, TouchAction::Cancel)?;
+    assert_eq!(app.screen().count("id:Flow insertion")?, 0);
+    app.hold_keys("ctrl", true)?;
+    app.drag("id:object-4", point(px(0.), px(140.)), Default::default())?;
+    app.hold_keys("ctrl", false)?;
+    assert_eq!(app.screen().count("id:Width sizing")?, 0);
+    app.press_key("mod+z")?;
+    app.wait_for("id:Width sizing")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn font_library_and_project_replacement() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(390.);
+    config.viewport.height = px(900.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    let browse = app.screen().layout("id:Browse statuses")?.unwrap().bounds;
+    let edit = app.screen().layout("id:Edit statuses")?.unwrap().bounds;
+    let page = app.screen().layout("id:Page section")?.unwrap().bounds;
+    assert_eq!(browse.size.height.0, 24.);
+    assert_eq!(browse.origin.x.0 - page.origin.x.0, 16.);
+    assert_eq!(
+        edit.origin.x.0 - browse.origin.x.0 - browse.size.width.0,
+        8.
+    );
+    assert!((edit.size.width.0 - browse.size.width.0).abs() <= 1.);
+    app.press_key("t")?;
+    app.press_at("id:canvas", point(px(160.), px(200.)))?;
+    app.type_text("id:inline-text", "Sample")?;
+    app.press_key("escape")?;
+
+    app.press("id:Font family")?;
+    app.type_text("id:Search fonts", "Lato")?;
+    app.press("id:favorite-Lato")?;
+    app.press("id:fonts-1")?;
+    app.press("id:Font family-7")?;
+    app.press("id:Type details")?;
+    app.press("id:Small caps")?;
+    app.press("id:Kerning")?;
+    app.press("id:Bullets")?;
+    app.press("id:Type details")?;
+    let fonts = app.screen().layout("id:Project fonts")?.unwrap().bounds;
+    assert_eq!(fonts.size.height.0, 40.);
+    app.press("id:Project fonts")?;
+    let font = app.screen().layout("id:dependency-Lato")?.unwrap().bounds;
+    assert_eq!(font.size.height.0, 24.);
+    assert_eq!(font.origin.x, fonts.origin.x);
+    let caret = app
+        .screen()
+        .layout("id:fold-Project fonts")?
+        .unwrap()
+        .bounds;
+    assert_eq!(
+        caret.origin.x.0 + caret.size.width.0,
+        fonts.origin.x.0 + fonts.size.width.0
+    );
+    app.press("id:dependency-Lato")?;
+    let option = app.screen().layout("id:Font family-0")?.unwrap().bounds;
+    assert_eq!(option.size.height.0, 32.);
+    let panel = app
+        .screen()
+        .layout("id:Project font popover")?
+        .unwrap()
+        .bounds;
+    assert_eq!(panel.size.width.0, 240.);
+    assert!(panel.origin.x.0 >= 8. && panel.origin.x.0 + panel.size.width.0 <= 382.);
+    app.press("id:fonts-1")?;
+    app.wait_for("id:Font family-7")?;
+    app.press("id:fonts-0")?;
+    app.type_text("id:Search fonts", "Inter")?;
+    app.press("id:Font family-0")?;
+    app.wait_for("id:Replace across pages")?;
+    let confirm = app
+        .screen()
+        .layout("id:Replace across pages")?
+        .unwrap()
+        .bounds;
+    assert!(
+        confirm.origin.y.0 + confirm.size.height.0 <= panel.origin.y.0 + panel.size.height.0,
+        "{confirm:?} {panel:?}"
+    );
+    app.press("id:Close font replacement")?;
+    app.wait_for("id:dependency-Lato")?;
+    assert_eq!(app.screen().count("id:Search fonts")?, 0);
+    app.set_viewport(nsh_core::geometry::Size::new(px(1200.), px(900.)))?;
+    app.press("id:dependency-Lato")?;
+    let panel = app
+        .screen()
+        .layout("id:Project font popover")?
+        .unwrap()
+        .bounds;
+    let fonts = app.screen().layout("id:Project fonts")?.unwrap().bounds;
+    assert!(panel.origin.x.0 + panel.size.width.0 <= fonts.origin.x.0);
+    app.press("id:Replace across pages")?;
+    app.wait_for("id:dependency-Lato")?;
+    app.wait_for("id:Project font popover")?;
+    app.press("id:Font family-0")?;
+    app.press("id:Replace across pages")?;
+    assert_eq!(app.screen().count("id:Project font popover")?, 0);
+    app.wait_for("id:dependency-Inter")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn behaviour_controls_and_session_reset() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("r")?;
+    app.drag("id:canvas", point(px(220.), px(90.)), Default::default())?;
+    app.press("id:Prototype")?;
+    app.press("id:Choose behaviour")?;
+    assert_eq!(app.screen().count("id:Remove behaviour")?, 0);
+    app.press("id:behaviour-Input")?;
+    app.press("id:Choose behaviour")?;
+    app.wait_for("id:Remove behaviour")?;
+    app.press("id:Remove behaviour")?;
+    app.press("id:Choose behaviour")?;
+    assert_eq!(app.screen().count("id:Remove behaviour")?, 0);
+    app.press("id:behaviour-Input")?;
+    app.press_key("alt+mod+enter")?;
+    app.wait_for("id:input-4")?;
+    app.type_text("id:input-4", "Test 文字")?;
+    assert_eq!(app.screen().input_text("id:input-4")?, Some("Test 文字"));
+    app.press("Exit preview")?;
+    app.press_key("alt+mod+enter")?;
+    app.wait_for("id:input-4")?;
+    assert_eq!(app.screen().input_text("id:input-4")?, Some(""));
+    app.press("Exit preview")?;
+    for kind in [
+        "Button",
+        "Checkbox",
+        "Switch",
+        "Radio",
+        "Slider",
+        "Tabs",
+        "Select",
+        "Dialog",
+        "Tooltip",
+        "Accordion",
+        "Scroll area",
+    ] {
+        app.press("id:Prototype")?;
+        app.press("id:Choose behaviour")?;
+        app.press(&format!("id:behaviour-{kind}"))?;
+        if matches!(kind, "Tabs" | "Select" | "Accordion" | "Scroll area") {
+            let key = "id:Child names (comma separated)";
+            app.type_text(key, "One, Two")?;
+            app.submit(key)?;
+        }
+        app.press_key("alt+mod+enter")?;
+        app.wait_for("id:control-4")?;
+        match kind {
+            "Tabs" => app.press("id:tab-4-1")?,
+            "Accordion" => app.press("id:accordion-4-0")?,
+            "Slider" => app.drag("id:control-4", point(px(40.), px(0.)), Default::default())?,
+            "Scroll area" => {}
+            _ => app.press("id:activate-4")?,
+        }
+        if kind == "Select" {
+            app.press("id:option-4-1")?
+        }
+        if kind == "Dialog" {
+            app.wait_for("id:Close dialog")?;
+            app.press_key("escape")?
+        }
+        app.press("Exit preview")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn motion_dynamics_and_formats() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Toggle keyframe")?;
+    app.press("id:Timeline tracks")?;
+    app.press("id:Motion formats")?;
+    for title in ["GIF", "Lottie JSON", "dotLottie", "MP4", "WebM"] {
+        app.wait_for(&format!("id:{title}"))?
+    }
+    app.press("id:Motion formats")?;
+    app.press("id:Motion settings")?;
+    app.press("id:Reduce motion in preview")?;
+    app.press("id:Ease all tracks")?;
+    app.clear("id:Stiffness")?;
+    app.type_text("id:Stiffness", "220")?;
+    app.press("id:Apply spring")?;
+    app.press("id:+100 ms")?;
+    app.press_key("mod+z")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn position_constraint_geometry_and_mixed_pins() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport.height = px(1000.);
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for x in [140., 380.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(240.)))?;
+    }
+    app.press_key("mod+a")?;
+    app.press_key("alt+mod+g")?;
+    app.press("id:layer-4")?;
+    app.wait_for("id:constraint-map")?;
+    let bounds = |id: &str| {
+        let item = app.screen().layout(&format!("id:{id}")).unwrap().unwrap();
+        assert!(!item.clipped, "{id}");
+        item.bounds
+    };
+    let x = bounds("Horizontal constraint");
+    let y = bounds("Vertical constraint");
+    let map = bounds("constraint-map");
+    let center = bounds("constraint-center");
+    assert_eq!(
+        (x.size.height.0, y.size.height.0, map.size.height.0),
+        (24., 24., 56.)
+    );
+    assert_eq!(x.origin.y, map.origin.y);
+    assert_eq!(y.origin.y.0 - x.origin.y.0, 32.);
+    assert!((map.size.width.0 - x.size.width.0).abs() <= 1.);
+    assert!((map.origin.x.0 - x.origin.x.0 - x.size.width.0 - 8.).abs() <= 1.);
+    assert_eq!(center.size.height.0, 24.);
+    assert_eq!(center.origin.y.0 - map.origin.y.0, 16.);
+    app.press("id:Horizontal constraint")?;
+    app.press("id:constraint-0-4")?;
+    app.press("id:Vertical constraint")?;
+    app.press("id:constraint-1-4")?;
+    app.wait_for("Scale")?;
+    app.press_key("mod+a")?;
+    app.wait_for("Mixed")?;
+    app.press("id:constraint-pin-0-1")?;
+    app.press("id:constraint-pin-1-0")?;
+    assert!(!app.shows("Mixed"));
+    app.press_key("mod+z")?;
+    app.wait_for("Mixed")?;
+    app.press("id:constraint-center")?;
+    assert!(!app.shows("Mixed"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn compact_workspace_navigation_and_selection_rulers() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport.width = px(1040.);
+    config.viewport.height = px(900.);
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:compact-modes")?;
+    app.press("id:tool-false-3")?;
+    app.wait_for("id:tool-true-23")?;
+    app.press("id:tool-false-1")?;
+    app.press("id:View zoom")?;
+    app.press("id:Compact navigation")?;
+    assert_eq!(
+        app.screen()
+            .layout("id:rail-0")?
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0,
+        40.
+    );
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    app.press_key("r")?;
+    app.press_at("id:canvas", point(px(180.), px(200.)))?;
+    app.wait_for("id:position-section")?;
+    assert!(
+        app.screen()
+            .layout("id:position-section")?
+            .unwrap()
+            .bounds
+            .size
+            .height
+            .0
+            <= 140.
+    );
+    app.press_key("shift+r")?;
+    app.wait_for("id:ruler-x")?;
+    app.wait_for("id:ruler-y")?;
+    let start = app
+        .screen()
+        .layout("id:ruler-x")?
+        .unwrap()
+        .bounds
+        .origin
+        .x
+        .0;
+    let obj = app.screen().layout("id:object-4")?.unwrap().bounds;
+    app.drag("id:object-4", point(px(24.), px(0.)), Default::default())?;
+    let end = app
+        .screen()
+        .layout("id:ruler-x")?
+        .unwrap()
+        .bounds
+        .origin
+        .x
+        .0;
+    let moved = app.screen().layout("id:object-4")?.unwrap().bounds;
+    assert_eq!(end - start, 24., "{start} {end} {obj:?} {moved:?}");
+    app.press_key("shift+r")?;
+    assert_eq!(app.screen().count("id:ruler-x")?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn compact_workspace_local_tabs_save_switch_and_reopen() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport.width = px(1440.);
+    config.viewport.height = px(900.);
+    let mut app = Headless::start(config).unwrap();
+    let timeout = std::time::Duration::from_secs(12);
+    app.first_render()?;
+    app.press("id:View zoom")?;
+    app.press("id:File tabs")?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    app.press_key("r")?;
+    app.press_at("id:canvas", point(px(190.), px(210.)))?;
+    app.wait_for("id:object-4")?;
+    app.press("id:file-new")?;
+    app.wait_for_within("id:file-tab-0", timeout)?;
+    app.press("id:file-tab-0")?;
+    app.wait_for_within("id:object-4", timeout)?;
+    let bounds = app.screen().layout("id:object-4")?.unwrap().bounds;
+    assert_eq!(bounds.size.width.0, 100.);
+    app.press("id:file-close-1")?;
+    app.press("id:file-reopen")?;
+    app.wait_for_within("id:file-close-0", timeout)?;
+    assert_eq!(app.screen().count("id:object-4")?, 0);
+    app.press("id:file-close-current")?;
+    app.wait_for_within("id:object-4", timeout)?;
+    app.wait_for("id:file-reopen")?;
+    assert_eq!(app.screen().count("id:file-tab-1")?, 0);
+    Ok(())
+}
+
+#[nsh_core::prelude::component]
+fn NestedInspectorScene() -> impl nsh_core::prelude::IntoElement {
+    micron::desktop(Some(|| {
+        let (mut doc, catalog) = crate::scene();
+        doc.layers[3].kind = 1;
+        for _ in 0..5 {
+            let mut instance = doc.layers[0].clone();
+            instance.instance = true;
+            instance.source = Some(0);
+            instance.parent = Some(3);
+            doc.layers.push(instance);
+        }
+        doc.order = vec![3, 4, 5, 6, 7, 8, 2, 1, 0];
+        doc.selection = vec![3];
+        (doc, catalog)
+    }))
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn nested_inspector_disclosures() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<NestedInspectorScene>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport.height = px(1200.);
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.wait_for("id:More nested instances")?;
+    for expected in [4, 5, 4] {
+        let mut visible = 0;
+        for id in 4..=8 {
+            visible += app.screen().count(&format!("id:nested-instance-{id}"))?;
+        }
+        assert_eq!(visible, expected);
+        app.press("id:More nested instances")?;
+    }
+    app.press("id:Nested instances")?;
+    assert_eq!(app.screen().count("id:More nested instances")?, 0);
+    app.press("id:Nested instances")?;
+    app.wait_for("id:More nested instances")?;
     Ok(())
 }

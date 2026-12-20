@@ -1,30 +1,40 @@
 use super::*;
+pub(super) mod signals;
 
 fn rounded_layer(ed: Editor, layer: &Layer, v: View, inset: f32) -> View {
-    let radius = |n: i32| {
+    let radius = |n: f32| {
         move || {
-            px(if n == 0 {
+            px(if n == 0. {
                 0.
             } else {
-                (n as f32 + inset).max(0.) * ed.zoom_factor()
+                (n + inset).max(0.) * ed.paint_zoom.get()
             })
         }
     };
-    let [a, b, c, d] = layer.radii();
+    let [a, b, c, d] = layer.paint_radii();
     v.rounded_tl(radius(a))
         .rounded_tr(radius(b))
         .rounded_bl(radius(c))
         .rounded_br(radius(d))
 }
-pub(super) fn clipped_object(ed: Editor, i: usize) -> AnyElement {
+pub(super) fn clipped_object(ed: Editor, i: usize, signals: signals::Signals) -> AnyElement {
     let unclipped = computed(move || ed.in_unclipped_branch(i));
+    let stamp = signals.layer(i);
+    let input = signals.input(ed, i);
+    let picked = signals.selected(ed, i);
+    let committed = computed(move || {
+        stamp.get();
+        ed.branch_layer(i)
+            .or_else(|| ed.layers.with_untracked(|ls| ls.get(i).cloned()))
+    });
     let clips = computed(move || {
-        ed.layers.with(|ls| {
+        ed.ancestor_revision.get();
+        ed.layers.with_untracked(|ls| {
             let mut clips = vec![];
             let mut next = ls.get(i).and_then(|l| l.parent);
             while let Some(p) = next {
                 if ls[p].clip && ls[p].style.contours.is_none() {
-                    clips.push((p, ls[p].radii(), ls[p].flip_x, ls[p].flip_y))
+                    clips.push((p, ls[p].paint_radii(), ls[p].flip_x, ls[p].flip_y))
                 }
                 next = ls[p].parent;
             }
@@ -32,10 +42,9 @@ pub(super) fn clipped_object(ed: Editor, i: usize) -> AnyElement {
         })
     });
     dynamic(move || {
-        let mut node = object(ed, i);
+        let mut node = object(ed, i, committed, input, picked);
         let repeated = computed(move || {
-            ed.layers
-                .with(|ls| ls.get(i).is_some_and(|l| l.repeat.is_some()))
+            committed.with(|item| item.as_ref().is_some_and(|l| l.repeat.is_some()))
         });
         node = node.child(when(
             move || repeated.get(),
@@ -53,14 +62,14 @@ pub(super) fn clipped_object(ed: Editor, i: usize) -> AnyElement {
                                     .absolute()
                                     .left(move || {
                                         px((x as f32 - ed.get(i).exact(0) as f32)
-                                            * ed.zoom_factor())
+                                            * ed.paint_zoom.get())
                                     })
                                     .top(move || {
                                         px((y as f32 - ed.get(i).exact(1) as f32)
-                                            * ed.zoom_factor())
+                                            * ed.paint_zoom.get())
                                     })
-                                    .w(move || px(w as f32 * ed.zoom_factor()))
-                                    .h(move || px(h as f32 * ed.zoom_factor()))
+                                    .w(move || px(w as f32 * ed.paint_zoom.get()))
+                                    .h(move || px(h as f32 * ed.paint_zoom.get()))
                                     .pointer_events(PointerEvents::None),
                             );
                         }
@@ -78,50 +87,70 @@ pub(super) fn clipped_object(ed: Editor, i: usize) -> AnyElement {
                 radii.swap(0, 2);
                 radii.swap(1, 3)
             }
-            let sampled = computed(move || motion::world_pose(ed, p));
-            let pose = move || sampled.get();
-            let pos = move |axis| {
+            // One geometry subscription per clip instead of six independent
+            // reads of the document and a full key capture on ordinary edits.
+            let clip_stamp = signals.layer(p);
+            let clip = computed(move || {
                 if ed.motion.sampling() {
-                    [pose().x, pose().y][axis] as f32
+                    let k = motion::world_pose(ed, p);
+                    ([k.x as f32, k.y as f32, k.w as f32, k.h as f32], k.angle)
                 } else {
-                    ed.layers
-                        .with(|ls| ls.get(p).map_or(0., |l| l.exact(axis) as f32))
+                    clip_stamp.get();
+                    if let Some(layer) = ed.branch_layer(p) {
+                        return (
+                            std::array::from_fn(|axis| layer.exact(axis) as f32),
+                            layer.angle,
+                        );
+                    }
+                    ed.layers.with_untracked(|ls| {
+                        ls.get(p).map_or(([0.; 4], 0), |l| {
+                            (std::array::from_fn(|axis| l.exact(axis) as f32), l.angle)
+                        })
+                    })
                 }
+            });
+            // A rotated mask has a local origin. Preserve layout coordinates
+            // there, and use inverse translations for axis-aligned clips.
+            let layout_pos = move |axis: usize| {
+                let (rect, angle) = clip.get();
+                let shift = if angle == 0 {
+                    0.
+                } else {
+                    let (x, y) = ed.offset(p);
+                    [x, y][axis]
+                };
+                px((rect[axis] + shift) * ed.paint_zoom.get())
             };
-            let x = move || (pos(0) + ed.offset(p).0) * ed.zoom_factor();
-            let y = move || (pos(1) + ed.offset(p).1) * ed.zoom_factor();
+            let delta = computed(move || {
+                if clip.get().1 != 0 {
+                    return [0.; 2];
+                }
+                let (x, y) = ed.offset(p);
+                let z = ed.paint_zoom.get();
+                [x * z, y * z]
+            });
             let inner = view()
                 .absolute()
                 .pointer_events(PointerEvents::BoxNone)
-                .left(move || px(-x()))
-                .top(move || px(-y()))
+                .left(move || px(-layout_pos(0).0))
+                .top(move || px(-layout_pos(1).0))
+                .translate_x(move || px(-delta.get()[0]))
+                .translate_y(move || px(-delta.get()[1]))
                 .child(node);
             node = view()
                 .absolute()
                 .pointer_events(PointerEvents::BoxNone)
-                .left(move || px(x()))
-                .top(move || px(y()))
-                .w(move || {
-                    px((if ed.motion.sampling() {
-                        pose().w as f32
-                    } else {
-                        ed.layers
-                            .with(|ls| ls.get(p).map_or(0., |l| l.exact(2) as f32))
-                    }) * ed.zoom_factor())
-                })
-                .h(move || {
-                    px((if ed.motion.sampling() {
-                        pose().h as f32
-                    } else {
-                        ed.layers
-                            .with(|ls| ls.get(p).map_or(0., |l| l.exact(3) as f32))
-                    }) * ed.zoom_factor())
-                })
-                .rounded_tl(move || px(radii[0] as f32 * ed.zoom_factor()))
-                .rounded_tr(move || px(radii[1] as f32 * ed.zoom_factor()))
-                .rounded_bl(move || px(radii[2] as f32 * ed.zoom_factor()))
-                .rounded_br(move || px(radii[3] as f32 * ed.zoom_factor()))
-                .rotate(move || deg(pose().angle as f32))
+                .left(move || layout_pos(0))
+                .top(move || layout_pos(1))
+                .translate_x(move || px(delta.get()[0]))
+                .translate_y(move || px(delta.get()[1]))
+                .w(move || px(clip.get().0[2] * ed.paint_zoom.get()))
+                .h(move || px(clip.get().0[3] * ed.paint_zoom.get()))
+                .rounded_tl(move || px(radii[0] * ed.paint_zoom.get()))
+                .rounded_tr(move || px(radii[1] * ed.paint_zoom.get()))
+                .rounded_bl(move || px(radii[2] * ed.paint_zoom.get()))
+                .rounded_br(move || px(radii[3] * ed.paint_zoom.get()))
+                .rotate(move || deg(clip.get().1 as f32))
                 // Never unmount the pointer target while it owns a drag. Only
                 // clips inside the moving subtree should travel with it.
                 .style_when(
@@ -134,7 +163,7 @@ pub(super) fn clipped_object(ed: Editor, i: usize) -> AnyElement {
                         .w_full()
                         .h_full()
                         .pointer_events(PointerEvents::BoxNone)
-                        .rotate(move || deg(-pose().angle as f32))
+                        .rotate(move || deg(-clip.get().1 as f32))
                         .child(inner),
                 );
         }
@@ -148,6 +177,50 @@ fn show_canvas_label(l: &Layer) -> bool {
     } else {
         matches!(l.kind, 1 | 5 | document::SLICE_KIND) && !l.is_group && !l.instance
     }
+}
+
+// A section can contain tightly packed rows of frames. Keep the available
+// clearance in document units so zooming never has to walk the siblings.
+fn label_clearance(frame: &Layer, above: &Layer) -> f32 {
+    if !above.visible
+        || above.y >= frame.y
+        || above.x.saturating_add(above.w) <= frame.x
+        || above.x >= frame.x.saturating_add(frame.w)
+    {
+        return f32::INFINITY;
+    }
+    frame.y as f32 - above.y as f32 - above.h as f32
+}
+
+fn label_scale(paint: f32, zoom: f32) -> f32 {
+    paint / zoom
+}
+
+#[test]
+fn labels_keep_screen_size_across_retained_paint_runs() {
+    for paint in [0.08, 0.2, 0.5, 1., 4.] {
+        for zoom in [0.01, 0.19, 1., 8., 64.] {
+            let screen = zoom / paint * label_scale(paint, zoom);
+            assert!((screen * 18. - 18.).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn section_labels_ignore_other_columns_and_hidden_rows() {
+    let mut frame = Layer::new("UV Transform", 0);
+    frame.x = 21540;
+    frame.y = -3300;
+    frame.w = 1084;
+    let mut above = frame.clone();
+    above.y = -3492;
+    above.h = 135;
+    assert_eq!(label_clearance(&frame, &above), 57.);
+    above.x += frame.w;
+    assert!(label_clearance(&frame, &above).is_infinite());
+    above.x = frame.x;
+    above.visible = false;
+    assert!(label_clearance(&frame, &above).is_infinite());
 }
 
 #[test]
@@ -166,30 +239,7 @@ fn component_labels_are_only_for_top_level_masters() {
     assert!(!show_canvas_label(&l));
 }
 
-fn press_layer(ed: Editor, hit: usize, clicks: u32, deep: bool, shift: bool) {
-    let target = if shift && !deep {
-        ed.matching_target(hit)
-            .unwrap_or_else(|| ed.canvas_target(hit, false, false))
-    } else {
-        ed.canvas_target(hit, deep, clicks == 2)
-    };
-    // Capture selection before the first click changes it. A double-click
-    // that drills into a container must not also edit the newly selected leaf.
-    let selected = ed.selected.get() == Some(hit) && ed.others.with(Vec::is_empty);
-    let armed = ed.ui.edit_candidate.get() == Some(hit);
-    ed.ui
-        .edit_candidate
-        .set((clicks == 1 && !shift && !deep && selected && target == hit).then_some(hit));
-    ed.reveal_layer(target);
-    let edit = clicks == 2
-        && !shift
-        && !deep
-        && target == hit
-        && ((armed && selected) || ed.layers.with(|ls| ls[hit].parent.is_none()));
-    if !edit || !ed.edit_leaf(target) {
-        ed.pick(target, shift);
-    }
-}
+use gestures::press_layer;
 
 #[test]
 fn nested_double_click_selects_before_editing() {
@@ -240,21 +290,179 @@ fn nested_double_click_selects_before_editing() {
     owner.dispose();
 }
 
-fn object(ed: Editor, i: usize) -> View {
+// Selection chrome belongs to the canvas, outside ancestor masks and the
+// document paint stack. Keep the primary mount stable when hover changes.
+pub(super) fn focus_overlay(
+    ed: Editor,
+    mounted: ui::element::Memo<Vec<usize>>,
+    primary: bool,
+) -> AnyElement {
+    let target = computed(move || {
+        let i = if primary {
+            ed.selected.get()?
+        } else {
+            ed.ui.hover.get()?
+        };
+        if ed.preview.get()
+            || ed.motion.sampling()
+            || gestures::vector::editing(ed, i)
+            || !mounted.with(|ids| ids.contains(&i))
+            || !ed
+                .layers
+                .with(|ls| ls.get(i).is_some_and(|l| !primary || !l.locked))
+            || !(ed.visible(i) || ed.reveal_hidden())
+        {
+            return None;
+        }
+        if primary {
+            if ed.marquee.with(Option::is_some) || !ed.others.with(Vec::is_empty) {
+                return None;
+            }
+        } else if ed.selection_preview(i)
+            || ed.ui.hand.get()
+            || !matches!(ed.tool.get(), 0 | toolbar::COPY_COLORS)
+        {
+            return None;
+        }
+        Some(i)
+    });
+    dynamic(move || {
+        let Some(i) = target.get() else {
+            return view().absolute().pointer_events(PointerEvents::None);
+        };
+        let pos = move |axis: usize| {
+            let camera = ed.camera.get();
+            let offset = ed.offset(i);
+            px(
+                (ed.display_axis(i, axis) as f32 - [camera.0, camera.1][axis]
+                    + [offset.0, offset.1][axis])
+                    * ed.zoom_factor(),
+            )
+        };
+        view()
+            .absolute()
+            .test_id(if primary {
+                "Canvas selection"
+            } else {
+                "Canvas hover"
+            })
+            .pointer_events(PointerEvents::BoxNone)
+            .left(move || pos(0))
+            .top(move || pos(1))
+            .w(move || px(ed.display_axis(i, 2) as f32 * ed.zoom_factor()))
+            .h(move || px(ed.display_axis(i, 3) as f32 * ed.zoom_factor()))
+            .child(when(
+                move || {
+                    !simplifying(ed, i)
+                        && !(primary
+                            && ed.tool.get() == 0
+                            && ed.layers.with(|ls| {
+                                ls.get(i).and_then(micron_vector::shapes::length).is_some()
+                            }))
+                },
+                move || layer_outline(ed, i),
+            ))
+            .child(when(
+                move || primary && show_handles(ed, i),
+                move || gestures::handles(ed, i),
+            ))
+    })
+}
+
+fn simplifying(ed: Editor, i: usize) -> bool {
+    ed.path_preview
+        .get()
+        .is_some_and(|(id, op)| id == i && matches!(op, micron_vector::Operation::Simplify(_)))
+}
+fn show_handles(ed: Editor, i: usize) -> bool {
+    ed.path_preview.get().is_none()
+        && ed.motion.mode.get() != 3
+        && matches!(ed.tool.get(), 0 | 19)
+        && ed.editing.get() != Some(i)
+}
+fn layer_outline(ed: Editor, i: usize) -> View {
+    let dashed = ed.layers.with(|ls| {
+        ls.get(i).is_some_and(|l| {
+            l.kind == document::SLICE_KIND
+                || (!l.instance && variants::default_member(ed, i).is_some())
+        })
+    });
+    view()
+        .absolute()
+        .w_full()
+        .h_full()
+        .pointer_events(PointerEvents::None)
+        .border_1()
+        .test_id("Layer outline")
+        .rotate(move || deg(ed.layers.with(|ls| ls.get(i).map_or(0, |l| l.angle)) as f32))
+        .border_color(move || {
+            rgb(ed
+                .layers
+                .with(|ls| ls.get(i).map_or(BLUE, gestures::selection_color)))
+        })
+        .when(dashed, |v| v.border_dashed())
+}
+
+fn object(
+    ed: Editor,
+    i: usize,
+    committed: ui::element::Memo<Option<Layer>>,
+    input: Signal<signals::Input>,
+    picked: Signal<bool>,
+) -> View {
     let path_hover = signal(gestures::vector::Hover::default());
-    // Share one sample across layout, rotation and opacity. Do not forward changes
-    // to the playhead time or easing metadata when the visible values are equal.
+    let primary = computed(move || input.get().primary);
+    let multi_target = computed(move || {
+        ed.multi_preview_active.get()
+            && !ed.others.with(Vec::is_empty)
+            && ed.moves_with_selection(i)
+    });
+    // Subscribe once for all four layout fields. Static siblings only need
+    // committed geometry. Only preview targets consult interactive overrides.
+    #[derive(Clone, Copy, PartialEq)]
+    struct Placement {
+        rect: [f64; 4],
+        angle: i32,
+        opacity: i32,
+    }
     let sampled = computed(move || {
-        let k = motion::world_pose(ed, i);
-        (k.x, k.y, k.w, k.h, k.angle, k.opacity)
+        if ed.motion.sampling() {
+            let k = motion::world_pose(ed, i);
+            return Placement {
+                rect: [k.x, k.y, k.w, k.h].map(f64::from),
+                angle: k.angle,
+                opacity: k.opacity,
+            };
+        }
+        let preview = primary.get() || multi_target.get() || input.get().vector;
+        committed.with(|item| {
+            let Some(l) = item.as_ref() else {
+                return Placement {
+                    rect: [0.; 4],
+                    angle: 0,
+                    opacity: 100,
+                };
+            };
+            Placement {
+                rect: std::array::from_fn(|a| {
+                    if preview {
+                        ed.display_axis(i, a)
+                    } else {
+                        l.exact(a)
+                    }
+                }),
+                angle: l.angle,
+                opacity: l.opacity,
+            }
+        })
     });
     let size = computed(move || {
-        let p = sampled.get();
-        (p.2, p.3)
+        let rect = sampled.get().rect;
+        (rect[2] as i32, rect[3] as i32)
     });
     let blend = computed(move || {
-        ed.layers.with(|ls| {
-            ls.get(i)
+        committed.with(|item| {
+            item.as_ref()
                 .and_then(|l| l.style.blend.as_deref())
                 .and_then(ui::BlendMode::parse)
         })
@@ -262,29 +470,53 @@ fn object(ed: Editor, i: usize) -> View {
     let transform = move |v: View| {
         v.mix_blend_mode(blend.get().unwrap_or_default())
             .test_id(&format!("paint-{i}"))
-            .rotate(move || deg(sampled.get().4 as f32))
-            .opacity(move || sampled.get().5 as f32 / 100.)
+            .rotate(move || deg(sampled.get().angle as f32))
+            .opacity(move || sampled.get().opacity as f32 / 100.)
     };
 
     // A translation changes the wrapper only. Isolate paint work from changes
     // to other layers, sibling motion tracks and hidden ancestors.
-    let primary = computed(move || ed.selected.get() == Some(i));
-    let multi_target =
-        computed(move || !ed.others.with(Vec::is_empty) && ed.moves_with_selection(i));
-    let paint_layer = computed(move || {
-        let mut layer = ed.motion.preview_layer(i).unwrap_or_else(|| {
-            if primary.get() || ed.vector.get() == Some(i) {
+    // Keep detached paint payloads stable on unrelated document edits.
+    let local = computed(move || {
+        ed.motion.preview_layer(i).unwrap_or_else(|| {
+            if primary.get() || input.get().vector {
                 ed.display_layer(i)
             } else {
-                ed.get(i)
+                committed.get().unwrap_or_else(|| Layer::new("", 0))
             }
-        });
-        if !ed.reveal_hidden()
-            && (!layer.visible
-                || ed.ancestors_match(i, |j, l| {
-                    !ed.motion.variants.with(|v| v.get(&j).unwrap_or(l).visible)
-                }))
-        {
+        })
+    });
+    // The mask/visibility walk only depends on ancestry and variant state.
+    #[derive(Clone, Copy, Default, PartialEq)]
+    struct Ancestors {
+        hidden: bool,
+        masked: bool,
+        locked: bool,
+        design_hidden: bool,
+    }
+    let inherited = computed(move || {
+        ed.ancestor_revision.get();
+        ed.layers.with_untracked(|ls| {
+            ed.motion.variants.with(|variants| {
+                let mut next = ls.get(i).and_then(|l| l.parent);
+                let mut state = Ancestors::default();
+                for _ in 0..ls.len() {
+                    let Some((id, parent)) = next.and_then(|id| ls.get(id).map(|p| (id, p))) else {
+                        break;
+                    };
+                    state.hidden |= !variants.get(&id).unwrap_or(parent).visible;
+                    state.masked |= parent.clip && parent.style.contours.is_some();
+                    state.locked |= parent.locked;
+                    state.design_hidden |= !parent.visible;
+                    next = parent.parent;
+                }
+                state
+            })
+        })
+    });
+    let paint_layer = computed(move || {
+        let mut layer = local.get();
+        if !ed.reveal_hidden() && (!layer.visible || inherited.get().hidden) {
             return None;
         }
         if ed.preview.get() && !layer.bindings.is_empty() {
@@ -334,6 +566,7 @@ fn object(ed: Editor, i: usize) -> View {
             (layer.w, layer.h) = (b.w, b.h);
         }
         if !layer.locked
+            && ed.paint_preview_active.get()
             && (primary.get() || ed.selection_index.with(|ids| ids.contains(&i)))
             && let Some(preview) = ed.paint_preview.get()
             && ed.popup.get() == preview.popup
@@ -354,12 +587,16 @@ fn object(ed: Editor, i: usize) -> View {
         layer.x = 0;
         layer.y = 0;
         layer.style.subpixels[..2].fill((0, 0));
-        let masked = ed.ancestors_match(i, |_, p| p.clip && p.style.contours.is_some());
+        // A rotated path can extend well beyond its unrotated backing (e.g.
+        // a narrow elliptical arc). Rasterize its transformed paint bounds
+        // before applying ancestor clips, just as for contour masks.
+        let masked =
+            inherited.get().masked || (!layer.points.is_empty() && sampled.get().angle % 180 != 0);
         // Contour masks bake transforms into SVG coordinates. Other layers
         // update native transform properties without remounting their content.
         if masked {
             let p = sampled.get();
-            (layer.angle, layer.opacity) = (p.4, p.5);
+            (layer.angle, layer.opacity) = (p.angle, p.opacity);
         } else {
             layer.angle = 0;
             layer.opacity = 100;
@@ -371,7 +608,7 @@ fn object(ed: Editor, i: usize) -> View {
         }
         Some((layer, masked))
     });
-    let editing = computed(move || ed.editing.get() == Some(i));
+    let editing = computed(move || input.get().editing);
     let is_set = move || {
         variants::default_member(ed, i).is_some()
             && ed.layers.with(|ls| ls.get(i).is_some_and(|l| !l.instance))
@@ -382,7 +619,7 @@ fn object(ed: Editor, i: usize) -> View {
             .with(|ls| ls.get(i).map_or(BLUE, gestures::selection_color)))
     };
     let selected_state = computed(move || {
-        ed.selection_preview(i)
+        picked.get()
             && !ed.preview.get()
             && !ed.motion.sampling()
             && (ed.visible(i) || ed.reveal_hidden())
@@ -396,47 +633,27 @@ fn object(ed: Editor, i: usize) -> View {
             || ed.tool.get() == 19
             || ed.motion.recording()
     };
+    let axis = move |a: usize| px(sampled.get().rect[a] as f32 * ed.paint_zoom.get());
     view()
         .absolute()
-        .left(move || {
-            px((if ed.motion.sampling() {
-                sampled.get().0 as f32
-            } else {
-                ed.display_axis(i, 0) as f32
-            }) * ed.zoom_factor())
-        })
-        .top(move || {
-            px((if ed.motion.sampling() {
-                sampled.get().1 as f32
-            } else {
-                ed.display_axis(i, 1) as f32
-            }) * ed.zoom_factor())
-        })
+        .left(move || axis(0))
+        .top(move || axis(1))
+        .w(move || axis(2))
+        .h(move || axis(3))
         // Use the native transform during a drag. Reflow only on commit.
         .test_id(&format!("placement-{i}"))
-        .translate_x(move || px(ed.offset(i).0 * ed.zoom_factor()))
-        .translate_y(move || px(ed.offset(i).1 * ed.zoom_factor()))
-        .w(move || {
-            px(if ed.motion.sampling() {
-                sampled.get().2 as f32
-            } else {
-                ed.display_axis(i, 2) as f32
-            } * ed.zoom_factor())
-        })
-        .h(move || {
-            px(if ed.motion.sampling() {
-                sampled.get().3 as f32
-            } else {
-                ed.display_axis(i, 3) as f32
-            } * ed.zoom_factor())
-        })
+        .translate_x(move || px(ed.offset(i).0 * ed.paint_zoom.get()))
+        .translate_y(move || px(ed.offset(i).1 * ed.paint_zoom.get()))
         .pointer_events(move || {
-            if ed.ui.hand.get()
-                || !(ed.visible(i) || ed.reveal_hidden())
-                || ed.ancestors_match(i, |_, l| l.locked)
-                || (!ed.preview.get()
-                    && (ed.layers.with(|ls| ls.get(i).is_none_or(|l| l.locked))
-                        || !matches!(ed.tool.get(), 0 | 19 | toolbar::COPY_COLORS)))
+            if (ed.preview.get() && ed.ancestors_match(i, |_, l| l.style.behavior.is_some()))
+                || inherited.get().locked
+                || committed.with(|item| {
+                    item.as_ref().is_none_or(|l| {
+                        (!ed.preview.get() && l.locked)
+                            || (!ed.reveal_hidden()
+                                && (!l.visible || inherited.get().design_hidden))
+                    })
+                })
             {
                 PointerEvents::None
             } else {
@@ -449,11 +666,11 @@ fn object(ed: Editor, i: usize) -> View {
                 .h_full()
                 .test_id(&format!("object-{i}"))
                 .cursor(move || {
-                    if ed.editing.get() == Some(i) {
+                    if input.get().editing {
                         Cursor::Text
                     } else if gestures::vector::editing(ed, i) && ed.vector_tool.get() != 0 {
                         Cursor::Crosshair
-                    } else if ed.dragging.get() {
+                    } else if (primary.get() || input.get().hover) && ed.dragging.get() {
                         Cursor::Move
                     } else {
                         Cursor::Default
@@ -462,6 +679,15 @@ fn object(ed: Editor, i: usize) -> View {
                 .on_touch(gestures::move_layer(ed, i))
                 .on_mouse_enter(move |e: &MouseEvent| {
                     if ed.preview.get() {
+                        if ed
+                            .get(i)
+                            .style
+                            .behavior
+                            .as_ref()
+                            .is_some_and(|b| b.disabled)
+                        {
+                            return;
+                        }
                         prototype::trigger(ed, i, document::Trigger::Hover);
                         return;
                     }
@@ -487,7 +713,9 @@ fn object(ed: Editor, i: usize) -> View {
                 })
                 .on_press(move |e: &PressEvent| {
                     if ed.preview.get() {
-                        prototype::trigger(ed, i, document::Trigger::Click)
+                        if ed.get(i).style.behavior.is_none() {
+                            prototype::trigger(ed, i, document::Trigger::Click)
+                        }
                     } else if ed.tool.get() == toolbar::COPY_COLORS {
                         menu::copy_colors(ed, i);
                     } else if ed.motion.mode.get() == 3 {
@@ -506,7 +734,13 @@ fn object(ed: Editor, i: usize) -> View {
                             return;
                         }
                         let deep = e.modifiers.cmd || e.modifiers.ctrl;
-                        press_layer(ed, i, e.clicks, deep, e.modifiers.shift);
+                        let hit = if e.clicks == 0 {
+                            i
+                        } else {
+                            ed.pointer_layer(Some(i), e.page_position.x.0, e.page_position.y.0)
+                                .unwrap_or(i)
+                        };
+                        press_layer(ed, hit, e.clicks, deep, e.modifiers.shift);
                     }
                 })
                 .on_context_menu(move |e: &ContextMenuEvent| {
@@ -528,6 +762,14 @@ fn object(ed: Editor, i: usize) -> View {
                     let Some((l, masked)) = paint_layer.get() else {
                         return view();
                     };
+                    if ed.preview.get() {
+                        if ed.ancestors_match(i, |_, p| p.style.behavior.is_some()) {
+                            return view();
+                        }
+                        if let Some(b) = &l.style.behavior {
+                            return prototype::controls::control(ed, i, &l, b.clone());
+                        }
+                    }
                     if !ed.outline_view()
                         && let Some(sheet) = &l.style.sheet
                     {
@@ -548,7 +790,7 @@ fn object(ed: Editor, i: usize) -> View {
                             .scale_x(if l.flip_x { -1. } else { 1. })
                             .scale_y(if l.flip_y { -1. } else { 1. });
                         let shape = if vector {
-                            shape.child(drawing::outline_path(&l, ed.zoom_factor()))
+                            shape.child(drawing::outline_path(&l, ed.paint_zoom.get()))
                         } else {
                             rounded_layer(ed, &l, shape, 0.)
                                 .border_1()
@@ -557,7 +799,7 @@ fn object(ed: Editor, i: usize) -> View {
                         return center()
                             .flex_1()
                             .test_id(&format!("outline-{i}"))
-                            .rotate(move || deg(sampled.get().4 as f32))
+                            .rotate(move || deg(sampled.get().angle as f32))
                             .child(shape)
                             .when(ed.options.outline_bounds.get(), |v| {
                                 v.child(
@@ -579,7 +821,7 @@ fn object(ed: Editor, i: usize) -> View {
                     // Only paths, guides and effects need rebuilding at a new scale.
                     let vector = l.kind == 7 || !l.points.is_empty();
                     let z = if l.shadow || l.guide || vector {
-                        ed.zoom_factor()
+                        ed.paint_zoom.get()
                     } else {
                         1.
                     };
@@ -642,26 +884,34 @@ fn object(ed: Editor, i: usize) -> View {
                                                 player
                                                     .absolute()
                                                     .left(move || {
-                                                        px(rect.get()[0] * ed.zoom_factor())
+                                                        px(rect.get()[0] * ed.paint_zoom.get())
                                                     })
                                                     .top(move || {
-                                                        px(rect.get()[1] * ed.zoom_factor())
+                                                        px(rect.get()[1] * ed.paint_zoom.get())
                                                     })
-                                                    .w(move || px(rect.get()[2] * ed.zoom_factor()))
-                                                    .h(move || px(rect.get()[3] * ed.zoom_factor()))
+                                                    .w(move || {
+                                                        px(rect.get()[2] * ed.paint_zoom.get())
+                                                    })
+                                                    .h(move || {
+                                                        px(rect.get()[3] * ed.paint_zoom.get())
+                                                    })
                                                     .opacity(l.style.alpha as f32 / 100.)
                                                     .into_element()
                                             } else {
                                                 ui::element::image(ed.bitmap_source(bitmap))
                                                     .absolute()
                                                     .left(move || {
-                                                        px(rect.get()[0] * ed.zoom_factor())
+                                                        px(rect.get()[0] * ed.paint_zoom.get())
                                                     })
                                                     .top(move || {
-                                                        px(rect.get()[1] * ed.zoom_factor())
+                                                        px(rect.get()[1] * ed.paint_zoom.get())
                                                     })
-                                                    .w(move || px(rect.get()[2] * ed.zoom_factor()))
-                                                    .h(move || px(rect.get()[3] * ed.zoom_factor()))
+                                                    .w(move || {
+                                                        px(rect.get()[2] * ed.paint_zoom.get())
+                                                    })
+                                                    .h(move || {
+                                                        px(rect.get()[3] * ed.paint_zoom.get())
+                                                    })
                                                     .object_fit(ui::ResizeMode::Stretch)
                                                     .opacity(l.style.alpha as f32 / 100.)
                                                     .into_element()
@@ -674,16 +924,16 @@ fn object(ed: Editor, i: usize) -> View {
                         })
                         .when(vector, |v| v.child(drawing::shape(&l, z)));
                     if !vector && l.stroke {
-                        let weight = l.style.weight as f32;
+                        let weight = l.style.stroke_width();
                         let d = weight * l.style.stroke_position as f32 / 2.;
                         body = body.child(
                             rounded_layer(ed, &l, view(), d)
                                 .absolute()
-                                .left(move || px(-d * ed.zoom_factor()))
-                                .top(move || px(-d * ed.zoom_factor()))
-                                .right(move || px(-d * ed.zoom_factor()))
-                                .bottom(move || px(-d * ed.zoom_factor()))
-                                .border(move || px(weight * ed.zoom_factor()))
+                                .left(move || px(-d * ed.paint_zoom.get()))
+                                .top(move || px(-d * ed.paint_zoom.get()))
+                                .right(move || px(-d * ed.paint_zoom.get()))
+                                .bottom(move || px(-d * ed.paint_zoom.get()))
+                                .border(move || px(weight * ed.paint_zoom.get()))
                                 .border_color(paint::ink(
                                     l.style.stroke_color,
                                     l.style.stroke_alpha,
@@ -696,14 +946,41 @@ fn object(ed: Editor, i: usize) -> View {
         )
         .child(when(
             move || {
-                !ed.preview.get()
+                committed.with(|item| item.as_ref().is_some_and(|l| l.style.sheet.is_some()))
+                    && !ed.preview.get()
                     && !ed.outline_view()
                     && ed.visible(i)
-                    && ed
-                        .layers
-                        .with(|ls| ls.get(i).is_some_and(|l| l.style.sheet.is_some()))
             },
             move || super::sheets::header(ed, i),
+        ))
+        .child(when(
+            move || {
+                ed.layer_search.get()
+                    && ed.tab.get() == 0
+                    && !ed.minimized.get()
+                    && !ed.preview.get()
+                    && !ed.motion.sampling()
+                    && ed.find.contains(i)
+                    && ed.visible(i)
+            },
+            move || {
+                view()
+                    .absolute()
+                    .w_full()
+                    .h_full()
+                    .pointer_events(PointerEvents::None)
+                    .test_id("Search hit")
+                    .rotate(move || deg(sampled.get().angle as f32))
+                    .border_1()
+                    .border_color(move || rgb(if input.get().primary { BLUE } else { 0xe59a16 }))
+                    .bg(move || {
+                        if input.get().primary {
+                            rgba(0x0d99ff24)
+                        } else {
+                            rgba(0xffbb221a)
+                        }
+                    })
+            },
         ))
         .child(when(
             move || ed.path_preview.get().is_some_and(|(id, _)| id == i),
@@ -711,9 +988,16 @@ fn object(ed: Editor, i: usize) -> View {
         ))
         .child(when(
             move || {
-                if ed.path_preview.get().is_some_and(|(id, op)| {
-                    id == i && matches!(op, micron_vector::Operation::Simplify(_))
-                }) {
+                if simplifying(ed, i)
+                    || (selected()
+                        && primary.get()
+                        && ed.others.with(Vec::is_empty)
+                        && ed.marquee.with(Option::is_none))
+                    || (!selected()
+                        && input.get().hover
+                        && matches!(ed.tool.get(), 0 | toolbar::COPY_COLORS)
+                        && !ed.ui.hand.get())
+                {
                     return false;
                 }
                 if gestures::vector::editing(ed, i)
@@ -728,142 +1012,201 @@ fn object(ed: Editor, i: usize) -> View {
                     return false;
                 }
                 selected()
-                    || ((ed
-                        .layers
-                        .with(|ls| ls.get(i).is_some_and(|l| l.kind == document::SLICE_KIND))
-                        || is_set() && ed.options.labels.get()
-                        || ed.ui.hover.get() == Some(i)
-                            && matches!(ed.tool.get(), 0 | toolbar::COPY_COLORS)
-                            && !ed.ui.hand.get())
+                    || ((committed.with(|item| {
+                        item.as_ref()
+                            .is_some_and(|l| l.kind == document::SLICE_KIND)
+                    }) || is_set() && ed.options.labels.get())
                         && (ed.visible(i) || ed.reveal_hidden())
                         && !ed.motion.sampling()
                         && !ed.preview.get())
             },
+            move || layer_outline(ed, i),
+        ))
+        .child(when(
+            move || {
+                ed.ui.inspect.tab.get() == menu::InspectTab::Checks
+                    && matches!(ed.motion.mode.get(), 1 | 3)
+                    && !ed.preview.get()
+                    && ed
+                        .ui
+                        .inspect
+                        .markers
+                        .with(|v| v.get(i).is_some_and(|n| *n != 0))
+            },
             move || {
                 view()
                     .absolute()
-                    .w_full()
-                    .h_full()
-                    .pointer_events(PointerEvents::None)
+                    .top(px(1.))
+                    .right(px(1.))
+                    .w(px(7.))
+                    .h(px(7.))
+                    .rounded(px(4.))
                     .border_1()
-                    .test_id("Layer outline")
-                    .rotate(move || deg(sampled.get().4 as f32))
-                    .border_color(outline_color)
-                    .when(is_set() || ed.get(i).kind == document::SLICE_KIND, |v| {
-                        v.border_dashed()
+                    .border_color(rgb(tone(PAPER)))
+                    .test_id(&format!("issue-marker-{i}"))
+                    .pointer_events(PointerEvents::None)
+                    .bg(move || {
+                        rgb(check_color(
+                            ed.ui
+                                .inspect
+                                .markers
+                                .with(|v| v.get(i).copied().unwrap_or_default()),
+                        ))
                     })
             },
         ))
         .child(when(
             move || {
-                ed.motion.mode.get() == 3
-                    && !ed.preview.get()
-                    && ed.visible(i)
-                    && ed
-                        .layers
-                        .with(|ls| ls.get(i).is_some_and(|l| !l.style.annotation.is_empty()))
-            },
-            move || {
-                row()
-                    .absolute()
-                    .left(relative(1.))
-                    .ml(px(8.))
-                    .top(px(0.))
-                    .test_id(&format!("canvas-spec-{i}"))
-                    .max_w(px(180.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .gap(px(4.))
-                    .rounded(px(6.))
-                    .bg(rgb(tone(PAPER)))
-                    .shadow_xs()
-                    .on_press(move || {
-                        ed.pick(i, false);
-                        ed.reveal_layer(i)
-                    })
-                    .child(icon(glyph!("tool-spec"), 14., 0x14ae5c))
-                    .child(
-                        text(move || ed.get(i).style.annotation)
-                            .number_of_lines(2)
-                            .text_size(px(11.))
-                            .text_color(rgb(tone(INK))),
-                    )
-            },
-        ))
-        .child(when(
-            move || {
-                (selected()
-                    || (is_set()
-                        || ed.layers.with(|ls| {
-                            ls.get(i).is_some_and(|l| {
-                                l.kind != 1 || l.parent.is_none_or(|p| ls[p].kind == 5)
-                            })
-                        }))
-                        && (ed.visible(i) || ed.reveal_hidden())
-                        && !ed.preview.get()
-                        && !ed.motion.sampling())
-                    && ed.options.labels.get()
-                    && ed
-                        .layers
-                        .with(|ls| ls.get(i).is_some_and(show_canvas_label))
+                ed.options.labels.get()
+                    && committed.with(|item| item.as_ref().is_some_and(show_canvas_label))
+                    && (selected()
+                        || (is_set()
+                            || ed.layers.with(|ls| {
+                                ls.get(i).is_some_and(|l| {
+                                    l.kind != 1 || l.parent.is_none_or(|p| ls[p].kind == 5)
+                                })
+                            }))
+                            && (ed.visible(i) || ed.reveal_hidden())
+                            && !ed.preview.get()
+                            && !ed.motion.sampling())
             },
             move || {
                 let section = ed.get(i).kind == 5;
                 let master = ed.get(i).component;
-                row()
-                    .when(section, |v| {
-                        v.rounded(px(5.))
-                            .bg(move || {
-                                if selected() {
-                                    outline_color()
-                                } else {
-                                    rgb(tone(LINE))
-                                }
-                            })
-                            .px(px(8.))
-                            .h(px(24.))
+                let clearance = computed(move || {
+                    ed.layers.with(|ls| {
+                        let Some(frame) = ls.get(i) else { return 0. };
+                        let Some(parent) = frame
+                            .parent
+                            .filter(|&p| ls.get(p).is_some_and(|l| l.kind == 5))
+                        else {
+                            return f32::INFINITY;
+                        };
+                        ed.children_of(parent)
+                            .into_iter()
+                            .filter_map(|id| ls.get(id))
+                            .map(|l| label_clearance(frame, l))
+                            .fold(f32::INFINITY, f32::min)
                     })
-                    .absolute()
-                    .left(px(0.))
-                    .when(!section, |v| {
-                        v.h(px(14.)).gap(px(4.)).max_w(move || {
-                            let reserve = if selected() { 40. } else { 0. };
-                            px(
-                                (ed.display_axis(i, 2) as f32 * ed.zoom_factor() - reserve)
-                                    .max(30.),
-                            )
+                });
+                let readable = computed(move || {
+                    section
+                        || selected()
+                        || clearance.get() * ed.zoom_factor() >= 18.
+                        || input.get().hover
+                });
+                let caption = move || {
+                    row()
+                        .when(section, |v| {
+                            v.rounded(px(5.))
+                                .bg(move || {
+                                    if selected() {
+                                        outline_color()
+                                    } else {
+                                        rgb(tone(LINE))
+                                    }
+                                })
+                                .px(px(8.))
+                                .h(px(24.))
                         })
-                    })
-                    .when(master, |v| {
-                        v.child(icon(glyph!("components"), 12., 0x9747ff))
-                    })
-                    .test_id(&format!("canvas-label-{i}"))
-                    .top(px(if section { -32. } else { -18. }))
-                    .on_touch(gestures::move_layer(ed, i))
-                    .on_press(move |e: &PressEvent| {
-                        ed.pick(i, e.modifiers.shift);
-                        if e.clicks == 2 {
-                            ed.renaming.set(Some(i))
+                        .absolute()
+                        .left(px(0.))
+                        .when(!section, |v| {
+                            v.overflow_hidden().h(px(14.)).gap(px(4.)).max_w(move || {
+                                // Keep the native text layout stable while the camera scales.
+                                // The inverse transform below still follows every frame.
+                                let z = if ed.camera_active.get() {
+                                    ed.magnification.get_untracked()
+                                } else {
+                                    ed.zoom_factor()
+                                };
+                                let width = ed.display_axis(i, 2) as f32 * z;
+                                px(if selected() {
+                                    (width - 40.).max(30.)
+                                } else {
+                                    width.max(0.)
+                                })
+                            })
+                        })
+                        .when(master, |v| {
+                            v.child(icon(glyph!("components"), 12., 0x9747ff))
+                        })
+                        .child(dynamic(move || {
+                            let l = ed.get(i);
+                            if l.status_id.is_none()
+                                || ed.preview.get()
+                                || ed.motion.sampling()
+                                || ed.ancestors_match(i, |_, p| {
+                                    p.kind == 1 && !p.is_group
+                                        || p.kind == 5 && p.status_id.is_some()
+                                })
+                            {
+                                return view().absolute();
+                            }
+                            let Some(s) = menu::delivery::status(ed, &l) else {
+                                return view().absolute();
+                            };
+                            button()
+                                .test_id(&format!("canvas-status-{i}"))
+                                .w(px(14.))
+                                .h(px(14.))
+                                .on_press(move || {
+                                    ed.select(vec![i]);
+                                    ed.popup.set("Dev status")
+                                })
+                                .child(view().w(px(9.)).h(px(9.)).rounded(px(5.)).bg(rgb(s.color)))
+                        }))
+                        .test_id(&format!("canvas-label-{i}"))
+                        .top(px(if section { -32. } else { -18. }))
+                        .on_touch(gestures::move_layer(ed, i))
+                        .on_press(move |e: &PressEvent| {
+                            ed.pick(i, e.modifiers.shift);
+                            if e.clicks == 2 {
+                                ed.renaming.set(Some(i))
+                            }
+                        })
+                        .child(
+                            text(move || ed.get(i).name.clone())
+                                .number_of_lines(1)
+                                .text_size(px(11.))
+                                .text_color(move || {
+                                    if section && selected() {
+                                        rgb(PAPER)
+                                    } else if master || selected() || is_set() || input.get().hover
+                                    {
+                                        outline_color()
+                                    } else {
+                                        rgb(if section { tone(MUTED) } else { 0xb3b3b3 })
+                                    }
+                                }),
+                        )
+                };
+                // Anchor at the frame origin. Both the camera and each retained
+                // paint run transform the artwork, but captions use screen pixels.
+                view()
+                    .absolute()
+                    .w(px(0.))
+                    .h(px(0.))
+                    .left(px(0.))
+                    .top(px(0.))
+                    .pointer_events(move || {
+                        if readable.get() {
+                            PointerEvents::BoxNone
+                        } else {
+                            PointerEvents::None
                         }
                     })
-                    .child(
-                        text(move || ed.get(i).name)
-                            .number_of_lines(1)
-                            .text_size(px(11.))
-                            .text_color(move || {
-                                if section && selected() {
-                                    rgb(PAPER)
-                                } else if master
-                                    || selected()
-                                    || is_set()
-                                    || ed.ui.hover.get() == Some(i)
-                                {
-                                    outline_color()
-                                } else {
-                                    rgb(if section { tone(MUTED) } else { 0xb3b3b3 })
-                                }
-                            }),
-                    )
+                    .test_id("micron-retained-camera")
+                    .scale(move || {
+                        // Offscreen-size captions need no per-frame inverse scale.
+                        if readable.get() {
+                            label_scale(ed.paint_zoom.get(), ed.zoom_factor())
+                        } else {
+                            1.
+                        }
+                    })
+                    .opacity(move || if readable.get() { 1_f32 } else { 0_f32 })
+                    .child(caption())
             },
         ))
         .child(when(
@@ -871,10 +1214,8 @@ fn object(ed: Editor, i: usize) -> View {
                 selected()
                     && ed.marquee.with(Option::is_none)
                     && individual()
-                    && ed.path_preview.get().is_none()
-                    && ed.motion.mode.get() != 3
-                    && matches!(ed.tool.get(), 0 | 19)
-                    && ed.editing.get() != Some(i)
+                    && (gestures::vector::editing(ed, i) || !ed.others.with(Vec::is_empty))
+                    && show_handles(ed, i)
             },
             move || {
                 when(

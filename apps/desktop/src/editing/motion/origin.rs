@@ -96,11 +96,12 @@ fn top_left_pivot_is_stable_in_seek_and_export() {
     l.x = 20;
     l.y = 10;
     l.style.motion_origin = [0, 0];
+    let key = Key::capture(&l, 0);
     l.style.keys.push(Key {
         angle: 90,
         w: 200,
         h: 120,
-        ..Key::capture(&l, 0)
+        ..key
     });
     let ls = [l];
     let k = pose_at(&ls, &ls[0], 0);

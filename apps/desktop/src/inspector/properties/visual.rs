@@ -18,7 +18,7 @@ pub(super) fn advanced_panel(ed: Editor, i: usize) -> View {
                         .flex_1()
                         .h(px(24.))
                         .bg(move || {
-                            let s = ed.get(i).style;
+                            let s = ed.get(i).style.clone();
                             rgb(tone(
                                 if [s.text_align[0], s.text_align[1], s.decoration][a] == n {
                                     SELECT
@@ -90,6 +90,7 @@ pub(super) fn add_paint(ed: Editor, i: usize, kind: usize) {
         return;
     }
     ed.edit(i, |l| {
+        let l = &mut **l;
         l.style.paints.push(advanced::Paint {
             kind,
             color: 0,
@@ -104,75 +105,17 @@ pub(super) fn add_paint(ed: Editor, i: usize, kind: usize) {
 }
 // Split the widest interval without changing the ramp. Use the actual
 // integer stop position for interpolation when a span has odd length.
-fn insert_gradient_stop(l: &mut Layer) {
-    if l.style.stops.len() >= 32 {
-        return;
-    }
-    let ramp = l.style.gradient_stops(l.fill);
-    let Some(&[(a, left, la), (b, right, ra)]) =
-        ramp.windows(2).rev().max_by_key(|p| p[1].0 - p[0].0)
-    else {
-        return;
-    };
-    let width = u32::from(b - a);
-    if width < 2 {
-        return;
-    }
-    let pos = (a + b) / 2;
-    let t = u32::from(pos - a);
-    let mut color = 0;
-    for shift in [0, 8, 16] {
-        let x = (left >> shift) & 255u32;
-        let y = (right >> shift) & 255u32;
-        color |= ((x * (width - t) + y * t + width / 2) / width) << shift;
-    }
-    if !l.style.stop_alpha.is_empty() {
-        let alpha = (u32::from(la) * (width - t) + u32::from(ra) * t + width / 2) / width;
-        l.style
-            .stop_alpha
-            .insert(l.style.stops.len() + 1, alpha as u8);
-    }
-    l.style.stops.push((pos, color));
-    l.style.sort_stops();
-}
-
-#[test]
-fn gradient_stop_preserves_ramp_and_skips_occupied_positions() {
-    let mut l = Layer::new("Ramp", 0);
-    l.fill = 0xff0000;
-    l.style.end_color = 0x0000ff;
-    insert_gradient_stop(&mut l);
-    assert_eq!(l.style.stops, [(50, 0x800080)]);
-    insert_gradient_stop(&mut l);
-    insert_gradient_stop(&mut l);
-    assert_eq!(
-        l.style.stops,
-        [(25, 0xc00040), (50, 0x800080), (75, 0x4000c0)]
-    );
-}
-
 pub(super) fn paints(ed: Editor, i: usize, kind: usize) -> View {
     // Do not rebuild paint inputs when unrelated fields like position change.
     let data = computed(move || {
-        ed.layers.with(|ls| {
-            ls.get(i).map(|l| {
-                (
-                    l.style.paints.clone(),
-                    kind == 0 && l.filled && l.style.gradient != 0,
-                    if kind == 0 {
-                        l.style.stops.clone()
-                    } else {
-                        vec![]
-                    },
-                )
-            })
-        })
+        ed.layers
+            .with(|ls| ls.get(i).map(|l| l.style.paints.clone()))
     });
     view().child(dynamic(move || {
-        let Some((paints, gradient, stops)) = data.get() else {
+        let Some(paints) = data.get() else {
             return view();
         };
-        if !gradient && !paints.iter().any(|p| p.kind == kind) {
+        if !paints.iter().any(|p| p.kind == kind) {
             return view();
         }
         let draw = ed.motion.mode.get() == 0;
@@ -347,59 +290,6 @@ pub(super) fn paints(ed: Editor, i: usize, kind: usize) -> View {
                         )),
                 );
         }
-        if gradient {
-            list = list
-                .child(title("Gradient stops").child(action(
-                    "Add stop",
-                    glyph!("plus"),
-                    move || {
-                        if ed.get(i).style.stops.len() < 32 {
-                            ed.edit(i, insert_gradient_stop)
-                        } else {
-                            ed.notify("Paint limit reached")
-                        }
-                    },
-                )))
-                .child(number(
-                    ed,
-                    i,
-                    "Gradient angle",
-                    "°",
-                    |l| l.style.gradient_angle,
-                    |l, n| l.style.gradient_angle = n % 360,
-                ));
-            for (n, (_, c)) in stops.into_iter().enumerate() {
-                list = list.child(
-                    row()
-                        .gap(px(4.))
-                        .child(hex_entry(c, move |v| {
-                            ed.edit(i, |l| l.style.stops[n].1 = v)
-                        }))
-                        .child(number(
-                            ed,
-                            i,
-                            "Stop position",
-                            "%",
-                            move |l| l.style.stops.get(n).map_or(0, |p| p.0 as i32),
-                            move |l, v| {
-                                if let Some(stop) = l.style.stops.get_mut(n) {
-                                    stop.0 = v.clamp(0, 100) as u8;
-                                    l.style.sort_stops();
-                                }
-                            },
-                        ))
-                        .child(action("Remove stop", glyph!("minus"), move || {
-                            ed.edit(i, |l| {
-                                l.style.stops.remove(n);
-                                if !l.style.stop_alpha.is_empty() {
-                                    l.style.stop_alpha.remove(n + 1);
-                                }
-                            })
-                        })),
-                )
-            }
-        }
-
         // In Draw the parent already supplies section padding and the divider.
         if draw && kind < 2 {
             list
@@ -446,6 +336,7 @@ fn range_controls(ed: Editor, i: usize) -> View {
                 .find(|r| r.start <= start && r.end >= end)
                 .cloned()
                 .unwrap_or(advanced::Run {
+                    custom_family: l.style.typography.family.clone(),
                     start,
                     end,
                     color: INK,
@@ -461,6 +352,7 @@ fn range_controls(ed: Editor, i: usize) -> View {
                 run.weight = if run.weight >= 600 { 400 } else { 700 }
             }
             if font {
+                run.custom_family = None;
                 run.family = (run.family + 1) % layout::FONTS.len()
             }
             l.style.runs.retain(|r| r.start < start || r.end > end);

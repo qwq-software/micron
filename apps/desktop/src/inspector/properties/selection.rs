@@ -64,6 +64,7 @@ pub(crate) fn targets(ed: Editor, from: Color) -> impl Fn(u32, i32) + Copy {
                 return;
             }
             ed.modify_indexed(ids, |i, l| {
+                let l = &mut **l;
                 let s = &mut l.style;
                 for slot in &slots[&i] {
                     match *slot {

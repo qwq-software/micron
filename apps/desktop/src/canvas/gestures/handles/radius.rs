@@ -113,7 +113,7 @@ pub(super) fn radius_handles(ed: Editor, i: usize, color: u32) -> impl IntoEleme
                             let mut next = before.clone();
                             if value != before.radii()[k] {
                                 if single {
-                                    next.style.corners.get_or_insert([next.radius; 4])[k] = value;
+                                    next.style.corners.get_or_insert([before.radius; 4])[k] = value;
                                 } else {
                                     next.radius = value;
                                 }

@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod tabs;
 pub(crate) mod versions;
 use crate::*;
 use commands::Document;
@@ -28,21 +30,50 @@ pub fn show(ed: Editor) {
     ed.motion.stop();
     ed.ui.project_query.set(String::new());
     ed.ui.project_tab.set(0);
-    if stash(ed) {
-        ed.popup.set("Projects")
+    if !ed.ui.versions.pending.get()
+        && !ed.ui.versions.draft_changed(ed)
+        && ed
+            .workspace_path
+            .with(|p| p.as_ref().is_some_and(|p| p.is_file()))
+    {
+        ed.popup.set("Projects");
+        return;
     }
+    ed.import_generation.update(|g| *g += 1);
+    let generation = ed.import_generation.get();
+    ed.import_phase.set("Saving…");
+    ed.import_pulse.set(0.);
+    ed.popup.set("Saving…");
+    ed.spawn(async move {
+        if project::save_before_navigation(ed).await {
+            ed.popup.set("Projects")
+        } else if ed.import_generation.get() == generation && ed.popup.get() == "Saving…" {
+            ed.popup.set("");
+        }
+    });
 }
 pub fn stash(ed: Editor) -> bool {
     save_local(ed, false)
 }
+pub(crate) fn is_blank(ed: Editor) -> bool {
+    // Avoid cloning a populated document solely to compare it with an empty one.
+    ed.layers.with(Vec::is_empty) && ed.snapshot() == blank(ed)
+}
+
+pub(crate) fn fresh_path(dir: &Path) -> PathBuf {
+    dir.join(format!("{}-{}.micron", stamp(), std::process::id()))
+}
+
 fn save_local(ed: Editor, explicit: bool) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    project::finish_commit(ed);
     let Some(dir) = root(ed) else {
         ed.popup.set("Home folder unavailable");
         return false;
     };
-    let new_path = || dir.join(format!("{}-{}.micron", stamp(), std::process::id()));
+    let new_path = || fresh_path(&dir);
     let mut path = ed.workspace_path.get().unwrap_or_else(new_path);
-    if !explicit && ed.workspace_path.get().is_none() && ed.snapshot() == blank(ed) {
+    if !explicit && ed.workspace_path.get().is_none() && is_blank(ed) {
         return true;
     }
     let doc = project::local_snapshot(ed);
@@ -77,7 +108,19 @@ pub(crate) fn save_import(
 }
 
 pub fn load(ed: Editor, doc: Document, path: Option<PathBuf>) {
+    load_prepared(ed, doc, path, None)
+}
+pub(crate) fn load_prepared(
+    ed: Editor,
+    doc: Document,
+    path: Option<PathBuf>,
+    baseline: Option<Document>,
+) {
     batch(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if ed.options.file_tabs.get() {
+            tabs::leave(ed);
+        }
         ed.ui.versions.reset();
         ed.ui.resizing.set(None);
         ed.ui.crop.set(None);
@@ -107,11 +150,19 @@ pub fn load(ed: Editor, doc: Document, path: Option<PathBuf>) {
         ed.var_collection.set(None);
         ed.var_group.set(None);
         ed.restore(doc);
-        ed.ui.versions.baseline(ed);
+        if let Some(snapshot) = baseline {
+            ed.ui.versions.install_baseline(snapshot);
+        } else {
+            ed.ui.versions.baseline(ed);
+        }
         ed.views.update(|v| v.clear());
         ed.camera.set((0., 0.));
         ed.set_zoom(100);
-        ed.fit(true);
+        #[cfg(not(target_arch = "wasm32"))]
+        if ed.options.file_tabs.get() && tabs::enter(ed) {
+            return;
+        }
+        ed.fit_on_open();
     });
 }
 
