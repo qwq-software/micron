@@ -3,6 +3,7 @@ pub(crate) mod vector;
 use crate::*;
 use commands::Bounds;
 pub use handles::handles;
+pub(crate) use handles::screen_bounds;
 
 // Component outlines stay purple inside the shared blue selection bounds.
 pub(crate) fn selection_color(l: &Layer) -> u32 {

@@ -157,6 +157,14 @@ pub(super) fn layout(ed: Editor, i: usize) -> View {
                     move || ed.get(i).flow != 0,
                     move || flow_settings(ed, i),
                 ))
+                .when(!compact && (!is_text || ed.motion.mode.get() != 0), |v| {
+                    v.child(view().pr(px(8.)).child(flow::layout_option(
+                        "Clip content",
+                        glyph!("clip-content"),
+                        move || ed.get(i).clip,
+                        move || ed.edit(i, |l| l.clip = !l.clip),
+                    )))
+                })
                 .child(when(
                     move || {
                         ed.others.with(Vec::is_empty)
@@ -165,14 +173,7 @@ pub(super) fn layout(ed: Editor, i: usize) -> View {
                                 .with(|ls| ls.get(i).is_some_and(|l| l.kind == 1 && !l.is_group))
                     },
                     move || responsive::panel(ed, i),
-                ))
-                .when(!compact && (!is_text || ed.motion.mode.get() != 0), |v| {
-                    v.child(option(
-                        "Clip content",
-                        move || ed.get(i).clip,
-                        move || ed.edit(i, |l| l.clip = !l.clip),
-                    ))
-                }),
+                )),
         )
 }
 fn number_size(ed: Editor, i: usize, width: bool) -> View {

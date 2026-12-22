@@ -17,7 +17,7 @@ pub(super) fn dropdown(
         .w(move || {
             px(if menu == "Font family" && ed.motion.mode.get() == 0 {
                 ed.column() * 2. + 8.
-            } else if matches!(menu, "Font family" | "Canvas stacking") {
+            } else if menu == "Font family" {
                 ed.right_width() - 32.
             } else if menu == "Stroke position" {
                 ed.column() - 12.
@@ -286,12 +286,20 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                             )
                         },
                     ))
+                    .child(
+                        view()
+                            .gap(px(5.))
+                            .my(px(4.))
+                            .child(caption("Canvas stacking"))
+                            .child(stacking(ed, i)),
+                    )
                     .child(divider())
                     .child(when(
                         move || matches!(ed.get(i).flow, 1 | 2),
                         move || {
-                            option(
+                            layout_option(
                                 "Space between",
+                                glyph!("distribute-x"),
                                 move || ed.get(i).auto_gap(),
                                 move || ed.edit(i, |l| l.set_auto_gap(!l.auto_gap())),
                             )
@@ -300,8 +308,9 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                     .child(when(
                         move || matches!(ed.get(i).flow, 1 | 2),
                         move || {
-                            option(
+                            layout_option(
                                 "Include strokes",
+                                glyph!("stroke-center"),
                                 move || ed.get(i).style.include_strokes,
                                 move || {
                                     ed.edit(i, |l| {
@@ -314,8 +323,9 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                     .child(when(
                         move || ed.get(i).flow == 2,
                         move || {
-                            option(
+                            layout_option(
                                 "Align text baseline",
+                                glyph!("baseline"),
                                 move || ed.get(i).style.text_baseline,
                                 move || {
                                     ed.edit(i, |l| l.style.text_baseline = !l.style.text_baseline)
@@ -323,14 +333,62 @@ pub(super) fn flow_settings(ed: Editor, i: usize) -> View {
                             )
                         },
                     ))
-                    .child(caption("Canvas stacking"))
-                    .child(dropdown(ed, i, "Canvas stacking", |l| {
-                        if l.style.first_on_top.unwrap_or(false) {
-                            "First on top"
-                        } else {
-                            "Last on top"
-                        }
-                    }))
             },
         ))
+}
+
+pub(super) fn layout_option(
+    name: &'static str,
+    glyph: &'static str,
+    active: impl Fn() -> bool + Copy + 'static,
+    run: impl Fn() + 'static,
+) -> View {
+    feedback(row())
+        .test_id(name)
+        .tooltip(tip(name))
+        .h(px(theme::CONTROL))
+        .gap(px(8.))
+        .rounded(px(theme::RADIUS))
+        .hover(|v| v.bg(rgb(tone(theme::HOVER))))
+        .active(|v| v.bg(rgb(tone(theme::FIELD_HOVER))))
+        .on_press(run)
+        .child(icon(glyph, 16., MUTED))
+        .child(label(name).number_of_lines(1).flex_1())
+        .child(center().w(px(16.)).child(check_indicator(active)))
+}
+
+fn stacking(ed: Editor, i: usize) -> View {
+    let first = computed(move || ed.get(i).style.first_on_top.unwrap_or(false));
+    segmented().test_id("Canvas stacking").children(
+        ["First on top", "Last on top"]
+            .into_iter()
+            .enumerate()
+            .map(move |(n, name)| {
+                let active = move || first.get() == (n == 0);
+                segment(active)
+                    .test_id(&format!("Canvas stacking-{n}"))
+                    .tooltip(tip(name))
+                    .gap(px(4.))
+                    .px(px(4.))
+                    .on_press(move || {
+                        if !active() {
+                            ed.edit(i, |l| l.style.first_on_top = Some(n == 0));
+                        }
+                    })
+                    .child(dynamic(move || {
+                        icon(
+                            glyph!("stack-order"),
+                            16.,
+                            if active() { INK } else { MUTED },
+                        )
+                        .rotate(deg(if n == 0 { 0. } else { 180. }))
+                    }))
+                    .child(
+                        label(name)
+                            .number_of_lines(1)
+                            .flex_shrink(1.)
+                            .text_color(move || rgb(tone(if active() { INK } else { MUTED }))),
+                    )
+            }),
+    )
 }

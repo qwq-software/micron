@@ -510,8 +510,8 @@ pub fn overlay(ed: Editor) -> AnyElement {
             "Prototype view" => options::play_menu(ed),
             "Quick preview" => options::preview(ed),
             "Start point" | "End point" | "Font family" | "End points" | "Stroke sides"
-            | "Fill type" | "Stroke type" | "Width profile" | "Effect type" | "Canvas stacking"
-            | "Guide type" | "Stroke position" => paint::choices(ed, menu),
+            | "Fill type" | "Stroke type" | "Width profile" | "Effect type" | "Guide type"
+            | "Stroke position" => paint::choices(ed, menu),
             "Replace project font" => properties::font_panel::replacement(ed),
             "Playground" => library::playground::panel(ed),
             "Libraries" => library::manage(ed),

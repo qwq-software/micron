@@ -235,10 +235,6 @@ pub fn choices(ed: Editor, menu: &'static str) -> View {
         ),
         "Width profile" => return profile_menu(ed, &l),
 
-        "Canvas stacking" => (
-            &["First on top", "Last on top"],
-            usize::from(!l.style.first_on_top.unwrap_or(false)),
-        ),
         "Stroke position" => (&POS, l.style.stroke_position),
         _ => (&GUIDES, l.style.guide),
     };
@@ -313,12 +309,6 @@ pub fn choices(ed: Editor, menu: &'static str) -> View {
                                 return;
                             }
                             ed.popup.set("");
-                            if menu == "Canvas stacking" {
-                                if n != current {
-                                    ed.edit(i, |l| l.style.first_on_top = Some(n == 0));
-                                }
-                                return;
-                            }
                             ed.mutate(|l| match menu {
                                 "Effect type" => {
                                     if let Some(k) = index {

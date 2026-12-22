@@ -270,7 +270,6 @@ fn property_shortcuts_and_auto_gap_round_trip() -> Result<(), String> {
         "id:Canvas stacking-0",
         "id:Canvas stacking-1",
     ] {
-        app.press("id:Canvas stacking")?;
         app.press(button)?;
         assert_eq!([left(&app, 4), left(&app, 5)], positions);
     }
@@ -1235,7 +1234,13 @@ fn responsive_presets_and_flow_drag() -> Result<(), String> {
         assert!(input.size.width.0 >= 40., "{axis} {input:?}");
         assert!(input.origin.x.0 + input.size.width.0 <= mode.origin.x.0 + 1.);
     }
-    for id in ["id:Individual padding", "id:Canvas stacking"] {
+    for id in [
+        "id:Individual padding",
+        "id:Canvas stacking",
+        "id:Space between",
+        "id:Include strokes",
+        "id:Clip content",
+    ] {
         let b = bounds(id);
         assert!((b.origin.x.0 - heading.origin.x.0).abs() <= 1.);
         assert!(

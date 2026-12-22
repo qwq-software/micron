@@ -116,7 +116,7 @@ pub(super) fn selection_actions(ed: Editor, color: u32, frame: bool) -> View {
 }
 
 // Selection labels live in screen axes. Only the grips and guides use the layer transform.
-fn screen_bounds(w: f32, h: f32, angle: i32) -> [f32; 4] {
+pub(crate) fn screen_bounds(w: f32, h: f32, angle: i32) -> [f32; 4] {
     let (width, height) = match angle.rem_euclid(180) {
         0 => (w, h),
         90 => (h, w),

@@ -71,6 +71,24 @@ fn block() -> View {
         .border_b_1()
         .border_color(rgb(tone(LINE)))
 }
+fn check_indicator(active: impl Fn() -> bool + Copy + 'static) -> View {
+    outline()
+        .w(px(14.))
+        .h(px(14.))
+        .rounded(px(4.))
+        .justify_center()
+        .border_color(move || rgb(if active() { theme::PRIMARY } else { tone(LINE) }))
+        .bg(move || {
+            rgb(if active() {
+                theme::PRIMARY
+            } else {
+                tone(theme::FIELD)
+            })
+        })
+        .child(when(active, || icon(glyph!("check"), 12., PAPER)))
+        .flex_shrink_0()
+}
+
 fn option(
     name: &'static str,
     active: impl Fn() -> bool + Copy + 'static,
@@ -86,22 +104,7 @@ fn option(
         .rounded(px(theme::RADIUS))
         .hover(|v| v.bg(rgb(tone(theme::HOVER))))
         .on_press(run)
-        .child(
-            outline()
-                .w(px(14.))
-                .h(px(14.))
-                .rounded(px(4.))
-                .justify_center()
-                .border_color(move || rgb(if active() { theme::PRIMARY } else { tone(LINE) }))
-                .bg(move || {
-                    rgb(if active() {
-                        theme::PRIMARY
-                    } else {
-                        tone(theme::FIELD)
-                    })
-                })
-                .child(when(active, || icon(glyph!("check"), 12., PAPER))),
-        )
+        .child(check_indicator(active))
         .child(label(name).number_of_lines(1).flex_1())
 }
 

@@ -590,6 +590,34 @@ fn continuous_shape_resize() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires isolated seeded UI environment"]
+fn component_caption_tracks_rotated_selection() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    app.press_key("r")?;
+    app.drag("id:canvas", point(px(324.), px(178.)), Default::default())?;
+    app.press("id:Make component")?;
+    for turn in 1..=4 {
+        app.press("id:Rotate 90")?;
+        let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+        let object = bounds("id:object-4");
+        let label = bounds("id:canvas-label-4");
+        let delta = if turn % 2 == 0 { 0. } else { 73. };
+        assert!(
+            (label.origin.x.0 - object.origin.x.0 - delta).abs() < 1.,
+            "{turn}: {label:?} {object:?}"
+        );
+        assert!((label.origin.y.0 - object.origin.y.0 + delta + 18.).abs() < 1.);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
 fn rotated_resize_uses_canvas_delta() -> Result<(), String> {
     use nsh_testing::{TouchAction, TouchPointer};
     let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());

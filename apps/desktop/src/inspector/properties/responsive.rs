@@ -131,6 +131,8 @@ pub(super) fn panel(ed: Editor, i: usize) -> View {
     let open = signal(false);
     view()
         .pr(px(8.))
+        .gap(px(6.))
+        .child(divider())
         .child(
             inspector_heading("Responsive layout", open)
                 .h(px(theme::CONTROL))

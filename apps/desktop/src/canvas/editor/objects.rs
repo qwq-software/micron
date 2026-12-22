@@ -1095,6 +1095,12 @@ fn object(
                         || clearance.get() * ed.zoom_factor() >= 18.
                         || input.get().hover
                 });
+                // Captions share the selection overlay's axis-aligned bounds, even
+                // when the retained paint scale differs from the live camera zoom.
+                let bounds = computed(move || {
+                    let pose = sampled.get();
+                    gestures::screen_bounds(pose.rect[2] as f32, pose.rect[3] as f32, pose.angle)
+                });
                 let caption = move || {
                     row()
                         .when(section, |v| {
@@ -1120,7 +1126,7 @@ fn object(
                                 } else {
                                     ed.zoom_factor()
                                 };
-                                let width = ed.display_axis(i, 2) as f32 * z;
+                                let width = bounds.get()[2] * z;
                                 px(if selected() {
                                     (width - 40.).max(30.)
                                 } else {
@@ -1181,14 +1187,12 @@ fn object(
                                 }),
                         )
                 };
-                // Anchor at the frame origin. Both the camera and each retained
-                // paint run transform the artwork, but captions use screen pixels.
                 view()
                     .absolute()
                     .w(px(0.))
                     .h(px(0.))
-                    .left(px(0.))
-                    .top(px(0.))
+                    .left(move || px(bounds.get()[0] * ed.paint_zoom.get()))
+                    .top(move || px(bounds.get()[1] * ed.paint_zoom.get()))
                     .pointer_events(move || {
                         if readable.get() {
                             PointerEvents::BoxNone
