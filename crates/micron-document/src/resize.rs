@@ -51,6 +51,10 @@ impl Layer {
         let [min, max] = self.style.axis_limits(a);
         n.clamp(min, max)
     }
+    pub fn bounded_exact(&self, axis: usize, value: f64) -> f64 {
+        let [min, max] = self.style.axis_limits(axis);
+        crate::thousandths(value).clamp(f64::from(min), f64::from(max))
+    }
     pub fn resize_axis(&mut self, a: usize, n: i32) {
         let n = self.bounded(a, n);
         if self.dim(a) != n {
@@ -61,8 +65,7 @@ impl Layer {
 }
 
 pub fn resize_exact(l: &mut Layer, axis: usize, value: f64) {
-    let [min, max] = l.style.axis_limits(axis);
-    let raw = crate::thousandths(value).clamp(f64::from(min), f64::from(max));
+    let raw = l.bounded_exact(axis, value);
     l.resize_axis(axis, raw.round() as i32);
     l.set_fraction(axis + 2, raw);
 }

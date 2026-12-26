@@ -32,13 +32,12 @@ pub(super) fn dropdown(
         .tooltip(tip(menu))
         .on_press(move |e: &PressEvent| paint::open(ed, e, menu))
         .child(
-            text(move || {
-                let l = ed.get(i);
-                if menu == "Font family" {
-                    l.font_name().to_owned()
-                } else {
-                    tr(get(&l)).to_owned()
+            text(move || match menu {
+                "Font family" => ed.get(i).font_name().to_owned(),
+                "Stroke position" => {
+                    tr(paint::common_position(ed).map_or("Mixed", |n| paint::POS[n])).to_owned()
                 }
+                _ => tr(get(&ed.get(i))).to_owned(),
             })
             .flex_1()
             .number_of_lines(1)

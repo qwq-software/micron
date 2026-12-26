@@ -1,4 +1,58 @@
 use super::*;
+
+pub(super) fn apply_opacity(ed: Editor, value: i32) {
+    let value = value.clamp(0, 100);
+    let apply = |l: &mut Layer| l.opacity = value;
+    if ed.motion.recording() {
+        ed.record_pose(ed.ids(), true, apply);
+    } else {
+        ed.edit_matching(|l| l.opacity != value, apply);
+    }
+}
+
+fn set_radius(l: &mut Layer, n: i32) {
+    if let Some([count, ratio]) = l.style.radial {
+        micron_vector::shapes::radial(l, count, ratio, n);
+    } else {
+        l.radius = n.clamp(0, 100000);
+        l.style.corners = None;
+    }
+}
+
+pub(super) fn apply_radius(ed: Editor, corner: Option<usize>, n: i32, apply: impl Fn(&mut Layer)) {
+    if ed.motion.recording() {
+        ed.record_pose(ed.ids(), true, apply);
+        return;
+    }
+    ed.edit_matching(
+        |l| {
+            let radii = l.style.corners.unwrap_or([l.radius; 4]);
+            if let Some(k) = corner {
+                return radii[k] != n.max(0);
+            }
+            if l.style.radial.is_some() {
+                // Stars and polygons cap the radius at their shortest edge.
+                if n <= l.radius {
+                    return n.max(0) != l.radius;
+                }
+                let mut candidate = l.clone();
+                set_radius(&mut candidate, n);
+                return candidate.radius != l.radius;
+            }
+            radii != [n.clamp(0, 100000); 4]
+        },
+        apply,
+    );
+}
+
+pub(super) fn apply_smoothing(ed: Editor, value: i32) {
+    let value = value.clamp(0, 100);
+    ed.edit_matching(
+        |l| l.style.corner_smoothing != value,
+        |l| l.style.corner_smoothing = value,
+    );
+}
+
 pub(super) fn range_field(
     ed: Editor,
     i: usize,
@@ -12,12 +66,12 @@ pub(super) fn range_field(
         _ => (0, 100, ""),
     };
     let value = move || {
-        let pose = ed.motion.preview_pose(i, &ed.get(i));
+        let layer = ed.get(i);
         match id {
-            "Opacity" => pose.opacity,
-            "Stroke weight" => pose.weight,
-            "Corner smoothing" => ed.get(i).style.corner_smoothing,
-            _ => pose.radius,
+            "Opacity" => ed.motion.preview_pose(i, &layer).opacity,
+            "Stroke weight" => ed.motion.preview_pose(i, &layer).weight,
+            "Corner smoothing" => layer.style.corner_smoothing,
+            _ => fields::corner_value(ed, i, &layer, None).unwrap_or(layer.radius),
         }
     };
     let filled = move || ((value() - min) as f32 / (max - min) as f32).clamp(0., 1.);
@@ -58,17 +112,20 @@ pub(super) fn range_field(
                 && let Some(n) = drag.get()
             {
                 drag.set(None);
-                let bulk = id != "Stroke weight";
-                if n == value() && (!bulk || ed.others.with(Vec::is_empty)) {
+                if id == "Opacity" {
+                    apply_opacity(ed, n);
                     return;
                 }
-                if ed.motion.recording() && id != "Corner smoothing" {
-                    ed.record_pose(if bulk { ed.ids() } else { vec![i] }, true, |l| write(l, n))
-                } else if bulk && !ed.others.with(Vec::is_empty) {
-                    ed.mutate(|l| write(l, n))
-                } else {
-                    ed.edit(i, |l| write(l, n))
+                if smooth {
+                    apply_smoothing(ed, n);
+                    return;
                 }
+                if id == "Corner radius" {
+                    apply_radius(ed, None, n, |l| write(l, n));
+                    return;
+                }
+                debug_assert_eq!(id, "Stroke weight");
+                draw_stroke::apply_weight(ed, f64::from(n), |l| write(l, n));
             }
         })
         .child(
@@ -128,7 +185,7 @@ pub(super) fn range_field(
                     .w(px(30.))
                     .h(px(14.))
                     .child(label("iOS").text_size(px(9.)).text_color(rgb(tone(MUTED))))
-                    .on_press(move || ed.mutate(|l| write(l, 60))),
+                    .on_press(move || apply_smoothing(ed, 60)),
             );
     }
     row()
@@ -221,14 +278,7 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
                                     "Corner radius",
                                     glyph!("border-corners"),
                                     |l| l.radius,
-                                    |l, n| {
-                                        if let Some([count, ratio]) = l.style.radial {
-                                            micron_vector::shapes::radial(l, count, ratio, n);
-                                            return;
-                                        }
-                                        l.radius = n.clamp(0, 100000);
-                                        l.style.corners = None
-                                    },
+                                    set_radius,
                                 )),
                         )
                         .when(corners, |v| {
@@ -260,7 +310,7 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
             .child(title("Appearance").child(action(
                 "Reset opacity",
                 glyph!("droplet"),
-                move || ed.edit(i, |l| l.opacity = 100),
+                move || apply_opacity(ed, 100),
             )))
             .child(
                 view()
@@ -308,10 +358,12 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
                                 .on_press(move |e: &PressEvent| paint::open(ed, e, "Blend mode"))
                                 .child(icon(glyph!("droplet"), 14., MUTED))
                                 .child(
-                                    text(move || tr(BLEND_NAMES[blend_index(&ed.get(i))]))
-                                        .text_size(px(11.))
-                                        .text_color(rgb(tone(INK)))
-                                        .flex_1(),
+                                    text(move || {
+                                        tr(common_blend(ed).map_or("Mixed", |n| BLEND_NAMES[n]))
+                                    })
+                                    .text_size(px(11.))
+                                    .text_color(rgb(tone(INK)))
+                                    .flex_1(),
                                 )
                                 .child(down()),
                         )
@@ -327,14 +379,7 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
                                         i,
                                         "Corner radius",
                                         |l| l.radius,
-                                        |l, n| {
-                                            if let Some([count, ratio]) = l.style.radial {
-                                                micron_vector::shapes::radial(l, count, ratio, n);
-                                                return;
-                                            }
-                                            l.radius = n.clamp(0, 100000);
-                                            l.style.corners = None
-                                        },
+                                        set_radius,
                                     ))
                                     .child(
                                         button()
@@ -365,6 +410,78 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
     };
     body.when(radial || ellipse, |v| {
         let param = move |k: usize, id: &'static str, unit: &'static str| {
+            let draft = signal(None::<String>);
+            let invalid = signal(false);
+            let read = move |l: &Layer| {
+                if ellipse {
+                    (l.kind == 7).then(|| l.style.arc.unwrap_or([0, 100, 0])[k])
+                } else {
+                    l.style
+                        .radial
+                        .filter(|_| k == 0 || l.kind == 12)
+                        .map(|r| r[k])
+                }
+            };
+            let scale = if !ellipse && k == 1 { 10. } else { 1. };
+            let display = move || {
+                ed.layers.with(|ls| {
+                    let Some(n) = ls.get(i).and_then(read) else {
+                        return String::new();
+                    };
+                    if ed.others.with(|ids| {
+                        ids.iter()
+                            .filter_map(|&j| ls.get(j).and_then(read))
+                            .any(|v| v != n)
+                    }) {
+                        tr("Mixed").to_owned()
+                    } else {
+                        (f64::from(n) / scale).to_string()
+                    }
+                })
+            };
+            let commit = move |raw: &str| {
+                draft.set(None);
+                if raw.is_empty() || raw == tr("Mixed") {
+                    return;
+                }
+                let Some(value) = numeric::decimal(raw, unit) else {
+                    invalid.set(true);
+                    return;
+                };
+                invalid.set(false);
+                let n = (value * scale).round() as i32;
+                let apply = move |l: &mut Layer| {
+                    if read(l).is_none_or(|old| old == n) {
+                        return;
+                    }
+                    if ellipse {
+                        let mut a = l.style.arc.unwrap_or([0, 100, 0]);
+                        a[k] = n;
+                        micron_vector::shapes::arc(l, a[0], a[1], a[2]);
+                    } else if let Some(mut r) = l.style.radial {
+                        r[k] = n;
+                        micron_vector::shapes::radial(l, r[0], r[1], l.radius);
+                    }
+                };
+                if ed.others.with(Vec::is_empty) {
+                    ed.edit(i, apply);
+                } else {
+                    let ids = ed.layers.with(|ls| {
+                        ed.ids()
+                            .into_iter()
+                            .filter(|&j| {
+                                ls.get(j).is_some_and(|l| {
+                                    !l.locked && read(l).is_some_and(|old| old != n)
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    if !ids.is_empty() {
+                        ed.checkpoint();
+                        ed.modify_layers(ids, apply);
+                    }
+                }
+            };
             view().gap(px(6.)).child(caption(id)).child(
                 field()
                     .w(move || px(ed.column()))
@@ -375,45 +492,23 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
                             .h(px(22.))
                             .text_size(px(11.))
                             .text_color(rgb(tone(INK)))
+                            .select_text_on_focus(true)
                             .value(move || {
-                                let l = ed.get(i);
-                                if ellipse {
-                                    return l.style.arc.unwrap_or([0, 100, 0])[k].to_string();
-                                }
-                                let [count, ratio] = l.style.radial.unwrap_or([3, 382]);
-                                if k == 0 {
-                                    count.to_string()
+                                if invalid.get() {
+                                    tr("Invalid").to_owned()
                                 } else {
-                                    (ratio as f32 / 10.).to_string()
+                                    draft.get().unwrap_or_else(display)
                                 }
                             })
-                            .on_submit(move |raw: &str| {
-                                let Ok(value) =
-                                    raw.trim().trim_end_matches(['%', '°']).parse::<f32>()
-                                else {
-                                    return;
-                                };
-                                if !value.is_finite() {
-                                    return;
+                            .on_change(move |raw: &str| {
+                                invalid.set(false);
+                                draft.set(Some(raw.to_owned()));
+                            })
+                            .on_submit(commit)
+                            .on_blur(move || {
+                                if let Some(raw) = draft.get() {
+                                    commit(&raw);
                                 }
-                                ed.edit(i, |l| {
-                                    if l.kind == 7 {
-                                        let mut a = l.style.arc.unwrap_or([0, 100, 0]);
-                                        a[k] = value.round() as i32;
-                                        micron_vector::shapes::arc(l, a[0], a[1], a[2]);
-                                    } else if let Some([n, r]) = l.style.radial {
-                                        micron_vector::shapes::radial(
-                                            l,
-                                            if k == 0 { value.round() as i32 } else { n },
-                                            if k == 1 {
-                                                (value * 10.).round() as i32
-                                            } else {
-                                                r
-                                            },
-                                            l.radius,
-                                        )
-                                    }
-                                })
                             }),
                     )
                     .child(label(unit).text_color(rgb(tone(MUTED)))),
@@ -451,7 +546,7 @@ pub(super) fn appearance(ed: Editor, i: usize) -> View {
                             number(
                                 ed,
                                 i,
-                                ["Top left", "Top right", "Bottom left", "Bottom right"][k],
+                                fields::CORNER_FIELDS[k],
                                 [
                                     glyph!("corner-tl"),
                                     glyph!("corner-tr"),
@@ -512,10 +607,7 @@ pub(super) fn color(
         }
     };
     let apply = move |s: &str| {
-        let s = s.trim().trim_start_matches('#');
-        if s.len() == 6
-            && let Ok(value) = u32::from_str_radix(s, 16)
-        {
+        if let Some(value) = numeric::hex_color(s, false) {
             if ed.motion.recording() && !accent {
                 ed.record_pose(ed.ids(), true, |l| {
                     if id == "Stroke color" {
@@ -526,24 +618,35 @@ pub(super) fn color(
                 });
                 return;
             }
-            ed.mutate(|l| {
-                if id == "Stroke color" {
-                    l.style.stroke_color = value
-                } else if accent {
-                    l.accent = value
-                } else {
-                    if l.fill != value {
-                        l.bindings.remove("Fill");
+            ed.edit_matching(
+                |l| {
+                    if id == "Stroke color" {
+                        l.style.stroke_color != value
+                    } else if accent {
+                        l.accent != value
+                    } else {
+                        l.fill != value || !l.filled || l.style.bitmap.is_some()
                     }
-                    if l.style.bitmap.take().is_some() {
-                        l.style.image_mode = 0;
-                        l.style.gradient = 0;
-                        l.style.clear_stops();
+                },
+                |l| {
+                    if id == "Stroke color" {
+                        l.style.stroke_color = value
+                    } else if accent {
+                        l.accent = value
+                    } else {
+                        if l.fill != value {
+                            l.bindings.remove("Fill");
+                        }
+                        if l.style.bitmap.take().is_some() {
+                            l.style.image_mode = 0;
+                            l.style.gradient = 0;
+                            l.style.clear_stops();
+                        }
+                        l.fill = value;
+                        l.filled = true
                     }
-                    l.fill = value;
-                    l.filled = true
-                }
-            })
+                },
+            )
         }
     };
     let stroke = id == "Stroke color";
@@ -637,23 +740,10 @@ pub(super) fn color(
                     )
                     .child(
                         text(move || {
-                            let l = ed.get(i);
                             let name = if stroke {
                                 "Solid"
-                            } else if l.style.bitmap.is_some() {
-                                if l.style.bitmap.as_ref().is_some_and(|b| b.video.is_some()) {
-                                    "Video"
-                                } else if l.style.image_mode == 4 {
-                                    "Pattern"
-                                } else {
-                                    "Image"
-                                }
                             } else {
-                                match l.style.gradient {
-                                    1 => "Linear",
-                                    2 => "Radial",
-                                    _ => "Solid",
-                                }
+                                paint::common_fill_name(ed).unwrap_or("Mixed")
                             };
                             format!("{}% · {}", alpha(), tr(name))
                         })
@@ -752,7 +842,7 @@ pub(super) fn color(
                 .select_text_on_focus(true)
                 .value(move || alpha().to_string())
                 .on_submit(move |s: &str| {
-                    if let Ok(value) = s.trim().trim_end_matches('%').trim().parse::<i32>() {
+                    if let Some(value) = numeric::percent(s) {
                         let set = |l: &mut Layer| {
                             let alpha = if id == "Stroke color" {
                                 &mut l.style.stroke_alpha
@@ -764,7 +854,17 @@ pub(super) fn color(
                         if ed.motion.recording() && !accent {
                             ed.record_pose(ed.ids(), true, set)
                         } else {
-                            ed.mutate(set)
+                            ed.edit_matching(
+                                |l| {
+                                    let current = if stroke {
+                                        l.style.stroke_alpha
+                                    } else {
+                                        l.style.alpha
+                                    };
+                                    current != value.clamp(0, 100)
+                                },
+                                set,
+                            )
                         }
                     }
                 }),
@@ -813,13 +913,15 @@ fn blend_index(l: &Layer) -> usize {
         .position(|&name| Some(name) == l.style.blend.as_deref())
         .map_or(0, |n| n + 1)
 }
+fn common_blend(ed: Editor) -> Option<usize> {
+    paint::common_paint_value(ed, |l| Some(blend_index(l)))
+}
+
 pub(crate) fn blend_menu(ed: Editor) -> View {
-    let ids = ed.ids();
-    let selected = ids
-        .first()
-        .map(|&i| blend_index(&ed.get(i)))
-        .filter(|&n| ids.iter().all(|&i| blend_index(&ed.get(i)) == n));
-    menu::choices(ed, &BLEND_NAMES, selected, move |n| {
-        ed.mutate(|l| l.style.blend = n.checked_sub(1).map(|i| document::BLENDS[i].to_owned()))
+    menu::choices(ed, &BLEND_NAMES, common_blend(ed), move |n| {
+        ed.edit_matching(
+            |l| blend_index(l) != n,
+            |l| l.style.blend = n.checked_sub(1).map(|i| document::BLENDS[i].to_owned()),
+        )
     })
 }

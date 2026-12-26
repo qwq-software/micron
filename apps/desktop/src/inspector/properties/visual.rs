@@ -304,9 +304,7 @@ fn hex_entry(color: u32, write: impl Fn(u32) + 'static) -> View {
                 .default_value(format!("{color:06X}"))
                 .select_text_on_focus(true)
                 .on_submit(move |s: &str| {
-                    if let Ok(n) = u32::from_str_radix(s.trim().trim_start_matches('#'), 16)
-                        && n <= 0xffffff
-                    {
+                    if let Some(n) = numeric::hex_color(s, true) {
                         write(n)
                     }
                 }),

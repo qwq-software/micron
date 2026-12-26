@@ -1192,7 +1192,9 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
         let i = if let Some(j) = target.get() {
             j
         } else {
-            let hit = ed.pointer_layer(Some(i), sx, sy).unwrap_or(i);
+            let Some(hit) = ed.pointer_layer(Some(i), sx, sy) else {
+                return;
+            };
             let j = ed.canvas_target(hit, e.modifiers.cmd || e.modifiers.ctrl, false);
             if !ed.contains(j) {
                 ed.pick(j, e.modifiers.shift);
@@ -1276,7 +1278,10 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
                 if e.modifiers.alt {
                     ed.duplicate(Some([dx, dy]));
                 } else if d.x != 0 || d.y != 0 {
-                    ed.translate_precise(dx, dy, true);
+                    if let Err(reason) = ed.translate_precise(dx, dy, true) {
+                        ed.notify(reason);
+                        return;
+                    }
                     if d.absolute {
                         ed.layers.update(|ls| {
                             ls[i].style.absolute = true;

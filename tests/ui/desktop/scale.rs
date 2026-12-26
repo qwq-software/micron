@@ -60,17 +60,28 @@ fn continuous_catalog_drag() -> Result<(), String> {
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
     app.first_render()?;
+    // Start the drag on the visible card at a known world-to-screen scale.
+    app.press_key("shift+2")?;
+    app.press_key("shift+0")?;
     let target = "id:object-6";
     let presented = presentation(&mut app, 6);
     let x = |app: &Headless| presented(app, target).origin.x.0;
     let start = x(&app);
     let canvas = app.screen().id("id:canvas")?;
+    // Headless dispatch uses untransformed layout coordinates. The card is
+    // centred by Fit selection, so press 8pt inside its displayed top left.
+    let viewport = app.screen().layout("id:canvas")?.unwrap().bounds;
+    let card = app.screen().layout(target)?.unwrap().bounds;
+    let sx = viewport.origin.x.0 + viewport.size.width.0 / 2. - card.size.width.0 / 2. + 8.
+        - card.origin.x.0;
+    let sy = viewport.origin.y.0 + viewport.size.height.0 / 2. - card.size.height.0 / 2. + 8.
+        - card.origin.y.0;
     let tick = |app: &mut Headless, action| app.touch(&[TouchPointer::new(1, vec![action])]);
     tick(
         &mut app,
         TouchAction::Down {
             target: target.into(),
-            position: Some(point(px(8.), px(8.))),
+            position: Some(point(px(sx), px(sy))),
         },
     )?;
     let t = std::time::Instant::now();
@@ -82,7 +93,7 @@ fn continuous_catalog_drag() -> Result<(), String> {
         tick(
             &mut app,
             TouchAction::Move {
-                position: point(px(8. + i as f32 * 4.), px(8. + i as f32)),
+                position: point(px(sx + i as f32 * 4.), px(sy + i as f32)),
             },
         )?;
         times.push(t.elapsed());
@@ -590,6 +601,44 @@ fn continuous_shape_resize() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires isolated seeded UI environment"]
+fn rotated_multi_selection_resize_and_undo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    for key in ["r", "o"] {
+        app.press_key(key)?;
+        app.drag("id:canvas", point(px(160.), px(80.)), Default::default())?;
+    }
+    app.press_key("mod+a")?;
+    app.press("id:Rotate 90")?;
+    let selection = app.screen().layout("id:Selection bounds")?.unwrap().bounds;
+    assert_eq!(selection.size.width, px(80.));
+    assert_eq!(selection.size.height, px(160.));
+    app.drag(
+        "id:resize-selection-1-0",
+        point(px(40.), px(0.)),
+        Default::default(),
+    )?;
+    let resized = app.screen().layout("id:object-4")?.unwrap().bounds;
+    assert_eq!(resized.size.width, px(160.));
+    assert_eq!(resized.size.height, px(120.));
+    let after = app.screen().layout("id:Selection bounds")?.unwrap().bounds;
+    assert_eq!(after.origin, selection.origin);
+    assert_eq!(after.size.width, px(120.));
+    app.press_key("mod+z")?;
+    assert_eq!(
+        app.screen().layout("id:Selection bounds")?.unwrap().bounds,
+        selection
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
 fn component_caption_tracks_rotated_selection() -> Result<(), String> {
     let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
     config.environment.os = Os::Windows;
@@ -691,6 +740,10 @@ fn sidebar_toggle_preserves_canvas() -> Result<(), String> {
         config.environment.idiom = Idiom::Desktop;
         let mut app = Headless::start(config).unwrap();
         app.first_render()?;
+        // Bring the distant selection into the viewport before measuring retention.
+        if id == 87 {
+            app.press_key("shift+2")?;
+        }
         let object = format!("id:object-{id}");
         let layer = app.screen().id(&object)?;
         let canvas = app.screen().id("id:canvas")?;

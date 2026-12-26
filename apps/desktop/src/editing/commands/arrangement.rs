@@ -122,82 +122,81 @@ impl Editor {
         {
             return;
         }
+        struct Item {
+            id: usize,
+            start: f64,
+            size: f64,
+            movable: bool,
+        }
         let mut items = self.layers.with(|ls| {
             roots
                 .into_iter()
-                .map(|i| {
-                    let rect = layout::world_edges(&ls[i]);
-                    (i, rect[axis], rect[axis + 2] - rect[axis])
+                .map(|id| {
+                    let rect = layout::world_edges(&ls[id]);
+                    Item {
+                        id,
+                        start: rect[axis],
+                        size: rect[axis + 2] - rect[axis],
+                        movable: self.can_arrange(ls, id),
+                    }
                 })
                 .collect::<Vec<_>>()
         });
-        items.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-        let mut shifts = HashMap::new();
-        if let Arrangement::Edges(side) = arrangement {
-            let anchor = |item: &(usize, f64, f64)| item.1 + item.2 * side as f64 / 2.;
-            items.sort_by(|a, b| anchor(a).total_cmp(&anchor(b)));
-            let start = anchor(&items[0]);
-            let last = items.len() - 1;
-            let step = (anchor(&items[last]) - start) / last as f64;
-            for (k, item) in items.iter().enumerate().take(last).skip(1) {
-                shifts.insert(
-                    item.0,
-                    numeric::thousandths(start + k as f64 * step - anchor(item)),
-                );
-            }
-        } else {
-            // With overlapping or rotated layers the furthest right/bottom
-            // edge need not belong to the last origin in sorted order.
-            if matches!(arrangement, Arrangement::Space) {
-                let end = |i: usize| items[i].1 + items[i].2;
-                let last = items.len() - 1;
-                let outer = (0..=last)
-                    .max_by(|&a, &b| end(a).total_cmp(&end(b)))
+        items.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.id.cmp(&b.id)));
+        let anchor = |item: &Item| match arrangement {
+            Arrangement::Edges(side) => item.start + item.size * side as f64 / 2.,
+            _ => item.start,
+        };
+        match arrangement {
+            Arrangement::Edges(_) => items.sort_by(|a, b| anchor(a).total_cmp(&anchor(b))),
+            Arrangement::Space => {
+                // Overlapping layers can put the far edge before the last origin.
+                let end = |item: &Item| item.start + item.size;
+                let outer = (0..items.len())
+                    .max_by(|&a, &b| end(&items[a]).total_cmp(&end(&items[b])))
                     .unwrap();
                 if outer == 0 {
                     return;
                 }
                 items[outer..].rotate_left(1);
             }
-            let mut cursor = items[0].1;
-            let (_, last, w) = items[items.len() - 1];
-            let gap = if matches!(arrangement, Arrangement::Pack) {
-                0.
-            } else {
-                (last + w - cursor - items.iter().map(|v| v.2).sum::<f64>())
-                    / (items.len() - 1) as f64
-            };
-            let last = items.len() - 1;
-            for (k, (id, p, w)) in items.into_iter().enumerate() {
-                if k == last && matches!(arrangement, Arrangement::Space) {
-                    break;
-                }
-                // Round each ideal destination independently; never accumulate
-                // rounding errors or move either endpoint.
-                if k != 0 {
-                    let x = if matches!(arrangement, Arrangement::Space)
-                        && self.options.pixel_snap.get()
-                    {
-                        cursor.round()
-                    } else {
-                        cursor
-                    };
-                    shifts.insert(id, numeric::thousandths(x - p));
-                }
-                cursor += gap + w;
-            }
+            Arrangement::Pack => {}
         }
-
-        self.apply_arrangement(
-            shifts
-                .into_iter()
-                .map(|(i, d)| {
-                    let mut shift = [0.; 2];
-                    shift[axis] = d;
-                    (i, shift)
-                })
-                .collect(),
-        );
+        let snap = matches!(arrangement, Arrangement::Space) && self.options.pixel_snap.get();
+        let mut shifts = HashMap::new();
+        // Immovable layers (including auto-layout children) end one interval
+        // and start the next. Apply every interval in a single undo step.
+        let mut first = 0;
+        for last in 1..items.len() {
+            if items[last].movable && last + 1 < items.len() {
+                continue;
+            }
+            let span = &items[first..last];
+            let start = anchor(&items[first]);
+            let distance = anchor(&items[last]) - start;
+            let free = match arrangement {
+                Arrangement::Pack => 0.,
+                Arrangement::Space => distance - span.iter().map(|item| item.size).sum::<f64>(),
+                Arrangement::Edges(_) => distance,
+            };
+            let include_last = matches!(arrangement, Arrangement::Pack) && items[last].movable;
+            let end = last + usize::from(include_last);
+            let mut occupied = 0.;
+            for (k, item) in items[first + 1..end].iter().enumerate() {
+                if !matches!(arrangement, Arrangement::Edges(_)) {
+                    occupied += span[k].size;
+                }
+                // Accumulating a repeating gap can put a half pixel just
+                // below the snap threshold. Interpolate from the fixed end.
+                let cursor = start + occupied + free * (k + 1) as f64 / span.len() as f64;
+                let target = if snap { cursor.round() } else { cursor };
+                let mut shift = [0.; 2];
+                shift[axis] = numeric::thousandths(target - anchor(item));
+                shifts.insert(item.id, shift);
+            }
+            first = last;
+        }
+        self.apply_arrangement(shifts);
     }
 
     fn can_arrange(self, ls: &[Layer], i: usize) -> bool {
@@ -236,11 +235,9 @@ impl Editor {
                 if let Some(delta) = layer.parent.and_then(|p| shifts.get(&p).copied()) {
                     shifts.entry(i).or_insert(delta);
                 }
-                shifts.get(&i).is_none_or(|d| {
-                    (0..2).all(|a| {
-                        numeric::thousandths(layer.exact(a) + d[a]).round().abs() < 10_000_000.
-                    })
-                })
+                shifts
+                    .get(&i)
+                    .is_none_or(|&d| placement::can_translate(layer, d))
             })
         });
         if !valid {
@@ -250,8 +247,8 @@ impl Editor {
             self.checkpoint();
         }
         self.layers.update(|ls| {
-            for (i, [dx, dy]) in shifts {
-                ls[i].translate_precise(dx, dy);
+            for (i, delta) in shifts {
+                placement::translate(&mut ls[i], delta);
             }
         });
         // Top-level translation leaves all internal constraints intact.
@@ -363,6 +360,90 @@ mod tests {
         })
     }
 
+    fn locked_row(ed: Editor) {
+        ed.layers.set(
+            [0, 20, 60, 80, 200]
+                .into_iter()
+                .map(|x| {
+                    let mut l = Layer::new("Tile", 0);
+                    (l.x, l.y, l.w, l.h) = (x, x, 10, 10);
+                    l.locked = x == 60;
+                    l
+                })
+                .collect(),
+        );
+        ed.order.set((0..5).collect());
+        ed.select(vec![4, 2, 0, 3, 1]);
+    }
+
+    #[test]
+    fn locked_middle_splits_spacing_and_undoes_once() {
+        scene(|ed| {
+            locked_row(ed);
+            let before = ed.snapshot();
+            ed.distribute(true);
+            assert_eq!(std::array::from_fn(|i| ed.get(i).x), [0, 30, 60, 130, 200]);
+            let depth = ed.past.with(Vec::len);
+            ed.distribute(true);
+            assert_eq!(ed.past.with(Vec::len), depth);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+        })
+    }
+
+    #[test]
+    fn locked_middle_splits_vertical_center_distribution() {
+        scene(|ed| {
+            locked_row(ed);
+            ed.layers.update(|ls| {
+                ls[2].w = 30;
+                ls[2].angle = 90;
+            });
+            ed.distribute_edges(4);
+            assert_eq!(std::array::from_fn(|i| ed.get(i).y), [0, 30, 60, 130, 200]);
+        })
+    }
+
+    #[test]
+    fn locked_middle_restarts_pack_at_rotated_edge() {
+        scene(|ed| {
+            locked_row(ed);
+            ed.layers.update(|ls| {
+                ls[2].h = 30;
+                ls[2].angle = 90;
+            });
+            ed.pack(0);
+            assert_eq!(std::array::from_fn(|i| ed.get(i).x), [0, 10, 60, 80, 90]);
+        })
+    }
+
+    #[test]
+    fn pixel_snap_preserves_exact_halfway_with_repeating_gaps() {
+        scene(|ed| {
+            ed.layers.set(
+                [0, 4, 8, 12, 16, 20, 25]
+                    .into_iter()
+                    .map(|x| {
+                        let mut l = Layer::new("Tick", 0);
+                        (l.x, l.w) = (x, 1);
+                        l
+                    })
+                    .collect(),
+            );
+            ed.order.set((0..7).collect());
+            ed.select((0..7).collect());
+            ed.options.pixel_snap.set(true);
+            ed.distribute(true);
+            assert_eq!(
+                std::array::from_fn(|i| ed.get(i).x),
+                [0, 4, 8, 13, 17, 21, 25]
+            );
+            ed.options.pixel_snap.set(false);
+            ed.distribute(true);
+            assert_eq!(ed.get(3).exact(0), 12.5);
+        })
+    }
+
     #[test]
     fn pixel_snap_distributes_without_drifting_endpoints() {
         scene(|ed| {
@@ -410,6 +491,133 @@ mod tests {
         })
     }
 
+    fn animated_row(ed: Editor) {
+        ed.layers.update(|ls| {
+            ls[2].y = 10;
+            for (id, track) in [(1, 0), (2, 1), (3, 1)] {
+                let layer = &mut ls[id];
+                let mut key = crate::document::Key::from_layer(layer, 0);
+                key.track = track;
+                layer.style.keys.push(key);
+                key.ms = 1000;
+                key.x += 20;
+                layer.style.keys.push(key);
+            }
+        });
+    }
+
+    fn sampled_x(ed: Editor, id: usize, ms: i32) -> f64 {
+        ed.layers.with(|ls| {
+            let mut frame = ls.to_vec();
+            crate::motion::sample_into(ls, ms, &mut frame);
+            frame[id].exact(0)
+        })
+    }
+
+    #[test]
+    fn animated_reorder_translates_nested_motion_and_undoes_once() {
+        scene(|ed| {
+            animated_row(ed);
+            let before = ed.snapshot();
+            let middle = sampled_x(ed, 3, 500);
+            ed.reorder_smart(&[1], 2, false).unwrap();
+            assert_eq!(sampled_x(ed, 1, 0), 120.);
+            assert_eq!(sampled_x(ed, 3, 500), middle + 100.);
+            assert_eq!(sampled_x(ed, 2, 1000), 40.);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+            ed.history(true);
+            assert_eq!(sampled_x(ed, 3, 500), middle + 100.);
+        })
+    }
+
+    #[test]
+    fn animated_spacing_preserves_fractional_motion_path() {
+        scene(|ed| {
+            animated_row(ed);
+            ed.set_smart_spacing(0, 12.5, false).unwrap();
+            assert_eq!(sampled_x(ed, 2, 0), 92.5);
+            assert_eq!(sampled_x(ed, 2, 1000), 112.5);
+            ed.set_smart_spacing(0, 40., false).unwrap();
+            assert_eq!(sampled_x(ed, 2, 0), 120.);
+        })
+    }
+
+    #[test]
+    fn animated_reorder_rejects_descendant_key_overflow_atomically() {
+        scene(|ed| {
+            animated_row(ed);
+            ed.layers.update(|ls| ls[3].style.keys[1].x = 9_999_900);
+            let before = ed.snapshot();
+            let depth = ed.past.with(Vec::len);
+            assert!(ed.reorder_smart(&[1], 2, false).is_err());
+            assert!(ed.snapshot() == before);
+            assert_eq!(ed.past.with(Vec::len), depth);
+        })
+    }
+
+    #[test]
+    fn animated_alignment_preserves_key_offsets() {
+        scene(|ed| {
+            animated_row(ed);
+            ed.align(2);
+            assert_eq!(sampled_x(ed, 1, 1000), 140.);
+            assert_eq!(sampled_x(ed, 3, 0), 125.);
+        })
+    }
+
+    #[test]
+    fn animated_nudge_moves_nested_keys_and_merges_undo() {
+        scene(|ed| {
+            animated_row(ed);
+            let before = ed.snapshot();
+            ed.nudge(0.4, 0.);
+            ed.nudge(0.4, 0.);
+            assert_eq!(sampled_x(ed, 1, 0), 20.8);
+            assert_eq!(sampled_x(ed, 2, 1000), 140.8);
+            assert_eq!(sampled_x(ed, 3, 0), 25.8);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+            ed.history(true);
+            assert_eq!(sampled_x(ed, 3, 0), 25.8);
+        })
+    }
+
+    #[test]
+    fn animated_nudge_rejects_overflow_without_merging_next_edit() {
+        scene(|ed| {
+            animated_row(ed);
+            ed.layers.update(|ls| ls[3].style.keys[1].x = 9_999_999);
+            let before = ed.snapshot();
+            let depth = ed.past.with(Vec::len);
+            assert_eq!(
+                ed.translate_precise(1., 0., true),
+                Err("Position outside document limits")
+            );
+            assert!(before == ed.snapshot());
+            assert_eq!(ed.past.with(Vec::len), depth);
+            ed.nudge(-1., 0.);
+            assert_eq!(ed.get(1).x, 19);
+            ed.history(false);
+            assert!(before == ed.snapshot());
+        })
+    }
+
+    #[test]
+    fn animated_copy_preserves_offset_across_fractional_boundaries() {
+        let mut l = Layer::new("Animated", 0);
+        l.x = 10;
+        l.y = -10;
+        l.set_fraction(0, 10.4);
+        l.set_fraction(1, -10.4);
+        let key = crate::document::Key::from_layer(&l, 0);
+        l.style.keys.push(key);
+        placement::translate(&mut l, [0.2, -0.2]);
+        assert_eq!((l.style.keys[0].x, l.style.keys[0].y), (11, -11));
+        placement::translate(&mut l, [-0.2, 0.2]);
+        assert_eq!((l.style.keys[0].x, l.style.keys[0].y), (10, -10));
+    }
+
     #[test]
     fn smart_reorder_moves_subtrees_without_restacking() {
         scene(|ed| {
@@ -453,6 +661,81 @@ mod tests {
         })
     }
 
+    // The second row skips the first column. Uneven horizontal gaps
+    // leave only the vertical smart-spacing projection available.
+    fn sparse_grid(ed: Editor) {
+        ed.layers.update(|ls| {
+            ls.clear();
+            for (x, y) in [(0, 0), (80, 0), (200, 0), (80, 50), (200, 50)] {
+                let mut l = Layer::new("Cell", 0);
+                (l.kind, l.x, l.y, l.w, l.h) = (2, x, y, 60, 40);
+                ls.push(l);
+            }
+            ls[3].kind = 1;
+            let mut child = Layer::new("Child", 0);
+            (child.parent, child.x, child.y, child.w, child.h) = (Some(3), 85, 55, 10, 10);
+            ls.push(child);
+        });
+        ed.order.set((0..6).collect());
+        ed.select(vec![4, 2, 1, 3, 0]);
+        assert!(ed.smart_spacing(0).is_none());
+        assert_eq!(ed.smart_spacing(1).unwrap().value, 10.);
+    }
+
+    #[test]
+    fn sparse_grid_delete_preserves_other_columns_and_children() {
+        scene(|ed| {
+            sparse_grid(ed);
+            let before = ed.snapshot();
+            ed.edit_smart_layers(&[1], false).unwrap();
+            assert_eq!((ed.get(3).y, ed.get(4).y, ed.get(5).y), (0, 50, 5));
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+            ed.history(true);
+            assert_eq!((ed.get(3).y, ed.get(4).y, ed.get(5).y), (0, 50, 5));
+        })
+    }
+
+    #[test]
+    fn sparse_grid_duplicate_handles_isolated_and_rotated_cells() {
+        scene(|ed| {
+            sparse_grid(ed);
+            ed.layers.update(|ls| {
+                (ls[2].x, ls[2].y, ls[2].w, ls[2].h, ls[2].angle) = (210, -10, 40, 60, 90);
+            });
+            let before = ed.snapshot();
+            ed.edit_smart_layers(&[2, 0], true).unwrap();
+            assert_eq!((ed.get(3).y, ed.get(4).y, ed.get(5).y), (50, 100, 55));
+            let mut copies = ed
+                .ui
+                .smart_marks
+                .get()
+                .into_iter()
+                .map(|i| layout::world_edges(&ed.get(i)))
+                .collect::<Vec<_>>();
+            copies.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            assert_eq!(copies, [[0., 50., 60., 90.], [200., 50., 260., 90.]]);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+        })
+    }
+
+    #[test]
+    fn sparse_grid_ambiguous_columns_leave_selection_and_history_intact() {
+        scene(|ed| {
+            sparse_grid(ed);
+            ed.layers.update(|ls| ls[3].x = 40);
+            assert!(ed.smart_spacing(1).is_some());
+            let before = ed.snapshot();
+            let depth = ed.past.with(Vec::len);
+            for duplicate in [false, true] {
+                assert!(ed.edit_smart_layers(&[1], duplicate).is_err());
+                assert!(ed.snapshot() == before);
+                assert_eq!(ed.past.with(Vec::len), depth);
+            }
+        })
+    }
+
     #[test]
     fn smart_grid_reflows_only_the_affected_column() {
         scene(|ed| {
@@ -472,6 +755,67 @@ mod tests {
             assert_eq!((ed.get(2).y, ed.get(3).y), (50, 0));
         })
     }
+    #[test]
+    fn smart_rotated_edge_resize_keeps_opposite_handle_and_spacing() {
+        scene(|ed| {
+            ed.layers.update(|ls| {
+                ls[2].y = 10;
+                ls[2].angle = 90;
+                ls[2].style.maximum[0] = 67;
+            });
+            let before = ed.snapshot();
+            let gap = ed.smart_spacing(0).unwrap().value;
+            let edges = layout::world_edges(&ed.get(2));
+            ed.resize_smart(&[2], [10., 0.], [0., 0.5]).unwrap();
+            let after = ed.snapshot();
+            assert_eq!(
+                layout::world_edges(&ed.get(2)),
+                [edges[0], edges[1], edges[2], edges[3] + 7.]
+            );
+            assert_eq!(ed.smart_spacing(0).unwrap().value, gap);
+            assert_eq!((ed.get(1).x, ed.get(3).x), (20, 25));
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+            ed.history(true);
+            assert!(ed.snapshot() == after);
+        })
+    }
+
+    #[test]
+    fn smart_rotated_locked_ratio_respects_local_end_anchor() {
+        scene(|ed| {
+            ed.layers.update(|ls| {
+                ls[2].y = 10;
+                ls[2].angle = -180;
+                ls[2].style.lock_ratio = true;
+            });
+            let gap = ed.smart_spacing(0).unwrap().value;
+            ed.resize_smart(&[2], [9., 0.], [1., 1.]).unwrap();
+            let l = ed.get(2);
+            assert_eq!((l.x, l.y, l.w, l.h), (120, 10, 69, 46));
+            assert_eq!(ed.smart_spacing(0).unwrap().value, gap);
+            assert_eq!((ed.get(1).x, ed.get(3).x), (20, 25));
+        })
+    }
+
+    #[test]
+    fn smart_rotated_mixed_row_reflows_by_visual_width() {
+        scene(|ed| {
+            ed.layers.update(|ls| {
+                ls[2].y = 10;
+                ls[2].angle = -90;
+            });
+            let gap = ed.smart_spacing(0).unwrap().value;
+            let before = ed.snapshot();
+            ed.resize_smart(&[2, 1], [10.5, 0.], [0., 0.5]).unwrap();
+            assert_eq!(ed.get(1).exact(2), 70.5);
+            assert_eq!(layout::world_edges(&ed.get(2)), [140.5, -10.5, 180.5, 60.]);
+            assert_eq!(ed.smart_spacing(0).unwrap().value, gap);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+        })
+    }
+
     #[test]
     fn smart_resize_obeys_limits_and_preserves_nested_positions() {
         scene(|ed| {
@@ -526,6 +870,47 @@ mod tests {
             assert_eq!(ed.smart_spacing(1).unwrap().value, 10.);
             ed.resize_smart(&[3], [4., 4.], [0., 0.]).unwrap();
             assert_eq!((ed.get(0).x, ed.get(0).y), (-8, -6));
+        })
+    }
+
+    #[test]
+    fn zero_gap_keeps_rotated_smart_handles() {
+        scene(|ed| {
+            ed.options.pixel_snap.set(false);
+            ed.layers.update(|ls| {
+                for l in &mut ls[1..=2] {
+                    (l.w, l.h, l.y, l.angle) = (10, 10, 10, 45);
+                }
+            });
+            let before = ed.snapshot();
+            ed.set_smart_spacing(0, 0., false).unwrap();
+            assert_eq!(ed.smart_spacing(0).map(|p| p.value), Some(0.));
+            ed.set_smart_spacing(0, 5., false).unwrap();
+            assert_eq!(ed.smart_spacing(0).unwrap().value, 5.);
+            ed.history(false);
+            assert_eq!(ed.smart_spacing(0).unwrap().value, 0.);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+        })
+    }
+
+    #[test]
+    fn tidy_preserves_grid_with_unequal_cell_widths() {
+        scene(|ed| {
+            ed.layers.update(|ls| {
+                for (i, l) in ls.iter_mut().enumerate() {
+                    l.parent = None;
+                    (l.x, l.y, l.w, l.h) = ((i as i32 % 2) * 30, (i as i32 / 2) * 20, 10, 10);
+                }
+                ls[0].w = 20;
+            });
+            ed.select(vec![0, 1, 2, 3]);
+            let before = ed.snapshot();
+            assert_eq!(ed.smart_spacing(0).unwrap().value, 10.);
+            ed.tidy();
+            assert_eq!((ed.get(1).x, ed.get(3).x), (30, 30));
+            ed.tidy();
+            assert!(ed.snapshot() == before);
         })
     }
 

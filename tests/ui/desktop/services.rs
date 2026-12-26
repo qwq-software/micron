@@ -365,9 +365,18 @@ fn draft_timer_ignores_selection_and_preserves_alpha_after_undo() -> Result<(), 
     config.clock = nsh_core::time::Clock::manual(SystemTime::now());
     let mut app = Headless::start(config).unwrap();
     app.first_render()?;
+    // The timer uses the manual clock, but encoding and disk I/O run on workers.
+    let advance = |app: &mut Headless| -> Result<(), String> {
+        app.fast_forward(Duration::from_secs(4))?;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(5));
+            app.fast_forward(Duration::from_millis(40))?;
+        }
+        Ok(())
+    };
     let before = drafts(&dir);
     app.press("id:layer-0")?;
-    app.fast_forward(Duration::from_secs(4))?;
+    advance(&mut app)?;
     assert_eq!(before, drafts(&dir));
     assert_eq!(app.screen().count("id:Fill alpha")?, 0);
     app.press("id:Add fill")?;
@@ -377,7 +386,7 @@ fn draft_timer_ignores_selection_and_preserves_alpha_after_undo() -> Result<(), 
     app.clear("id:Fill alpha")?;
     app.type_text("id:Fill alpha", "37%")?;
     app.submit("id:Fill alpha")?;
-    app.fast_forward(Duration::from_secs(4))?;
+    advance(&mut app)?;
     let files: Vec<_> = drafts(&dir)
         .into_iter()
         .filter(|p| !before.contains(p))
@@ -396,11 +405,11 @@ fn draft_timer_ignores_selection_and_preserves_alpha_after_undo() -> Result<(), 
     fs::rename(&files[0], &saved).unwrap();
     fs::create_dir(&files[0]).unwrap();
     app.press_key("ctrl+z")?;
-    app.fast_forward(Duration::from_secs(4))?;
+    advance(&mut app)?;
     fs::remove_dir(&files[0]).unwrap();
     fs::rename(&saved, &files[0]).unwrap();
     assert_eq!(alpha(), 37);
-    app.fast_forward(Duration::from_secs(4))?;
+    advance(&mut app)?;
     assert_eq!(alpha(), 100);
     let previous = files[0].with_extension("previous");
     assert_eq!(
@@ -412,7 +421,7 @@ fn draft_timer_ignores_selection_and_preserves_alpha_after_undo() -> Result<(), 
         37
     );
     app.press("id:layer-1")?;
-    app.fast_forward(Duration::from_secs(4))?;
+    advance(&mut app)?;
     assert_eq!(
         micron::read_project(fs::File::open(previous).unwrap())
             .unwrap()

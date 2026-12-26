@@ -8,6 +8,23 @@ fn set_weight(l: &mut Layer, n: i32) {
     }
 }
 
+pub(super) fn apply_weight(ed: Editor, raw: f64, apply: impl Fn(&mut Layer)) {
+    if ed.motion.recording() {
+        ed.record_pose(ed.ids(), true, apply);
+    } else {
+        // Match the stored subpixel width, not the rounded animation key.
+        let width = if raw > 0. { raw.min(200.) as f32 } else { 1. };
+        ed.edit_matching(|l| l.style.stroke_width() != width, apply);
+    }
+}
+
+fn selection_matches(ed: Editor, i: usize, matches: impl Fn(&Layer) -> bool) -> bool {
+    ed.layers.with(|layers| {
+        let check = |j: usize| layers.get(j).is_some_and(&matches);
+        check(i) && ed.others.with(|ids| ids.iter().copied().all(check))
+    })
+}
+
 fn segments(
     ed: Editor,
     i: usize,
@@ -18,7 +35,7 @@ fn segments(
     enabled: bool,
 ) -> View {
     let choices = items.into_iter().map(move |(name, n, svg)| {
-        let selected = move || ed.layers.with(|ls| ls.get(i).is_some_and(|l| read(l) == n));
+        let selected = move || selection_matches(ed, i, |l| read(l) == n);
         button()
             .flex_1()
             .h(px(24.))
@@ -31,11 +48,7 @@ fn segments(
                 icon(svg, 16., if selected() { INK } else { MUTED })
             }))
             .when(enabled, |v| {
-                v.on_press(move || {
-                    if !selected() || !ed.others.with(Vec::is_empty) {
-                        ed.mutate(|l| write(l, n))
-                    }
-                })
+                v.on_press(move || ed.edit_matching(|l| read(l) != n, |l| write(l, n)))
             })
     });
     view()
@@ -71,8 +84,7 @@ fn join(ed: Editor, i: usize, compact: bool) -> View {
 }
 pub(super) fn controls(ed: Editor, i: usize) -> View {
     let layer = ed.get(i);
-    let rect =
-        layer.points.is_empty() && !matches!(layer.kind, 4 | 7) && layer.style.contours.is_none();
+    let rect = paint::stroke_side(&layer).is_some();
     let position = segments(
         ed,
         i,
@@ -86,7 +98,7 @@ pub(super) fn controls(ed: Editor, i: usize) -> View {
         |l, n| l.style.stroke_position = n,
         layer.closed_outline() || matches!(layer.kind, 9 | 14),
     );
-    let sides = sides(ed, i, rect);
+    let sides = sides(ed, rect);
     let slider = paint_fields::range_field(ed, i, "Stroke weight", |l| l.style.weight, set_weight);
     let vars = sections::settings_button(ed, "Stroke settings", None).mt(px(18.));
     view()
@@ -107,7 +119,7 @@ pub(super) fn controls(ed: Editor, i: usize) -> View {
         .child(dynamic(move || profile_row(ed, i)))
         .child(when(
             move || matches!(ed.get(i).kind, 9 | 14),
-            move || endpoints(ed, i),
+            move || endpoints(ed),
         ))
 }
 fn profile_row(ed: Editor, i: usize) -> View {
@@ -122,7 +134,11 @@ fn profile_row(ed: Editor, i: usize) -> View {
             ("Square cap", 2, glyph!("cap-square")),
             ("Round cap", 1, glyph!("cap-round")),
         ],
-        |l| l.style.cap,
+        |l| match l.style.endpoints {
+            Some([a, b]) if a != b => usize::MAX,
+            Some([a, _]) => a,
+            None => l.style.cap,
+        },
         |l, n| {
             l.style.cap = n;
             l.style.endpoints = None;
@@ -194,7 +210,7 @@ fn profile_controls(ed: Editor, l: &Layer, compact: bool) -> View {
         )
 }
 
-fn sides(ed: Editor, i: usize, rect: bool) -> View {
+fn sides(ed: Editor, rect: bool) -> View {
     button()
         .test_id("Stroke sides")
         .tooltip(tip("Stroke sides"))
@@ -213,13 +229,21 @@ fn sides(ed: Editor, i: usize, rect: bool) -> View {
                 glyph!("stroke-right"),
                 glyph!("stroke-bottom"),
                 glyph!("stroke-left"),
-            ][ed.get(i).style.stroke_side];
-            icon(svg, 16., INK)
+            ];
+            match paint::common_side(ed) {
+                Some(side) => center().child(icon(svg[side], 16., INK)),
+                None if rect => {
+                    center()
+                        .test_id("Stroke sides mixed")
+                        .child(icon(glyph!("minus"), 16., MUTED))
+                }
+                None => center().child(icon(svg[0], 16., INK)),
+            }
         }))
 }
 pub(super) fn compact_controls(ed: Editor, i: usize) -> View {
     let l = ed.get(i);
-    let rect = l.points.is_empty() && !matches!(l.kind, 4 | 7) && l.style.contours.is_none();
+    let rect = paint::stroke_side(&l).is_some();
     let position = view()
         .gap(px(6.))
         .child(caption("Position"))
@@ -240,7 +264,7 @@ pub(super) fn compact_controls(ed: Editor, i: usize) -> View {
     let options = row()
         .gap(px(4.))
         .child(sections::settings_button(ed, "Stroke settings", None).mt(px(18.)))
-        .when(rect, |v| v.child(sides(ed, i, true).mt(px(18.))));
+        .when(rect, |v| v.child(sides(ed, true).mt(px(18.))));
     view()
         .gap(px(8.))
         .child(
@@ -281,8 +305,8 @@ fn trim_fields(ed: Editor, i: usize) -> View {
         .child(row().gap(px(8.)).child(start).child(end))
 }
 
-pub(super) fn endpoints(ed: Editor, i: usize) -> View {
-    tips(ed, i, false)
+pub(super) fn endpoints(ed: Editor) -> View {
+    tips(ed, false)
 }
 // Extend the shaft to use the available field width. The menu keeps its
 // compact glyphs, and the cap itself stays the same size in either view.
@@ -313,11 +337,8 @@ fn tip_preview(side: usize, kind: usize, compact: bool) -> View {
         .when(!compact && side == 0, |v| v.child(shaft().ml(px(-1.))))
 }
 
-fn tips(ed: Editor, i: usize, compact: bool) -> View {
-    let ends = move || {
-        let l = ed.get(i);
-        l.style.endpoints.unwrap_or([l.style.cap; 2])
-    };
+fn tips(ed: Editor, compact: bool) -> View {
+    let can_swap = |l: &Layer| !l.locked && paint::line_tips(l).is_some_and(|[a, b]| a != b);
     row()
         .gap(px(8.))
         .children(
@@ -335,20 +356,37 @@ fn tips(ed: Editor, i: usize, compact: bool) -> View {
                                 .h(px(24.))
                                 .px(px(6.))
                                 .on_press(move |e: &PressEvent| paint::open(ed, e, id))
-                                .child(dynamic(move || tip_preview(side, ends()[side], compact)))
+                                .child(dynamic(move || {
+                                    if let Some(kind) = paint::common_tip(ed, side) {
+                                        tip_preview(side, kind, compact)
+                                    } else {
+                                        view().flex_1().test_id(&format!("{id} mixed")).child(
+                                            label(if compact { "—" } else { "Mixed" })
+                                                .number_of_lines(1)
+                                                .text_color(rgb(tone(MUTED))),
+                                        )
+                                    }
+                                }))
                                 .child(view().w(px(4.)))
                                 .child(down()),
                         )
                 }),
         )
         .child(when(
-            move || !compact && ends()[0] != ends()[1],
+            move || {
+                !compact
+                    && ed.layers.with(|layers| {
+                        ed.ids()
+                            .into_iter()
+                            .any(|j| layers.get(j).is_some_and(can_swap))
+                    })
+            },
             move || {
                 action(
                     "Swap start and end points",
                     glyph!("swap-tips"),
                     move || {
-                        ed.mutate(|l| {
+                        ed.edit_matching(can_swap, |l| {
                             if let Some(ends) = &mut l.style.endpoints {
                                 ends.swap(0, 1)
                             }
@@ -369,22 +407,21 @@ fn setting(title: &'static str, control: View) -> View {
 
 pub(super) fn settings(ed: Editor, i: usize) -> View {
     let show_styles = signal(false);
+    let dash_kind = |l: &Layer| match l.style.stroke_dash.as_deref() {
+        None => 0,
+        Some([_, _]) => 1,
+        Some(_) => 2,
+    };
     let dash = move || {
-        ed.layers.with(|ls| {
-            ls.get(i)
-                .and_then(|l| l.style.stroke_dash.as_ref())
-                .map_or(0, Vec::len)
-        })
+        let kind = dash_kind(&ed.get(i));
+        selection_matches(ed, i, |l| dash_kind(l) == kind).then_some(kind)
     };
     let tabs = row().rounded(px(5.)).bg(rgb(tone(GRAY))).children(
         ["Basic", "Dynamic", "Brush"]
             .into_iter()
             .enumerate()
             .map(move |(n, title)| {
-                let selected = move || {
-                    ed.layers
-                        .with(|ls| ls.get(i).is_some_and(|l| paint::stroke_type(l) == n))
-                };
+                let selected = move || selection_matches(ed, i, |l| paint::stroke_type(l) == n);
                 button()
                     .flex_1()
                     .h(px(24.))
@@ -399,9 +436,7 @@ pub(super) fn settings(ed: Editor, i: usize) -> View {
                     )
                     .when(n == 0 || ed.get(i).supports_profile(), |v| {
                         v.on_press(move || {
-                            if !selected() {
-                                paint::set_stroke_type(ed, n);
-                            }
+                            paint::set_stroke_type(ed, n);
                         })
                     })
             }),
@@ -414,12 +449,11 @@ pub(super) fn settings(ed: Editor, i: usize) -> View {
             .test_id("Line style")
             .child(
                 text(move || {
-                    tr(if dash() > 2 {
-                        "Custom"
-                    } else if dash() == 2 {
-                        "Dashed"
-                    } else {
-                        "Solid stroke"
+                    tr(match dash() {
+                        Some(0) => "Solid stroke",
+                        Some(1) => "Dashed",
+                        Some(_) => "Custom",
+                        None => "Mixed",
                     })
                     .to_owned()
                 })
@@ -436,7 +470,7 @@ pub(super) fn settings(ed: Editor, i: usize) -> View {
         .gap(px(8.))
         .child(tabs)
         .child(when(
-            move || ed.get(i).style.width_profile == 0,
+            move || selection_matches(ed, i, |l| l.style.width_profile == 0),
             move || {
                 view()
                     .gap(px(8.))
@@ -451,33 +485,40 @@ pub(super) fn settings(ed: Editor, i: usize) -> View {
                                     .map(move |(n, name)| {
                                         chrome::entry(name).test_id(name).on_press(move || {
                                             show_styles.set(false);
-                                            ed.mutate(|l| {
-                                                let w = l.style.weight.max(1);
-                                                match n {
-                                                    0 => l.style.stroke_dash = None,
-                                                    1 => l
-                                                        .style
-                                                        .stroke_dash
-                                                        .get_or_insert_with(|| vec![w * 3, w * 2])
-                                                        .truncate(2),
-                                                    _ => {
-                                                        let pattern =
-                                                            l.style.stroke_dash.get_or_insert_with(
-                                                                || vec![w * 3, w * 2],
-                                                            );
-                                                        if pattern.len() == 2 {
-                                                            pattern.extend([w, w * 2])
+                                            ed.edit_matching(
+                                                |l| dash_kind(l) != n,
+                                                |l| {
+                                                    let w = l.style.weight.max(1);
+                                                    match n {
+                                                        0 => l.style.stroke_dash = None,
+                                                        1 => l
+                                                            .style
+                                                            .stroke_dash
+                                                            .get_or_insert_with(|| {
+                                                                vec![w * 3, w * 2]
+                                                            })
+                                                            .truncate(2),
+                                                        _ => {
+                                                            let pattern = l
+                                                                .style
+                                                                .stroke_dash
+                                                                .get_or_insert_with(|| {
+                                                                    vec![w * 3, w * 2]
+                                                                });
+                                                            if pattern.len() == 2 {
+                                                                pattern.extend([w, w * 2])
+                                                            }
                                                         }
                                                     }
-                                                }
-                                            })
+                                                },
+                                            )
                                         })
                                     }),
                             )
                         },
                     ))
                     .child(when(
-                        move || dash() == 2,
+                        move || dash() == Some(1),
                         move || {
                             row().gap(px(8.)).children(
                                 ["Dash length", "Dash gap"].into_iter().enumerate().map(
@@ -514,7 +555,10 @@ pub(super) fn settings(ed: Editor, i: usize) -> View {
                             )
                         },
                     ))
-                    .child(when(move || dash() > 2, move || custom_pattern(ed, i)))
+                    .child(when(
+                        move || dash() == Some(2),
+                        move || custom_pattern(ed, i),
+                    ))
             },
         ))
         .child(dynamic(move || {
@@ -523,7 +567,7 @@ pub(super) fn settings(ed: Editor, i: usize) -> View {
     if !ed.get(i).points.is_empty() && !ed.get(i).closed_outline() {
         body = body
             .child(divider())
-            .child(setting("End points", tips(ed, i, true)));
+            .child(setting("End points", tips(ed, true)));
     }
     body.child(divider())
         .child(setting("Line join", join(ed, i, true).w(px(128.))))
@@ -571,7 +615,10 @@ fn custom_pattern(ed: Editor, i: usize) -> View {
         if let Ok(pattern) = values
             && Layer::valid_dash(&pattern)
         {
-            ed.mutate(|l| l.style.stroke_dash = Some(pattern.clone()))
+            ed.edit_matching(
+                |l| l.style.stroke_dash.as_ref() != Some(&pattern),
+                |l| l.style.stroke_dash = Some(pattern.clone()),
+            )
         } else {
             ed.notify("Invalid");
         }
@@ -583,9 +630,15 @@ fn custom_pattern(ed: Editor, i: usize) -> View {
             .text_color(rgb(tone(INK)))
             .test_id("Dash pattern")
             .value(move || {
-                draft
-                    .get()
-                    .unwrap_or_else(|| ed.get(i).dash_pattern().unwrap_or_default())
+                draft.get().unwrap_or_else(|| {
+                    let layer = ed.get(i);
+                    if selection_matches(ed, i, |l| l.style.stroke_dash == layer.style.stroke_dash)
+                    {
+                        layer.dash_pattern().unwrap_or_default()
+                    } else {
+                        tr("Mixed").to_owned()
+                    }
+                })
             })
             .on_change(move |s: &str| draft.set(Some(s.to_owned())))
             .on_submit(move |_: &str| save())

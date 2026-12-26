@@ -20,14 +20,19 @@ struct Band {
     members: Vec<(usize, [f64; 4])>,
 }
 
-fn measure(mut boxes: Vec<(usize, [f64; 4])>, axis: usize, snap: bool) -> Option<SmartSpacing> {
+// Two independently translated edges can be off by one document unit
+// (0.001 px) even when the requested visual gap is exactly zero.
+const EDGE_EPSILON: f64 = 0.00100001;
+
+// Column membership depends on visual overlap, independently of whether
+// the gaps between columns qualify for a smart spacing handle.
+fn group_bands(mut boxes: Vec<(usize, [f64; 4])>, axis: usize) -> Option<Vec<Band>> {
     let cross = 1 - axis;
     boxes.sort_by(|a, b| a.1[axis].total_cmp(&b.1[axis]).then(a.0.cmp(&b.0)));
-    let tolerance = if snap { 1.00001 } else { 0.00101 };
     let mut bands: Vec<Band> = Vec::new();
     for (id, r) in boxes {
         if let Some(last) = bands.last_mut()
-            && r[axis] < last.end
+            && r[axis] < last.end - EDGE_EPSILON
         {
             // Center and trailing-edge resizes can leave different starts.
             // Require a shared interval so a chain of overlaps cannot join tracks.
@@ -55,11 +60,18 @@ fn measure(mut boxes: Vec<(usize, [f64; 4])>, axis: usize, snap: bool) -> Option
         if band
             .members
             .windows(2)
-            .any(|pair| pair[0].1[cross + 2] > pair[1].1[cross])
+            .any(|pair| pair[0].1[cross + 2] > pair[1].1[cross] + EDGE_EPSILON)
         {
             return None;
         }
     }
+    Some(bands)
+}
+
+fn measure(boxes: Vec<(usize, [f64; 4])>, axis: usize, snap: bool) -> Option<SmartSpacing> {
+    let bands = group_bands(boxes, axis)?;
+    let cross = 1 - axis;
+    let tolerance = if snap { 1.00001 } else { 0.00101 };
     let mut handles = Vec::new();
     let mut tracks = Vec::new();
     let mut total = 0.;
@@ -82,7 +94,7 @@ fn measure(mut boxes: Vec<(usize, [f64; 4])>, axis: usize, snap: bool) -> Option
             let r = b.members[k].1;
             let start = l[cross].max(r[cross]);
             let end = l[cross + 2].min(r[cross + 2]);
-            if end > start {
+            if end > start + EDGE_EPSILON {
                 let mut point = [0.; 2];
                 point[axis] = (a.end + b.start) / 2.;
                 point[cross] = (start + end) / 2.;
@@ -98,7 +110,7 @@ fn measure(mut boxes: Vec<(usize, [f64; 4])>, axis: usize, snap: bool) -> Option
             return None;
         }
     }
-    let value = numeric::thousandths(total / (bands.len() - 1) as f64);
+    let value = numeric::thousandths(total / (bands.len() - 1) as f64).max(0.);
     let band_lengths = bands.iter().map(|b| b.members.len()).collect();
     let slots = bands.into_iter().flat_map(|b| b.members).collect();
     Some(SmartSpacing {
@@ -325,6 +337,23 @@ mod tests {
         assert_eq!(moves[&2], [0., 10.]);
         assert_eq!(moves[&1], [20., 0.]);
         assert_eq!(moves[&0], [45., 18.]);
+    }
+    #[test]
+    fn zero_gap_grid_tolerates_roundoff_but_rejects_real_overlap() {
+        let cells = |offset: f64| {
+            vec![
+                (0, [0., 0., 10., 10.]),
+                (1, [offset, 0., 20., 10.]),
+                (2, [0., offset, 10., 20.]),
+                (3, [offset, offset, 20., 20.]),
+            ]
+        };
+        for axis in 0..2 {
+            let plan = measure(cells(9.9992), axis, false).unwrap();
+            assert_eq!(plan.value, 0.);
+            assert_eq!(plan.handles.len(), 2);
+            assert!(measure(cells(9.998), axis, true).is_none());
+        }
     }
     #[test]
     fn rounding_tolerance_depends_on_pixel_snap() {

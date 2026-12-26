@@ -48,11 +48,78 @@ impl Group {
     }
 }
 
+pub(super) fn can_translate(layer: &Layer, delta: [f64; 2]) -> bool {
+    (0..2).all(|a| {
+        let next = numeric::thousandths(layer.exact(a) + delta[a]).round();
+        if !next.is_finite() || next.abs() >= 10_000_000. {
+            return false;
+        }
+        let shift = next as i64 - i64::from([layer.x, layer.y][a]);
+        layer
+            .style
+            .keys
+            .iter()
+            .all(|key| (i64::from([key.x, key.y][a]) + shift).abs() < 10_000_000)
+    })
+}
+
 pub(super) fn translate(l: &mut Layer, delta: [f64; 2]) {
+    let (x, y) = (l.x, l.y);
     l.translate_precise(delta[0], delta[1]);
+    rebase_keys(l, x, y);
+}
+
+pub(crate) fn rebase_keys(l: &mut Layer, x: i32, y: i32) {
+    if l.style.keys.is_empty() || (l.x, l.y) == (x, y) {
+        return;
+    }
+    // Sampled poses inherit the layer's fractional coordinates. Move the
+    // integer keys by the change in integer origin, not the rounded delta.
+    let dx = l.x.saturating_sub(x);
+    let dy = l.y.saturating_sub(y);
     for key in &mut l.style.keys {
-        key.x = key.x.saturating_add(delta[0].round() as i32);
-        key.y = key.y.saturating_add(delta[1].round() as i32);
+        key.x = key.x.saturating_add(dx);
+        key.y = key.y.saturating_add(dy);
+    }
+}
+
+pub(super) fn rotation_step(prior_angle: i32, angle: i32) -> i32 {
+    // The inspector wraps angles. Crossing zero should advance
+    // the animation by the same short step as the layer.
+    let delta = (angle % 360 - prior_angle % 360) % 360;
+    if delta > 180 {
+        delta - 360
+    } else if delta < -180 {
+        delta + 360
+    } else {
+        delta
+    }
+}
+
+pub(crate) fn set_rotation(layer: &mut Layer, target: i32) {
+    let delta = rotation_step(layer.angle, target);
+    if delta != 0 && !layer.style.keys.is_empty() {
+        rotate_keys(layer, delta, f64::from(delta).to_radians().sin_cos());
+    }
+    layer.angle = target % 360;
+}
+
+// Radial repeats can have fractional steps, while angle tracks use whole degrees.
+pub(super) fn rotate_keys(layer: &mut Layer, angle: i32, (s, c): (f64, f64)) {
+    // Rotate only position offsets. Motion composition applies the
+    // size and pivot correction separately at sampling time.
+    let (ox, oy) = (layer.x, layer.y);
+    for key in &mut layer.style.keys {
+        if key.track <= 1 {
+            let x = f64::from(key.x - ox);
+            let y = f64::from(key.y - oy);
+            key.x = ox + (c * x - s * y).round() as i32;
+            key.y = oy + (s * x + c * y).round() as i32;
+        }
+        if matches!(key.track, 0 | 3) {
+            // Interpolation uses unwrapped degrees, including full turns.
+            key.angle = key.angle.saturating_add(angle);
+        }
     }
 }
 
@@ -233,6 +300,207 @@ mod tests {
         });
         owner.dispose();
     }
+    fn animate(ed: Editor) {
+        ed.layers.update(|ls| {
+            let mut k = document::Key::from_layer(&ls[1], 0);
+            k.track = 1;
+            ls[1].style.keys.push(k);
+            k.ms = 1000;
+            k.x += 30;
+            k.y -= 5;
+            ls[1].style.keys.push(k);
+        });
+    }
+
+    fn check_path(ed: Editor, id: usize) {
+        let ls = ed.layers.get();
+        let l = &ls[id];
+        let start = motion::pose_at(&ls, l, 0);
+        let end = motion::pose_at(&ls, l, 1000);
+        assert_eq!((start.x, start.y), (l.x, l.y));
+        assert_eq!((end.x, end.y), (l.x + 30, l.y - 5));
+    }
+
+    #[test]
+    fn animated_layout_paste_keeps_each_destination_and_undo() {
+        scene(|ed| {
+            animate(ed);
+            ed.layers.update(|ls| {
+                ls[2].style.container = true;
+                ls[2].flow = 2;
+            });
+            ed.copy_selection();
+            ed.select(vec![2, 3]);
+            let before = ed.snapshot();
+            ed.paste(false);
+            assert_eq!(ed.ids().len(), 2);
+            for id in ed.ids() {
+                check_path(ed, id);
+            }
+            check_path(ed, 1);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+            ed.history(true);
+            for id in ed.ids() {
+                check_path(ed, id);
+            }
+        })
+    }
+
+    #[test]
+    fn animated_layout_group_and_ungroup_preserve_path() {
+        scene(|ed| {
+            animate(ed);
+            ed.group(true);
+            let group = ed.ids()[0];
+            assert!(ed.get(group).is_group);
+            check_path(ed, 1);
+            ed.group(false);
+            assert_eq!(ed.get(1).parent, Some(0));
+            check_path(ed, 1);
+        })
+    }
+
+    #[test]
+    fn inspector_quarter_turn_auto_key_changes_only_current_pose() {
+        scene(|ed| {
+            ed.motion
+                .configure_timeline(
+                    ed,
+                    &serde_json::json!({"active":true,"auto_key":true,"track":3}),
+                )
+                .unwrap();
+            ed.motion.time.set(500);
+            assert!(ed.motion.recording());
+            ed.rotate_quarter(1);
+            let layer = ed.get(1);
+            assert_eq!(layer.angle, 0);
+            assert!(
+                layer
+                    .style
+                    .keys
+                    .iter()
+                    .any(|k| k.track == 3 && k.ms == 500 && k.angle == 90)
+            );
+            ed.history(false);
+            assert!(ed.get(1).style.keys.is_empty());
+        })
+    }
+
+    #[test]
+    fn inspector_flips_selection_once_and_skips_locked_layers() {
+        scene(|ed| {
+            ed.layers.update(|ls| ls[2].locked = true);
+            ed.select(vec![1, 2, 3]);
+            let before = ed.snapshot();
+            ed.flip_axis(3, true);
+            for i in [1, 2, 3] {
+                let l = ed.get(i);
+                assert_eq!((l.flip_x, l.flip_y), (i != 2, false));
+            }
+            let horizontal = ed.snapshot();
+            ed.flip_axis(3, false);
+            for i in [1, 2, 3] {
+                let l = ed.get(i);
+                assert_eq!((l.flip_x, l.flip_y), (i != 2, i != 2));
+            }
+            ed.history(false);
+            assert!(ed.snapshot() == horizontal);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+        })
+    }
+
+    #[test]
+    fn inspector_negative_rotation_round_trip() {
+        scene(|ed| {
+            animate(ed);
+            let original = ed.get(1);
+            ed.edit(1, |l| set_rotation(l, -90));
+            let layer = ed.get(1);
+            let key = layer.style.keys[1];
+            assert_eq!((key.x - layer.x, key.y - layer.y), (-5, -30));
+            ed.edit(1, |l| set_rotation(l, 360));
+            assert!(ed.get(1) == original);
+        })
+    }
+
+    #[test]
+    fn inspector_quarter_turn_rotates_motion_with_layer() {
+        scene(|ed| {
+            animate(ed);
+            let before = ed.snapshot();
+            ed.rotate_quarter(1);
+            let layer = ed.get(1);
+            let key = layer.style.keys[1];
+            assert_eq!((key.x - layer.x, key.y - layer.y), (5, 30));
+            assert_eq!(layer.angle, 90);
+            ed.history(false);
+            assert!(ed.snapshot() == before);
+        })
+    }
+
+    #[test]
+    fn animated_duplicate_rotates_path_with_each_copy() {
+        scene(|ed| {
+            ed.duplicate(Some([10.25, -1.5]));
+            ed.edit(4, |l| {
+                l.angle = 90;
+                let mut k = document::Key::from_layer(l, 0);
+                k.track = 1;
+                l.style.keys.push(k);
+                k.ms = 1000;
+                k.y += 30;
+                l.style.keys.push(k);
+            });
+            let before = ed.snapshot();
+            for expected in [(-30, 0), (0, -30), (30, 0), (0, 30)] {
+                ed.paste(true);
+                let l = ed.get(ed.ids()[0]);
+                let k = l.style.keys[1];
+                assert_eq!((k.x - l.x, k.y - l.y), expected);
+            }
+            let after = ed.snapshot();
+            for _ in 0..4 {
+                ed.history(false);
+            }
+            assert!(ed.snapshot() == before);
+            for _ in 0..4 {
+                ed.history(true);
+            }
+            assert!(ed.snapshot() == after);
+        })
+    }
+
+    #[test]
+    fn animated_duplicate_preserves_pose_and_rotation_turns() {
+        scene(|ed| {
+            ed.edit(1, |l| l.angle = 270);
+            ed.duplicate(Some([5., 0.]));
+            ed.edit(4, |l| {
+                l.angle = 0;
+                for (ms, angle) in [(0, 0), (1000, 720)] {
+                    for track in [0, 3] {
+                        let mut k = document::Key::from_layer(l, ms);
+                        k.track = track;
+                        k.angle = angle;
+                        l.style.keys.push(k);
+                    }
+                }
+            });
+            ed.paste(true);
+            let l = ed.get(5);
+            assert_eq!(l.angle.rem_euclid(360), 90);
+            assert_eq!(
+                l.style.keys.iter().map(|k| k.angle).collect::<Vec<_>>(),
+                [90, 90, 810, 810]
+            );
+            let ls = ed.layers.get();
+            assert_eq!(motion::pose_at(&ls, &ls[5], 500).angle, 450);
+            assert_eq!(ls[4].style.keys[3].angle, 720);
+        })
+    }
+
     #[test]
     fn repeat_duplicate_keeps_fractional_drag_rotation_and_undo() {
         scene(|ed| {

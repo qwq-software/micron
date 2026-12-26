@@ -267,6 +267,8 @@ fn local_edits_preserve_motion_and_canvas_nodes() -> Result<(), String> {
     config.environment.idiom = Idiom::Desktop;
     let mut app = Headless::start(config).unwrap();
     app.first_render()?;
+    // Node identity is only meaningful for siblings inside the mounted viewport.
+    app.press_key("shift+1")?;
     app.press("id:layer-1")?;
     app.press("id:tool-false-2")?;
     let edit = |app: &mut Headless, id: &str, value: &str| -> Result<(), String> {
@@ -547,6 +549,11 @@ fn MixedColors() -> impl nsh_core::prelude::IntoElement {
         doc.layers[1].style.alpha = 55;
         doc.layers[2].stroke = true;
         doc.layers[2].style.stroke_color = 0xABCDEF;
+        doc.layers[2].style.gradient = 1;
+        doc.layers[2].style.alpha = 60;
+        doc.layers[2].style.end_color = 0x445566;
+        doc.layers[2].style.stops = vec![(25, 0x112233), (75, 0x112233)];
+        doc.layers[2].style.stop_alpha = vec![28, 37, 81, 69];
         (doc, catalog)
     }))
 }
@@ -1910,5 +1917,1388 @@ fn file_status_manager_and_canvas_badge() -> Result<(), String> {
     app.press("id:Browse statuses")?;
     app.press("id:status-filter-2")?;
     app.wait_for("id:focus-layer-4")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn inspector_numeric_units_and_undo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+0")?;
+    app.press_key("r")?;
+    app.drag("id:canvas", point(px(160.), px(80.)), Default::default())?;
+    for (id, input, display) in [
+        ("id:Rotation", "-45°", "-45°"),
+        ("id:Opacity", "70%", "70%"),
+        ("id:Width", "50%", "Invalid"),
+        ("id:Width", "123.625 px", "123.625"),
+        ("id:Opacity", "35°", "Invalid"),
+        ("id:Rotation", "90°%", "Invalid"),
+    ] {
+        app.clear(id)?;
+        app.type_text(id, input)?;
+        app.submit(id)?;
+        assert_eq!(app.screen().input_text(id)?, Some(display), "{id} {input}");
+    }
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text("id:Width")?, Some("160"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_weight_multi_selection_and_undo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(1440.);
+    config.viewport.height = px(1400.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    let field = "id:Stroke weight";
+    let set = |app: &mut Headless, value: &str| -> Result<(), String> {
+        app.clear(field)?;
+        app.type_text(field, value)?;
+        app.submit(field)
+    };
+    for (x, width) in [(190., "1.125"), (390., "1.375")] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+        app.press("id:Add stroke")?;
+        set(&mut app, width)?;
+        assert_eq!(app.screen().input_text(field)?, Some(width));
+    }
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    set(&mut app, "2.625 px")?;
+    assert_eq!(app.screen().input_text(field)?, Some("2.625"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    app.press("id:tool-false-0")?;
+    app.drag(
+        "id:slider-Stroke weight",
+        point(px(-100.), px(0.)),
+        Default::default(),
+    )?;
+    assert_eq!(app.screen().input_text(field)?, Some("1"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    for (id, width) in [("id:layer-4", "1.125"), ("id:layer-5", "1.375")] {
+        app.press(id)?;
+        assert_eq!(app.screen().input_text(field)?, Some(width));
+    }
+    app.drag(
+        "id:slider-Stroke weight",
+        point(px(-100.), px(0.)),
+        Default::default(),
+    )?;
+    assert_eq!(app.screen().input_text(field)?, Some("1"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("1.375"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn individual_corners_multi_edit_and_undo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.height = px(1400.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    let set = |app: &mut Headless, field: &str, value: &str| -> Result<(), String> {
+        app.clear(field)?;
+        app.type_text(field, value)?;
+        app.submit(field)
+    };
+    for (x, radius) in [(190., "8"), (390., "12")] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+        set(&mut app, "id:Corner radius", radius)?;
+    }
+    app.press_key("mod+a")?;
+    app.press("id:Individual corners")?;
+    let corners = [
+        "id:Top left",
+        "id:Top right",
+        "id:Bottom left",
+        "id:Bottom right",
+    ];
+    for field in corners {
+        assert_eq!(app.screen().input_text(field)?, Some("Mixed"), "{field}");
+    }
+    for (field, value) in corners.into_iter().zip(["4", "6", "10", "14"]) {
+        set(&mut app, field, value)?;
+        assert_eq!(app.screen().input_text(field)?, Some(value));
+    }
+    assert_eq!(app.screen().input_text("id:Corner radius")?, Some("Mixed"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text("id:Bottom right")?, Some("Mixed"));
+    for (id, original) in [("id:layer-4", "8"), ("id:layer-5", "12")] {
+        app.press(id)?;
+        assert_eq!(app.screen().input_text("id:Corner radius")?, Some("Mixed"));
+        for (field, value) in corners.into_iter().zip(["4", "6", "10", original]) {
+            assert_eq!(app.screen().input_text(field)?, Some(value), "{id} {field}");
+        }
+    }
+    for field in corners {
+        set(&mut app, field, "9")?;
+    }
+    assert_eq!(app.screen().input_text("id:Corner radius")?, Some("9"));
+    set(&mut app, "id:Corner radius", "0")?;
+    set(&mut app, "id:Bottom left", "17")?;
+    app.press("id:tool-false-0")?;
+    app.drag(
+        "id:slider-Corner radius",
+        point(px(-100.), px(0.)),
+        Default::default(),
+    )?;
+    assert_eq!(app.screen().input_text("id:Corner radius")?, Some("0"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text("id:Bottom left")?, Some("17"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_crossing_preserves_color_and_alpha() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(1440.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("r")?;
+    app.press_at("id:canvas", point(px(190.), px(200.)))?;
+    app.press("id:tool-false-0")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-1")?;
+    let edit = |app: &mut Headless, id: &str, value: &str| -> Result<(), String> {
+        app.clear(id)?;
+        app.type_text(id, value)?;
+        app.submit(id)
+    };
+    let color = "id:Picker hex";
+    let alpha = "id:Picker opacity";
+    let position = "id:Stop position";
+    for (c, a) in [("19ACFE", "37"), ("FB7140", "81")] {
+        app.press("id:Add stop")?;
+        edit(&mut app, color, c)?;
+        edit(&mut app, alpha, a)?;
+    }
+    edit(&mut app, position, "75%")?;
+    app.press("id:Reverse gradient")?;
+    assert_eq!(app.screen().input_text(position)?, Some("25"));
+    assert_eq!(app.screen().input_text(color)?, Some("FB7140"));
+    assert_eq!(app.screen().input_text(alpha)?, Some("81"));
+    edit(&mut app, color, "##FF0000")?;
+    assert_eq!(app.screen().input_text(color)?, Some("FB7140"));
+    edit(&mut app, alpha, "31%%")?;
+    assert_eq!(app.screen().input_text(alpha)?, Some("81"));
+    edit(&mut app, alpha, "50 / 2 %")?;
+    assert_eq!(app.screen().input_text(alpha)?, Some("25"));
+    app.press("id:Remove stop")?;
+    use nsh_testing::{TouchAction, TouchPointer};
+    app.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:Gradient ramp".into(),
+                position: Some(point(px(104.), px(12.))),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    assert_eq!(app.screen().input_text(color)?, Some("19ACFE"));
+    assert_eq!(app.screen().input_text(alpha)?, Some("37"));
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Fill color")?;
+    app.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:Gradient ramp".into(),
+                position: Some(point(px(56.), px(12.))),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    assert_eq!(app.screen().input_text(position)?, Some("25"));
+    assert_eq!(app.screen().input_text(color)?, Some("FB7140"));
+    assert_eq!(app.screen().input_text(alpha)?, Some("25"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn selection_colors_gradient_alpha_is_per_stop() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<MixedColors>());
+    config.viewport.height = px(1400.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:Selection colors")?;
+    let field = "id:selection-alpha-112233-37";
+    assert_eq!(app.screen().input_text(field)?, Some("37"));
+    app.clear(field)?;
+    app.type_text(field, "25%")?;
+    app.submit(field)?;
+    for (hex, alpha) in [
+        ("112233", "25"),
+        ("112233", "81"),
+        ("123456", "28"),
+        ("445566", "69"),
+    ] {
+        assert_eq!(
+            app.screen()
+                .input_text(&format!("id:selection-alpha-{hex}-{alpha}"))?,
+            Some(alpha)
+        );
+    }
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("37"));
+    app.press_key("mod+shift+z")?;
+    assert_eq!(
+        app.screen().input_text("id:selection-alpha-112233-25")?,
+        Some("25")
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn selection_colors_unchanged_hex_preserves_redo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<MixedColors>());
+    config.viewport.height = px(1400.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:Selection colors")?;
+    app.clear("id:selection-123456")?;
+    app.type_text("id:selection-123456", "778899")?;
+    app.submit("id:selection-123456")?;
+    app.wait_for("id:selection-778899")?;
+    app.press_key("mod+z")?;
+    app.wait_for("id:selection-123456")?;
+    app.press("id:selection-swatch-123456-100")?;
+    app.wait_for("id:Picker hex")?;
+    use nsh_testing::{TouchAction, TouchPointer};
+    let tick = |app: &mut Headless, action| app.touch(&[TouchPointer::new(1, vec![action])]);
+    tick(
+        &mut app,
+        TouchAction::Down {
+            target: "id:SV".into(),
+            position: Some(point(px(32.), px(64.))),
+        },
+    )?;
+    assert_ne!(app.screen().input_text("id:Picker hex")?, Some("123456"));
+    assert_eq!(app.screen().count("id:selection-123456")?, 1);
+    tick(&mut app, TouchAction::Cancel)?;
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("123456"));
+    app.clear("id:Picker hex")?;
+    app.type_text("id:Picker hex", "123456")?;
+    app.submit("id:Picker hex")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().count("id:selection-778899")?, 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn picker_multi_edit_preserves_untouched_channels() -> Result<(), String> {
+    for stroke in [false, true] {
+        let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+        config.viewport.height = px(1400.);
+        config.environment.os = Os::Windows;
+        config.environment.idiom = Idiom::Desktop;
+        let mut app = Headless::start(config).unwrap();
+        app.first_render()?;
+        app.press("id:add-page")?;
+        let edit = |app: &mut Headless, id: &str, value: &str| -> Result<(), String> {
+            app.clear(id)?;
+            app.type_text(id, value)?;
+            app.submit(id)
+        };
+        let hex = "id:Picker hex";
+        let alpha = "id:Picker opacity";
+        let swatch = if stroke {
+            "id:swatch-Stroke color"
+        } else {
+            "id:swatch-Fill color"
+        };
+        for (x, c, a) in [(190., "123456", "32"), (390., "ABCDEF", "76")] {
+            app.press_key("r")?;
+            app.press_at("id:canvas", point(px(x), px(200.)))?;
+            if stroke {
+                app.press("id:Add stroke")?;
+            }
+            app.press(swatch)?;
+            edit(&mut app, hex, c)?;
+            edit(&mut app, alpha, a)?;
+            app.press("id:Close color")?;
+        }
+        app.press_key("mod+a")?;
+        app.press(swatch)?;
+        edit(&mut app, hex, "4477CC")?;
+        app.press("id:Close color")?;
+        for (layer, a) in [("id:layer-4", "32"), ("id:layer-5", "76")] {
+            app.press(layer)?;
+            app.press(swatch)?;
+            assert_eq!(app.screen().input_text(hex)?, Some("4477CC"));
+            assert_eq!(app.screen().input_text(alpha)?, Some(a), "{layer}");
+            app.press("id:Close color")?;
+        }
+        app.press_key("mod+z")?;
+        app.press_key("mod+a")?;
+        app.press(swatch)?;
+        edit(&mut app, alpha, "55")?;
+        app.press("id:Close color")?;
+        for (layer, c) in [("id:layer-4", "123456"), ("id:layer-5", "ABCDEF")] {
+            app.press(layer)?;
+            app.press(swatch)?;
+            assert_eq!(app.screen().input_text(alpha)?, Some("55"));
+            assert_eq!(app.screen().input_text(hex)?, Some(c), "{layer}");
+            app.press("id:Close color")?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn picker_page_same_hex_preserves_redo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    let page = "id:Page color";
+    let original = app.screen().input_text(page)?.unwrap().to_owned();
+    app.clear(page)?;
+    app.type_text(page, "DDAAFF")?;
+    app.submit(page)?;
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(page)?, Some(original.as_str()));
+    app.press("id:Page swatch")?;
+    app.clear("id:Picker hex")?;
+    app.type_text("id:Picker hex", &original)?;
+    app.submit("id:Picker hex")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text(page)?, Some("DDAAFF"));
+    Ok(())
+}
+
+fn mixed_opacity_scene() -> Result<Headless, String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.height = px(1400.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press("id:tool-false-0")?;
+    for (x, a) in [(190., "32"), (390., "76")] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+        app.clear("id:Opacity")?;
+        app.type_text("id:Opacity", a)?;
+        app.submit("id:Opacity")?;
+    }
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("Mixed"));
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn opacity_multi_reset_and_undo() -> Result<(), String> {
+    let mut app = mixed_opacity_scene()?;
+    app.press("id:Reset opacity")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("100%"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("Mixed"));
+    for (id, a) in [("id:layer-4", "32%"), ("id:layer-5", "76%")] {
+        app.press(id)?;
+        assert_eq!(app.screen().input_text("id:Opacity")?, Some(a));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn opacity_multi_sampled_keys() -> Result<(), String> {
+    let mut app = mixed_opacity_scene()?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.clear("id:Opacity")?;
+    app.type_text("id:Opacity", "55%")?;
+    app.submit("id:Opacity")?;
+    app.press("id:time-0")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("Mixed"));
+    app.press("id:time-1000")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("55%"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn opacity_multi_redundant_edits_preserve_redo() -> Result<(), String> {
+    let mut app = mixed_opacity_scene()?;
+    app.drag(
+        "id:slider-Opacity",
+        point(px(160.), px(0.)),
+        Default::default(),
+    )?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("100%"));
+    let enter = |app: &mut Headless, value: &str| -> Result<(), String> {
+        app.clear("id:Opacity")?;
+        app.type_text("id:Opacity", value)?;
+        app.submit("id:Opacity")?;
+        Ok(())
+    };
+    enter(&mut app, "60")?;
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("100%"));
+    app.press("id:Reset opacity")?;
+    enter(&mut app, "100%")?;
+    app.drag(
+        "id:slider-Opacity",
+        point(px(160.), px(0.)),
+        Default::default(),
+    )?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("60%"));
+    Ok(())
+}
+
+fn corner_selection() -> Result<Headless, String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.height = px(1400.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    for x in [190., 390.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+    }
+    app.press_key("mod+a")?;
+    app.press("id:Individual corners")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn corner_smoothing_repeated_edits_undo_once() -> Result<(), String> {
+    let mut app = corner_selection()?;
+    app.press("id:Open corner smoothing")?;
+    let field = "id:Corner smoothing";
+    assert_eq!(app.screen().input_text(field)?, Some("0%"));
+    app.press("id:iOS smoothing")?;
+    app.press("id:iOS smoothing")?;
+    app.clear(field)?;
+    app.type_text(field, "60%")?;
+    app.submit(field)?;
+    app.drag(
+        "id:slider-Corner smoothing",
+        point(px(13.), px(0.)),
+        Default::default(),
+    )?;
+    assert_eq!(app.screen().input_text(field)?, Some("60%"));
+    app.press("id:Close settings")?;
+    app.press_key("mod+z")?;
+    app.press("id:Open corner smoothing")?;
+    assert_eq!(app.screen().input_text(field)?, Some("0%"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn corner_same_value_preserves_redo() -> Result<(), String> {
+    let mut app = corner_selection()?;
+    let set = |app: &mut Headless, id: &str, value: &str| -> Result<(), String> {
+        app.clear(id)?;
+        app.type_text(id, value)?;
+        app.submit(id)
+    };
+    let radius = "id:Corner radius";
+    let top = "id:Top left";
+    set(&mut app, radius, "8")?;
+    set(&mut app, top, "12")?;
+    assert_eq!(app.screen().input_text(radius)?, Some("Mixed"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(radius)?, Some("8"));
+    set(&mut app, radius, "8")?;
+    set(&mut app, top, "8")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text(top)?, Some("12"));
+    assert_eq!(app.screen().input_text("id:Top right")?, Some("8"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn corner_clamped_radial_edits_undo_once() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    let radius = "id:Corner radius";
+    for name in ["Star", "Polygon"] {
+        app.press("id:tool-menu-2")?;
+        app.press(name)?;
+        app.drag("id:canvas", point(px(160.), px(120.)), Default::default())?;
+        assert_eq!(app.screen().input_text(radius)?, Some("0"));
+        for input in ["500", "1000"] {
+            app.clear(radius)?;
+            app.type_text(radius, input)?;
+            app.submit(radius)?;
+            let value = app
+                .screen()
+                .input_text(radius)?
+                .unwrap()
+                .parse::<i32>()
+                .unwrap();
+            assert!((1..=60).contains(&value), "{name} {value}");
+        }
+        app.press_key("mod+z")?;
+        assert_eq!(app.screen().input_text(radius)?, Some("0"), "{name}");
+    }
+    Ok(())
+}
+
+fn stroke_scene() -> Result<Headless, String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.viewport.width = px(1440.);
+    config.viewport.height = px(1400.);
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    for x in [190., 390.] {
+        app.press_key("r")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+        app.press("id:Add stroke")?;
+    }
+    app.press_key("mod+a")?;
+    Ok(app)
+}
+
+fn stroke_input(app: &mut Headless, field: &str, value: &str) -> Result<(), String> {
+    app.clear(field)?;
+    app.type_text(field, value)?;
+    app.submit(field)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_fractional_same_width_preserves_redo() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    let field = "id:Stroke weight";
+    stroke_input(&mut app, field, "1.375")?;
+    stroke_input(&mut app, field, "1.125")?;
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("1.375"));
+    stroke_input(&mut app, field, "1.375 px")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("1.125"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_repeated_position_and_join_preserve_redo() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    app.press("id:tool-false-0")?;
+    app.press("id:Outside")?;
+    app.press("id:Bevel")?;
+    let field = "id:Stroke weight";
+    stroke_input(&mut app, field, "4")?;
+    app.press_key("mod+z")?;
+    app.press("id:Outside")?;
+    app.press("id:Bevel")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("4"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_custom_mixed_patterns_and_undo() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    let field = "id:Dash pattern";
+    for (id, value) in [("id:layer-4", "2 4 6 8"), ("id:layer-5", "3 5 7 9")] {
+        app.press(id)?;
+        app.press("id:Stroke settings")?;
+        app.press("id:Line style")?;
+        app.press("id:Custom")?;
+        stroke_input(&mut app, field, value)?;
+        app.press("id:Close settings")?;
+    }
+    app.press_key("mod+a")?;
+    app.press("id:Stroke settings")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    stroke_input(&mut app, field, "2 4 6 8")?;
+    stroke_input(&mut app, field, "2, 4, 6, 8")?;
+    assert_eq!(app.screen().input_text(field)?, Some("2 4 6 8"));
+    app.press("id:Close settings")?;
+    app.press_key("mod+z")?;
+    app.press("id:Stroke settings")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_mixed_line_styles_and_repeated_gap() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    let gap = "id:Dash gap";
+    app.press("id:layer-5")?;
+    app.press("id:Stroke settings")?;
+    app.press("id:Line style")?;
+    app.press("id:Dashed")?;
+    stroke_input(&mut app, gap, "9")?;
+    app.press("id:Close settings")?;
+    app.press_key("mod+a")?;
+    app.press("id:Stroke settings")?;
+    assert_eq!(app.screen().count(gap)?, 0);
+    app.press("id:Line style")?;
+    app.press("id:Dashed")?;
+    assert_eq!(app.screen().input_text(gap)?, Some("Mixed"));
+    stroke_input(&mut app, gap, "9")?;
+    stroke_input(&mut app, gap, "9 px")?;
+    app.press("id:Line style")?;
+    app.press("id:Dashed")?;
+    assert_eq!(app.screen().input_text(gap)?, Some("9"));
+    app.press("id:Close settings")?;
+    app.press_key("mod+z")?;
+    app.press("id:Stroke settings")?;
+    assert_eq!(app.screen().input_text(gap)?, Some("Mixed"));
+    Ok(())
+}
+
+fn profile_scene() -> Result<Headless, String> {
+    let mut app = stroke_scene()?;
+    // Resize the desktop window as well as the test surface.
+    app.set_viewport(nsh_core::geometry::Size::new(px(1440.), px(800.)))?;
+    Ok(app)
+}
+
+fn open_profile_editor(app: &mut Headless) -> Result<(), String> {
+    app.press("id:tool-false-0")?;
+    app.press("id:Width profile")?;
+    app.press("id:Edit width profile")?;
+    app.wait_for("id:50%")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn profile_tab_applies_to_mixed_selection_and_undo() -> Result<(), String> {
+    let mut app = profile_scene()?;
+    app.press("id:layer-4")?;
+    open_profile_editor(&mut app)?;
+    stroke_input(&mut app, "id:50%", "75")?;
+    app.press("id:Close settings")?;
+    app.press("id:tool-false-1")?;
+    app.press_key("mod+a")?;
+    app.press("id:Stroke settings")?;
+    app.press("id:Stroke tab-0")?;
+    app.press("id:Close settings")?;
+    app.press("id:layer-4")?;
+    open_profile_editor(&mut app)?;
+    assert_eq!(app.screen().input_text("id:50%")?, Some("100"));
+    app.press("id:Close settings")?;
+    app.press_key("mod+z")?;
+    app.press("id:layer-4")?;
+    app.press("id:Width profile")?;
+    app.press("id:Edit width profile")?;
+    assert_eq!(app.screen().input_text("id:50%")?, Some("75"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn profile_sample_multi_edit_preserves_neighbors() -> Result<(), String> {
+    let mut app = profile_scene()?;
+    app.press("id:layer-4")?;
+    open_profile_editor(&mut app)?;
+    stroke_input(&mut app, "id:25%", "35")?;
+    stroke_input(&mut app, "id:50%", "75")?;
+    app.press("id:Close settings")?;
+    app.press_key("mod+a")?;
+    app.press("id:Width profile")?;
+    app.press("id:Edit width profile")?;
+    assert_eq!(app.screen().input_text("id:50%")?, Some("Mixed"));
+    stroke_input(&mut app, "id:50%", "65")?;
+    stroke_input(&mut app, "id:50%", "65%")?;
+    assert_eq!(app.screen().input_text("id:50%")?, Some("65"));
+    assert_eq!(app.screen().input_text("id:25%")?, Some("Mixed"));
+    app.press("id:Close settings")?;
+    app.press_key("mod+z")?;
+    for (id, quarter, middle) in [("id:layer-4", "35", "75"), ("id:layer-5", "100", "100")] {
+        app.press(id)?;
+        app.press("id:Width profile")?;
+        app.press("id:Edit width profile")?;
+        assert_eq!(app.screen().input_text("id:25%")?, Some(quarter));
+        assert_eq!(app.screen().input_text("id:50%")?, Some(middle));
+        app.press("id:Close settings")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn profile_reselect_preserves_reversed_preset() -> Result<(), String> {
+    let mut app = profile_scene()?;
+    app.press("id:tool-false-0")?;
+    app.press("id:Width profile")?;
+    app.press("id:Width profile-1")?;
+    app.press("id:Reverse profile")?;
+    app.press("id:Width profile")?;
+    app.press("id:Width profile-1")?;
+    app.press("id:Width profile")?;
+    app.press("id:Edit width profile")?;
+    assert_eq!(app.screen().input_text("id:0%")?, Some("0"));
+    assert_eq!(app.screen().input_text("id:100%")?, Some("100"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn profile_tall_window_after_resize() -> Result<(), String> {
+    let mut app = profile_scene()?;
+    app.set_viewport(nsh_core::geometry::Size::new(px(1440.), px(1400.)))?;
+    app.press("id:tool-false-0")?;
+    for x in [6., 40., 76.] {
+        app.press_at("id:Width profile", point(px(x), px(12.)))?;
+        app.press("id:Width profile-1")?;
+    }
+    app.press("id:Width profile")?;
+    app.press("id:Edit width profile")?;
+    assert_eq!(app.screen().input_text("id:50%")?, Some("50"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn profile_dynamic_tab_preserves_custom_curve_and_converts_brush() -> Result<(), String> {
+    let mut app = profile_scene()?;
+    app.press("id:layer-5")?;
+    open_profile_editor(&mut app)?;
+    stroke_input(&mut app, "id:50%", "73")?;
+    app.press("id:Close settings")?;
+    app.press("id:tool-false-1")?;
+    app.press("id:layer-4")?;
+    app.press("id:Stroke settings")?;
+    app.press("id:Stroke tab-2")?;
+    app.press("id:Close settings")?;
+    app.press_key("mod+a")?;
+    app.press("id:Stroke settings")?;
+    app.press("id:Stroke tab-1")?;
+    app.press("id:Close settings")?;
+    app.press("id:tool-false-0")?;
+    for (id, middle) in [("id:layer-4", "100"), ("id:layer-5", "73")] {
+        app.press(id)?;
+        app.press("id:Width profile")?;
+        app.press("id:Edit width profile")?;
+        assert_eq!(app.screen().input_text("id:50%")?, Some(middle));
+        app.press("id:Close settings")?;
+    }
+    Ok(())
+}
+
+fn choose_stroke_option(app: &mut Headless, name: &str, choice: usize) -> Result<(), String> {
+    app.press(&format!("id:{name}"))?;
+    app.press(&format!("id:{name}-{choice}"))
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_position_mixed_and_undo() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    app.press("id:layer-4")?;
+    choose_stroke_option(&mut app, "Stroke position", 2)?;
+    app.press_key("mod+a")?;
+    assert!(app.shows("Mixed"));
+    choose_stroke_option(&mut app, "Stroke position", 0)?;
+    assert!(app.shows("Inside"));
+    assert!(!app.shows("Mixed"));
+    app.press_key("mod+z")?;
+    assert!(app.shows("Mixed"));
+    for (id, position) in [("id:layer-4", "Outside"), ("id:layer-5", "Inside")] {
+        app.press(id)?;
+        assert!(app.shows(position));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_sides_mixed_and_undo() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    app.press("id:layer-4")?;
+    choose_stroke_option(&mut app, "Stroke sides", 1)?;
+    app.press_key("mod+a")?;
+    let mixed = "id:Stroke sides mixed";
+    assert_eq!(app.screen().count(mixed)?, 1);
+    choose_stroke_option(&mut app, "Stroke sides", 0)?;
+    assert_eq!(app.screen().count(mixed)?, 0);
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().count(mixed)?, 1);
+    app.press("id:tool-false-0")?;
+    assert_eq!(app.screen().count(mixed)?, 1);
+    choose_stroke_option(&mut app, "Stroke sides", 1)?;
+    assert_eq!(app.screen().count(mixed)?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_menu_repeat_preserves_redo() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    for (name, choice) in [("Stroke position", 1), ("Stroke sides", 4)] {
+        choose_stroke_option(&mut app, name, choice)?;
+        stroke_input(&mut app, "id:Stroke weight", "3.125")?;
+        app.press_key("mod+z")?;
+        choose_stroke_option(&mut app, name, choice)?;
+        app.press_key("mod+shift+z")?;
+        assert_eq!(
+            app.screen().input_text("id:Stroke weight")?,
+            Some("3.125"),
+            "{name}"
+        );
+        app.press_key("mod+z")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_sides_ignore_ellipse_in_selection() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    for (key, x) in [("o", 190.), ("r", 390.)] {
+        app.press_key(key)?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+        app.press("id:Add stroke")?;
+        assert_eq!(
+            app.screen().count("id:Stroke sides")?,
+            usize::from(key == "r")
+        );
+    }
+    choose_stroke_option(&mut app, "Stroke sides", 2)?;
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().count("id:Stroke sides mixed")?, 0);
+    stroke_input(&mut app, "id:Stroke weight", "4")?;
+    app.press_key("mod+z")?;
+    choose_stroke_option(&mut app, "Stroke sides", 2)?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text("id:Stroke weight")?, Some("4"));
+    Ok(())
+}
+
+fn paint_selection_scene() -> Result<Headless, String> {
+    let mut app = profile_scene()?;
+    app.press("id:tool-false-0")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_blend_mixed_and_undo() -> Result<(), String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:Blend mode")?;
+    app.press("Multiply")?;
+    app.press_key("mod+a")?;
+    assert!(app.shows("Mixed"));
+    app.press("id:Blend mode")?;
+    app.press("id:Blend mode-0")?;
+    assert!(app.shows("Pass through"));
+    app.press_key("mod+z")?;
+    assert!(app.shows("Mixed"));
+    for (id, mode) in [("id:layer-4", "Multiply"), ("id:layer-5", "Pass through")] {
+        app.press(id)?;
+        assert!(app.shows(mode));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_repeat_blend_keeps_redo() -> Result<(), String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:Blend mode")?;
+    app.press("Multiply")?;
+    app.press_key("mod+z")?;
+    app.press("id:Blend mode")?;
+    app.press("id:Blend mode-0")?;
+    app.press_key("mod+shift+z")?;
+    assert!(app.shows("Multiply"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_repeat_solid_keeps_redo() -> Result<(), String> {
+    let mut app = paint_selection_scene()?;
+    stroke_input(&mut app, "id:Opacity", "43")?;
+    app.press_key("mod+z")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-0")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text("id:Opacity")?, Some("43%"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_reopen_gradient_preserves_radial_stops() -> Result<(), String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-1")?;
+    app.press("id:paint-type-2")?;
+    assert_eq!(app.screen().count("id:Gradient angle")?, 0);
+    app.press("id:Add stop")?;
+    stroke_input(&mut app, "id:Picker hex", "19ACFE")?;
+    app.press("id:Close color")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-1")?;
+    assert_eq!(app.screen().count("id:Gradient angle")?, 0);
+    use nsh_testing::{TouchAction, TouchPointer};
+    app.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:Gradient ramp".into(),
+                position: Some(point(px(104.), px(12.))),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    assert_eq!(app.screen().input_text("id:Stop position")?, Some("50"));
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("19ACFE"));
+    app.press("id:paint-type-1")?;
+    app.wait_for("id:Gradient angle")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_gradient_only_converts_solid_layers() -> Result<(), String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-1")?;
+    app.press("id:paint-type-2")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+a")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-1")?;
+    app.press("id:Close color")?;
+    assert!(app.shows("100% · Mixed"));
+    for (id, kind) in [
+        ("id:layer-4", "100% · Radial"),
+        ("id:layer-5", "100% · Linear"),
+    ] {
+        app.press(id)?;
+        assert!(app.shows(kind), "{id} {kind}");
+    }
+    app.press_key("mod+z")?;
+    app.press("id:layer-4")?;
+    assert!(app.shows("100% · Radial"));
+    app.press("id:layer-5")?;
+    assert!(!app.shows("100% · Linear"));
+    Ok(())
+}
+
+fn linear_gradient_scene() -> Result<Headless, String> {
+    let mut app = paint_selection_scene()?;
+    for (id, angle) in [("id:layer-4", "30"), ("id:layer-5", "315")] {
+        app.press(id)?;
+        app.press("id:Fill type")?;
+        app.press("id:Fill type-1")?;
+        stroke_input(&mut app, "id:Gradient angle", angle)?;
+        assert_eq!(app.screen().input_text("id:Gradient angle")?, Some(angle));
+        app.press("id:Close color")?;
+    }
+    app.press_key("mod+a")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_angle_multi_edit_and_undo() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    let angle = "id:Gradient angle";
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text(angle)?, Some("Mixed"));
+    stroke_input(&mut app, angle, "-90°")?;
+    assert_eq!(app.screen().input_text(angle)?, Some("270"));
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    for (id, expected) in [("id:layer-4", "30"), ("id:layer-5", "315")] {
+        app.press(id)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(app.screen().input_text(angle)?, Some(expected));
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_angle_equivalent_input_keeps_redo() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-5")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Rotate gradient")?;
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("45"));
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Gradient angle", "-45°")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("45"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_angle_rotate_records_key_without_changing_base() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Rotate gradient")?;
+    app.press("id:Close color")?;
+    for (time, expected) in [("id:time-0", "30"), ("id:time-1000", "120")] {
+        app.press(time)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(
+            app.screen().input_text("id:Gradient angle")?,
+            Some(expected),
+            "{time}"
+        );
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_angle_rotate_each_layer_and_record_shared_angle() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    let angle = "id:Gradient angle";
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Rotate gradient")?;
+    app.press("id:Close color")?;
+    for (id, expected) in [("id:layer-4", "120"), ("id:layer-5", "45")] {
+        app.press(id)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(app.screen().input_text(angle)?, Some(expected));
+        app.press("id:Close color")?;
+    }
+    app.press_key("mod+a")?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, angle, "75°")?;
+    app.press("id:Close color")?;
+    for (time, expected) in [("id:time-0", "Mixed"), ("id:time-1000", "75")] {
+        app.press(time)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(app.screen().input_text(angle)?, Some(expected), "{time}");
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_angle_reverse_restores_stop_on_undo() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-5")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Add stop")?;
+    stroke_input(&mut app, "id:Stop position", "25")?;
+    stroke_input(&mut app, "id:Picker hex", "1166BB")?;
+    stroke_input(&mut app, "id:Picker opacity", "43")?;
+    app.press("id:Reverse gradient")?;
+    assert_eq!(app.screen().input_text("id:Stop position")?, Some("75"));
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Fill color")?;
+    use nsh_testing::{TouchAction, TouchPointer};
+    app.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:Gradient ramp".into(),
+                position: Some(point(px(56.), px(12.))),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    assert_eq!(app.screen().input_text("id:Stop position")?, Some("25"));
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("1166BB"));
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("43"));
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("315"));
+    Ok(())
+}
+
+fn gradient_key_scene() -> Result<Headless, String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-5")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker hex", "114477")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker hex", "CC8833")?;
+    app.press("id:Close color")?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_key_reverse_preserves_base() -> Result<(), String> {
+    let mut app = gradient_key_scene()?;
+    app.press("id:Reverse gradient")?;
+    app.press("id:Close color")?;
+    for (time, start, end) in [
+        ("id:time-0", "114477", "CC8833"),
+        ("id:time-1000", "CC8833", "114477"),
+    ] {
+        app.press(time)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(
+            app.screen().input_text("id:Picker hex")?,
+            Some(start),
+            "{time}"
+        );
+        app.press("id:stop-1")?;
+        assert_eq!(
+            app.screen().input_text("id:Picker hex")?,
+            Some(end),
+            "{time}"
+        );
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_key_reselect_keeps_sampled_color() -> Result<(), String> {
+    let mut app = gradient_key_scene()?;
+    stroke_input(&mut app, "id:Picker hex", "4477BB")?;
+    app.press("id:stop-0")?;
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("4477BB"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_key_end_shows_sampled_opacity() -> Result<(), String> {
+    let mut app = gradient_key_scene()?;
+    stroke_input(&mut app, "id:Picker opacity", "42")?;
+    app.press("id:stop-1")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("42"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_key_multi_reverse_protects_asymmetric_stops() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Add stop")?;
+    stroke_input(&mut app, "id:Stop position", "25")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+a")?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    assert!(app.press("id:Reverse gradient").is_err());
+    app.press("id:Rotate gradient")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_key_symmetric_reverse_preserves_redo() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-5")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker hex", "114477")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker hex", "114477")?;
+    app.press("id:Rotate gradient")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Reverse gradient")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("45"));
+    Ok(())
+}
+
+fn mixed_gradient_scene() -> Result<Headless, String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "81")?;
+    app.press("id:Close color")?;
+    app.press("id:layer-5")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-1")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+a")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_multi_end_does_not_fade_solid() -> Result<(), String> {
+    let mut app = mixed_gradient_scene()?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker opacity", "37")?;
+    app.press("id:Close color")?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("81"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_multi_key_end_does_not_fade_solid() -> Result<(), String> {
+    let mut app = mixed_gradient_scene()?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker opacity", "37")?;
+    app.press("id:Close color")?;
+    app.press("id:layer-4")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("81"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_multi_opacity_targets_individual_endpoints() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "63")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker opacity", "29")?;
+    app.press("id:Close color")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("63"));
+        app.press("id:stop-1")?;
+        assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("29"));
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_multi_end_resolves_per_layer_and_undo() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    for (id, opacity) in [("id:layer-4", "17"), ("id:layer-5", "73")] {
+        app.press(id)?;
+        app.press("id:swatch-Fill color")?;
+        if id == "id:layer-4" {
+            app.press("id:Add stop")?;
+            stroke_input(&mut app, "id:Picker hex", "112233")?;
+        }
+        app.press("id:stop-1")?;
+        stroke_input(&mut app, "id:Picker opacity", opacity)?;
+        app.press("id:Close color")?;
+    }
+    app.press_key("mod+a")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:stop-1")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("73"));
+    stroke_input(&mut app, "id:Picker hex", "CC7799")?;
+    stroke_input(&mut app, "id:Picker opacity", "55")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    for (id, opacity) in [("id:layer-4", "17"), ("id:layer-5", "73")] {
+        app.press(id)?;
+        app.press("id:swatch-Fill color")?;
+        app.press("id:stop-1")?;
+        assert_eq!(app.screen().input_text("id:Picker hex")?, Some("CC7799"));
+        assert_eq!(app.screen().input_text("id:Picker opacity")?, Some(opacity));
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_multi_repeat_end_keeps_redo() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker opacity", "42")?;
+    stroke_input(&mut app, "id:Picker opacity", "85")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker opacity", "42")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:stop-1")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("85"));
     Ok(())
 }

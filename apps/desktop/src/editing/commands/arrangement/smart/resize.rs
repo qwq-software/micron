@@ -62,6 +62,21 @@ impl Editor {
     }
 }
 
+// Anchors are local to each marked layer. Rotate the change in the
+// centre-to-anchor vector, then convert the centre back to a layer origin.
+fn anchor_shift(layer: &Layer, before: [f64; 2], anchor: [f64; 2]) -> [f64; 2] {
+    let [dw, dh] = [before[0] - layer.exact(2), before[1] - layer.exact(3)];
+    let [ax, ay] = anchor;
+    if layer.angle % 360 == 0 || anchor == [0.5; 2] {
+        return [ax * dw, ay * dh];
+    }
+    let (s, c) = f64::from(layer.angle.rem_euclid(360))
+        .to_radians()
+        .sin_cos();
+    let (x, y) = ((ax - 0.5) * dw, (ay - 0.5) * dh);
+    [dw * 0.5 + c * x - s * y, dh * 0.5 + s * x + c * y]
+}
+
 impl SmartResize {
     pub(crate) fn preview(
         &self,
@@ -120,10 +135,7 @@ impl SmartResize {
                         }
                     }
                 }
-                shifts.insert(
-                    id,
-                    std::array::from_fn(|a| anchor[a] * (size[a] - layer.exact(a + 2))),
-                );
+                shifts.insert(id, anchor_shift(layer, size, anchor));
             }
             for plan in self.plans.iter().flatten() {
                 plan.resize_offsets(ls, &mut shifts);

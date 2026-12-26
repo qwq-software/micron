@@ -2,8 +2,25 @@ use super::*;
 
 // Freeform children use world coordinates. Moving the frame's edges must
 // leave the children's coordinates intact, even for constrained descendants.
-fn content_bounds(ls: &[Layer], ids: &[usize]) -> Option<[f64; 4]> {
-    let [x, y, w, h] = extent(ids.iter().map(|&i| &ls[i]).filter(|l| l.visible))?;
+fn content_bounds(ls: &[Layer], ids: &[usize], angle: i32) -> Option<[f64; 4]> {
+    let visible = ids.iter().map(|&i| &ls[i]).filter(|l| l.visible);
+    let angle = angle.rem_euclid(180);
+    let [x, y, w, h] = if angle == 0 {
+        extent(visible)?
+    } else {
+        // Fit in the frame's axes, then return its centre to world coordinates.
+        let (s, c) = axis_rotation(angle);
+        let [x, y, w, h] = edge_extent(visible.map(|child| {
+            let [x, y, w, h] = std::array::from_fn(|a| child.exact(a));
+            let (cx, cy) = (x + w / 2., y + h / 2.);
+            frame_edges(
+                [c * cx + s * cy - w / 2., -s * cx + c * cy - h / 2., w, h],
+                child.angle.rem_euclid(180) - angle,
+            )
+        }))?;
+        let (cx, cy) = (x + w / 2., y + h / 2.);
+        [c * cx - s * cy - w / 2., s * cx + c * cy - h / 2., w, h]
+    };
     if [x, y].iter().any(|n| n.round().abs() >= 10_000_000.) {
         return None;
     }
@@ -37,12 +54,16 @@ pub(crate) fn world_edges(l: &Layer) -> [f64; 4] {
     frame_edges(std::array::from_fn(|a| l.exact(a)), l.angle)
 }
 
-pub(crate) fn frame_edges([x, y, w, h]: [f64; 4], angle: i32) -> [f64; 4] {
-    let (s, c) = match angle.rem_euclid(180) {
+fn axis_rotation(angle: i32) -> (f64, f64) {
+    match angle.rem_euclid(180) {
         0 => (0., 1.),
         90 => (1., 0.),
         a => (a as f64).to_radians().sin_cos(),
-    };
+    }
+}
+
+pub(crate) fn frame_edges([x, y, w, h]: [f64; 4], angle: i32) -> [f64; 4] {
+    let (s, c) = axis_rotation(angle);
 
     let dx = (w * c.abs() + h * s.abs() - w) / 2.;
     let dy = (w * s.abs() + h * c.abs() - h) / 2.;
@@ -50,10 +71,13 @@ pub(crate) fn frame_edges([x, y, w, h]: [f64; 4], angle: i32) -> [f64; 4] {
 }
 
 pub(super) fn extent<'a>(layers: impl Iterator<Item = &'a Layer>) -> Option<[f64; 4]> {
+    edge_extent(layers.map(world_edges))
+}
+
+fn edge_extent(boxes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
     let mut low = [f64::INFINITY; 2];
     let mut high = [f64::NEG_INFINITY; 2];
-    for child in layers {
-        let edges = world_edges(child);
+    for edges in boxes {
         for a in 0..2 {
             low[a] = low[a].min(edges[a]);
             high[a] = high[a].max(edges[a + 2]);
@@ -76,7 +100,9 @@ impl Editor {
             return;
         }
         let children = self.children_of(i);
-        let bounds = self.layers.with(|ls| content_bounds(ls, &children));
+        let bounds = self
+            .layers
+            .with(|ls| content_bounds(ls, &children, before.angle));
         let Some([x, y, w, h]) = bounds else { return };
         if before.style.container {
             if !self.layers.with(|ls| {
@@ -110,12 +136,11 @@ impl Editor {
             next.override_fields(|l| {
                 l.x = x.round() as i32;
                 l.y = y.round() as i32;
-                l.w = l.bounded(0, w.round() as i32);
-                l.h = l.bounded(1, h.round() as i32);
+                l.set_fraction(0, x);
+                l.set_fraction(1, y);
+                resize_exact(l, 0, w);
+                resize_exact(l, 1, h);
                 l.style.sizing = [Fixed; 2];
-                for (a, v) in [x, y, w, h].into_iter().enumerate() {
-                    l.set_fraction(a, v)
-                }
             });
             if next == before {
                 return;
@@ -140,8 +165,11 @@ fn bounds_cover_rotation_fraction_and_ignore_hidden_children() {
     let mut hidden = Layer::new("hidden", 0);
     hidden.visible = false;
     let ls = [child, hidden];
-    assert_eq!(content_bounds(&ls, &[0, 1]), Some([-2.25, -10., 20., 40.]));
-    assert_eq!(content_bounds(&ls, &[1]), None);
+    assert_eq!(
+        content_bounds(&ls, &[0, 1], 0),
+        Some([-2.25, -10., 20., 40.])
+    );
+    assert_eq!(content_bounds(&ls, &[1], 0), None);
 }
 
 #[test]
@@ -198,4 +226,68 @@ fn page_fit_respects_nested_clips_but_selection_can_focus_the_child() {
     );
     ls[0].visible = false;
     assert_eq!(view_bounds(&ls, &[0, 1, 2], true, Default::default()), None);
+}
+
+#[cfg(test)]
+fn fit_scene(angle: i32, check: impl FnOnce(Editor)) {
+    let runtime = ui::element::Runtime::default();
+    let _guard = runtime.enter();
+    let (owner, ()) = ui::element::create_root(move || {
+        let ed = Editor::new(None);
+        let mut frame = Layer::new("Frame", 0);
+        frame.kind = 1;
+        frame.angle = angle;
+        frame.w = 300;
+        frame.h = 200;
+        let mut child = Layer::new("Child", 0);
+        child.w = 100;
+        child.h = 50;
+        child.x = 25;
+        child.y = 30;
+        child.parent = Some(0);
+        ed.layers.set(vec![frame, child]);
+        ed.order.set(vec![0, 1]);
+        ed.select(vec![0]);
+        check(ed);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn fit_frame_fractional_limits() {
+    fit_scene(0, |ed| {
+        ed.layers.update(|ls| {
+            ls[0].style.set_axis_limits(0, 0, 100);
+            ls[0].style.set_axis_limits(1, 50, 0);
+            ls[1].set_fraction(2, 100.25);
+            ls[1].set_fraction(3, 49.75);
+        });
+        ed.resize_to_fit();
+        assert_eq!([ed.get(0).exact(2), ed.get(0).exact(3)], [100., 50.]);
+    });
+}
+
+#[test]
+fn fit_frame_rotated_parent() {
+    fit_scene(90, |ed| {
+        let child = world_edges(&ed.get(1));
+        ed.resize_to_fit();
+        assert_eq!(world_edges(&ed.get(0)), child);
+        assert_eq!(world_edges(&ed.get(1)), child);
+        ed.history(false);
+        assert_eq!((ed.get(0).w, ed.get(0).h), (300, 200));
+        ed.history(true);
+        assert_eq!(world_edges(&ed.get(0)), child);
+    });
+}
+
+#[test]
+fn fit_frame_oblique_parent() {
+    fit_scene(-37, |ed| {
+        ed.layers.update(|ls| ls[1].angle = -37);
+        let child = world_edges(&ed.get(1));
+        ed.resize_to_fit();
+        assert_eq!(world_edges(&ed.get(0)), child);
+        assert_eq!(world_edges(&ed.get(1)), child);
+    });
 }

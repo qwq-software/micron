@@ -34,8 +34,11 @@ fn copies(source: &[Layer], group: &Layer, r: Repeat) -> Result<Vec<Layer>, &'st
             } else {
                 ((n * r.dx) as f64, (n * r.dy) as f64)
             };
-            item.translate_precise(dx, dy);
-            item.angle = (item.angle + angle) % 360;
+            placement::translate(&mut item, [dx, dy]);
+            item.angle = item.angle.saturating_add(angle);
+            if r.radial {
+                placement::rotate_keys(&mut item, angle, (s, c));
+            }
             item.parent = item.parent.map(|p| p + (n as usize - 1) * len);
             out.push(item);
         }
@@ -178,4 +181,52 @@ impl Editor {
             self.order.update(|order| order.extend(ids));
         })
     }
+}
+
+#[test]
+fn animated_repeat_carries_linear_and_radial_motion() {
+    let mut l = Layer::new("Tile", 0);
+    (l.x, l.y, l.w, l.h) = (10, 20, 20, 20);
+    let mut key = document::Key::from_layer(&l, 0);
+    key.x += 8;
+    l.style.keys.push(key);
+    let mut r = Repeat {
+        radial: false,
+        count: 4,
+        dx: 25,
+        dy: -12,
+        angle: 360,
+    };
+    let source = std::slice::from_ref(&l);
+    let linear = copies(source, &l, r).unwrap();
+    let k = linear[2].style.keys[0];
+    assert_eq!((k.x, k.y), (93, -16));
+    r.radial = true;
+    let radial = copies(source, &l, r).unwrap();
+    let k = radial[0].style.keys[0];
+    assert_eq!((k.x - radial[0].x, k.y - radial[0].y, k.angle), (0, 8, 90));
+    assert_eq!(l.style.keys[0], key);
+}
+
+#[test]
+fn animated_repeat_preserves_full_turns_and_pose_size() {
+    let mut l = Layer::new("Spin", 0);
+    (l.x, l.y, l.w, l.h) = (10, 20, 20, 20);
+    let mut key = document::Key::from_layer(&l, 0);
+    l.style.keys.push(key);
+    key.ms = 1000;
+    key.angle = 720;
+    key.w = 40;
+    l.style.keys.push(key);
+    let r = Repeat {
+        radial: true,
+        count: 4,
+        dx: 0,
+        dy: 0,
+        angle: 360,
+    };
+    let layers = copies(std::slice::from_ref(&l), &l, r).unwrap();
+    let mid = crate::motion::pose_at(&layers, &layers[0], 500);
+    assert_eq!(mid.angle, 450);
+    assert_eq!((mid.x, mid.y, mid.w), (5, 20, 30));
 }

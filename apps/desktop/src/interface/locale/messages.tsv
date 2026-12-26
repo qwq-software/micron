@@ -159,6 +159,7 @@ Cannot create exports directory	无法创建导出目录	無法建立匯出目�
 Cannot create or switch mode	无法创建或切换模式	無法建立或切換模式	モードを作成したり、切り換えたりすることはできません。	Kann den Modus nicht erstellen oder wechseln	Невозможно создать или переключить режим	Impossible de créer ou de changer de mode
 Cannot create workspace	无法创建工作区	無法建立工作區	ワークスペースを作成できません。	Kann keinen Workspace erstellen	Невозможно создать рабочее пространство	Impossible de créer un espace de travail
 Cannot delete the last page	无法删除最后一页	無法刪除最後一頁	最後のページを削除できません	Kann die letzte Seite nicht löschen	Невозможно удалить последнюю страницу	Impossible de supprimer la dernière page
+Cannot determine columns for overlapping layers	图层重叠，无法确定所属列	圖層重疊，無法確定所屬欄	レイヤーが重なっているため列を判別できません	Spalten überlappender Ebenen können nicht bestimmt werden	Не удалось определить столбцы для перекрывающихся слоёв	Impossible de déterminer les colonnes des calques superposés
 Cannot inspect workspace file	无法检查工作区文件	無法檢查工作區檔案	ワークスペースファイルを検査できません。	Kann die Workspace-Datei nicht überprüfen	Невозможно проверить файл рабочего пространства	Impossible d'inspecter le fichier espace de travail
 Cannot list workspace	无法列出工作区	無法列出工作區	ワークスペースをリストできない	Kann den Workspace nicht auflisten	Невозможно перечислить рабочее пространство	Impossible de lister l'espace de travail
 Cannot lock workspace	无法锁定工作区	無法鎖定工作區	ワークスペースをロックできません	Kann Arbeitsbereich nicht sperren	Невозможно заблокировать рабочее пространство	Impossible de verrouiller l'espace de travail

@@ -82,7 +82,11 @@ impl Editor {
             v.as_ref()
                 .is_some_and(|(old, t)| *old == ids && t.elapsed() < Duration::from_millis(480))
         });
-        self.translate_precise(x, y, !merge);
+        if let Err(reason) = self.translate_precise(x, y, !merge) {
+            self.ui.nudge.set(None);
+            self.notify(reason);
+            return;
+        }
         if !self.motion.recording() && (x != 0. || y != 0.) {
             self.nudge_sections();
         }
@@ -597,7 +601,7 @@ fn style_control(
                         if ed.ui.spacing_input.get() != Some((i, a)) {
                             return;
                         }
-                        let Some(n) = numeric::decimal(s) else {
+                        let Some(n) = numeric::decimal(s, "px") else {
                             invalid.set(true);
                             return;
                         };

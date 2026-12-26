@@ -7,7 +7,6 @@ enum Slot {
     Fill,
     Stroke,
     Paint(usize),
-    End,
     Stop(usize),
 }
 pub(crate) fn swatches(l: &Layer, mut add: impl FnMut(u32, i32)) {
@@ -16,11 +15,14 @@ pub(crate) fn swatches(l: &Layer, mut add: impl FnMut(u32, i32)) {
 fn colors(l: &Layer, mut emit: impl FnMut(Slot, Color)) {
     let s = &l.style;
     if l.filled && s.bitmap.is_none() {
-        emit(Slot::Fill, (l.fill, s.alpha));
-        if s.gradient != 0 {
-            emit(Slot::End, (s.end_color, s.alpha));
+        if s.gradient == 0 {
+            emit(Slot::Fill, (l.fill, s.alpha));
+        } else {
+            let mut stop = |n, c| emit(Slot::Stop(n), (c, paint::stop_opacity(l, n)));
+            stop(0, l.fill);
+            stop(s.stops.len() + 1, s.end_color);
             for (n, &(_, c)) in s.stops.iter().enumerate() {
-                emit(Slot::Stop(n), (c, s.alpha));
+                stop(n + 1, c);
             }
         }
     }
@@ -36,7 +38,7 @@ fn colors(l: &Layer, mut emit: impl FnMut(Slot, Color)) {
 
 // Pin the original channels for the entire picker gesture. Passing through another
 // swatch's value must not make its layers part of the edit.
-pub(crate) fn targets(ed: Editor, from: Color) -> impl Fn(u32, i32) + Copy {
+pub(crate) fn targets(ed: Editor, from: Color) -> Targets {
     let mut slots = HashMap::<usize, Vec<Slot>>::new();
     for i in ed.editable_branch() {
         if !ed.visible(i) || ed.ancestors_match(i, |_, p| p.locked) {
@@ -50,52 +52,61 @@ pub(crate) fn targets(ed: Editor, from: Color) -> impl Fn(u32, i32) + Copy {
             })
         });
     }
-    let slots = signal(slots);
-    move |c, a| {
-        slots.with_untracked(|slots| {
-            let ids = ed.layers.with_untracked(|ls| {
-                slots
-                    .keys()
-                    .copied()
-                    .filter(|&i| i < ls.len())
-                    .collect::<Vec<_>>()
-            });
-            if ids.is_empty() {
+    Targets(signal(slots))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Targets(Signal<HashMap<usize, Vec<Slot>>>);
+
+impl Targets {
+    pub(crate) fn contains(self, i: usize) -> bool {
+        self.0.with_untracked(|slots| slots.contains_key(&i))
+    }
+
+    pub(crate) fn apply(self, i: usize, l: &mut Layer, c: u32, a: i32) {
+        self.0.with_untracked(|slots| {
+            let Some(channels) = slots.get(&i) else {
                 return;
-            }
-            ed.modify_indexed(ids, |i, l| {
-                let l = &mut **l;
-                let s = &mut l.style;
-                for slot in &slots[&i] {
-                    match *slot {
-                        Slot::Fill => {
-                            l.fill = c;
-                            s.alpha = a
+            };
+            for &channel in channels {
+                match channel {
+                    Slot::Fill => {
+                        if l.fill != c {
+                            l.bindings.remove("Fill");
                         }
-                        Slot::End => {
-                            s.end_color = c;
-                            s.alpha = a
-                        }
-                        Slot::Stop(n) => {
-                            if let Some(stop) = s.stops.get_mut(n) {
-                                stop.1 = c;
-                                s.alpha = a
-                            }
-                        }
-                        Slot::Stroke => {
-                            s.stroke_color = c;
-                            s.stroke_alpha = a
-                        }
-                        Slot::Paint(n) => {
-                            if let Some(p) = s.paints.get_mut(n) {
-                                p.color = c;
-                                p.alpha = a
-                            }
+                        l.fill = c;
+                        l.style.alpha = a;
+                    }
+                    Slot::Stop(n) => paint::set_stop(l, n, c, a),
+                    Slot::Stroke => {
+                        l.style.stroke_color = c;
+                        l.style.stroke_alpha = a;
+                    }
+                    Slot::Paint(n) => {
+                        if let Some(p) = l.style.paints.get_mut(n) {
+                            p.color = c;
+                            p.alpha = a;
                         }
                     }
                 }
-            });
-        })
+            }
+        });
+    }
+
+    pub(crate) fn commit(self, ed: Editor, c: u32, a: i32) {
+        let ids = self.0.with_untracked(|slots| {
+            ed.layers.with_untracked(|ls| {
+                slots
+                    .keys()
+                    .copied()
+                    .filter(|&i| ls.get(i).is_some_and(|l| !l.locked))
+                    .collect::<Vec<_>>()
+            })
+        });
+        if !ids.is_empty() {
+            ed.checkpoint();
+            ed.modify_indexed(ids, |i, l| self.apply(i, l, c, a));
+        }
     }
 }
 
@@ -107,9 +118,7 @@ fn entry(ed: Editor, (c, a): Color) -> View {
     };
     let commit = move |color, alpha| {
         if (color, alpha) != (c, a) {
-            let write = targets(ed, (c, a));
-            ed.checkpoint();
-            write(color, alpha)
+            targets(ed, (c, a)).commit(ed, color, alpha)
         }
     };
     let field_value = move |alpha: bool| {
@@ -118,16 +127,11 @@ fn entry(ed: Editor, (c, a): Color) -> View {
             let Some(s) = draft.get() else { return };
             draft.set(None);
             if alpha {
-                if let Ok(n @ 0..=100) = s.trim().trim_end_matches('%').parse() {
+                if let Some(n @ 0..=100) = numeric::percent(&s) {
                     commit(c, n)
                 }
-            } else {
-                let hex = s.trim().trim_start_matches('#');
-                if hex.len() == 6
-                    && let Ok(n) = u32::from_str_radix(hex, 16)
-                {
-                    commit(n, a)
-                }
+            } else if let Some(n) = numeric::hex_color(&s, false) {
+                commit(n, a)
             }
         };
         input()

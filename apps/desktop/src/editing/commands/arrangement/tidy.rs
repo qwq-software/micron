@@ -111,9 +111,13 @@ fn tidy_positions(mut items: Vec<Item>, snap: bool) -> HashMap<usize, [f64; 2]> 
         }
         tracks.push((top, height));
     }
-    let dx = gap(rows
-        .iter()
-        .flat_map(|row| row.windows(2).map(|p| p[1].edges[0] - p[0].edges[2])))
+    // Measure from the same column widths used for placement. Otherwise
+    // narrower cells contribute phantom spacing on every subsequent tidy.
+    let dx = gap(rows.iter().flat_map(|row| {
+        row.windows(2)
+            .zip(&widths)
+            .map(|(pair, width)| pair[1].edges[0] - pair[0].edges[0] - width)
+    }))
     .max(0.);
     let dy = gap(tracks.windows(2).map(|p| p[1].0 - p[0].0 - p[0].1)).max(0.);
     let mut y = tracks[0].0;

@@ -47,23 +47,18 @@ impl Editor {
         let mut lines = Vec::new();
         if !plan.grid() {
             lines.push(plan.slots.clone());
-        } else {
+        } else if plan.axis == 0 {
             let mut start = 0;
             for &len in &plan.band_lengths {
-                let band = &plan.slots[start..start + len];
-                if plan.axis == 0 {
-                    lines.push(band.to_vec());
-                } else {
-                    // Only the vertical projection is regular. Transpose rows into columns.
-                    for (column, &item) in band.iter().enumerate() {
-                        if column == lines.len() {
-                            lines.push(Vec::new());
-                        }
-                        lines[column].push(item);
-                    }
-                }
+                lines.push(plan.slots[start..start + len].to_vec());
                 start += len;
             }
+        } else {
+            // A missing cell changes the row index of every following item.
+            // Use the same visual columns as horizontal smart selection.
+            let columns = group_bands(plan.slots.clone(), 0)
+                .ok_or("Cannot determine columns for overlapping layers")?;
+            lines.extend(columns.into_iter().map(|column| column.members));
         }
         let fallback = if axis == 0 {
             plan.value

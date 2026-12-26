@@ -275,7 +275,7 @@ fn smart_fields(ed: Editor) -> View {
                 let draft = signal(None::<String>);
                 let commit = move |s: &str| {
                     draft.set(None);
-                    if let Some(n) = numeric::decimal(s).filter(|n| *n >= 0.) {
+                    if let Some(n) = numeric::decimal(s, "px").filter(|n| *n >= 0.) {
                         if let Err(reason) = ed.set_smart_spacing(a, n, false) {
                             ed.notify(reason);
                         }

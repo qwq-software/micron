@@ -31,9 +31,21 @@ pub(super) fn grid_tracks(ed: Editor, i: usize) -> View {
     for (a, id) in ["Column tracks", "Row tracks"].into_iter().enumerate() {
         let invalid = signal(false);
         let value = move || {
-            ed.get(i).style.tracks.clone().unwrap_or_default()[a]
-                .iter()
-                .map(|&t| {
+            let layer = ed.get(i);
+            let Some(tracks) = &layer.style.tracks else {
+                return String::new();
+            };
+            // Match the solver's column count and implicit 1fr tracks without
+            // discarding explicit sizes during a temporary column reduction.
+            let axis = &tracks[a];
+            let count = if a == 0 && !axis.is_empty() {
+                layer.style.columns.clamp(1, 128) as usize
+            } else {
+                axis.len()
+            };
+            (0..count)
+                .map(|k| {
+                    let t = axis.get(k).copied().unwrap_or(-1);
                     if t < 0 {
                         format!("{}fr", -t)
                     } else {

@@ -619,3 +619,39 @@ fn font_auto_size_cache_tracks_indent_constraints_and_content() {
     l.measure_label();
     assert_eq!(measured, [l.exact(2), l.exact(3)]);
 }
+
+#[test]
+fn animated_layout_nested_reflow_moves_keys_once() {
+    let mut ls = tree();
+    ls[0].flow = 2;
+    ls[0].style.container = true;
+    ls[1].kind = 1;
+    ls[2].parent = Some(1);
+    for layer in &mut ls[1..] {
+        let k = document::Key::from_layer(layer, 0);
+        layer.style.keys.push(k);
+    }
+    solve(&mut ls, &[0, 1, 2], []);
+    assert_ne!(ls[1].x, 60);
+    for layer in &ls[1..] {
+        let key = layer.style.keys[0];
+        assert_eq!((key.x, key.y), (layer.x, layer.y));
+    }
+    let stable = ls.clone();
+    solve(&mut ls, &[0, 1, 2], []);
+    assert!(ls == stable);
+}
+
+#[test]
+fn animated_layout_constraints_preserve_motion_offsets() {
+    let mut ls = tree();
+    ls[1].style.constraints = [1, 2];
+    let mut k = document::Key::from_layer(&ls[1], 0);
+    k.x += 7;
+    k.y -= 4;
+    ls[1].style.keys.push(k);
+    solve(&mut ls, &[0, 1, 2], [(0, 260., 75.)]);
+    let child = &ls[1];
+    let k = child.style.keys[0];
+    assert_eq!((k.x - child.x, k.y - child.y), (7, -4));
+}

@@ -1228,3 +1228,170 @@ fn vector_pen_continue_and_remove_anchor() -> Result<(), String> {
     app.wait_for("id:object-5")?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn shape_parameters_units_and_undo() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    for (index, (name, field, valid, expected, invalid, original)) in [
+        ("Ellipse", "id:Arc start", "-45°", "315", "20%", "0"),
+        ("Ellipse", "id:Arc sweep", "-100/2%", "-50", "60°", "100"),
+        ("Ellipse", "id:Inner radius", "20%", "20", "45%%", "0"),
+        ("Star", "id:Ratio", "42.7%", "42.7", "33°", "38.2"),
+        ("Polygon", "id:Count", "3+4", "7", "6%", "3"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.press("id:tool-menu-2")?;
+        app.press(name)?;
+        app.drag("id:canvas", point(px(160.), px(120.)), Default::default())?;
+        for (input, result) in [(valid, expected), (invalid, "Invalid")] {
+            app.clear(field)?;
+            app.type_text(field, input)?;
+            app.submit(field)?;
+            assert_eq!(
+                app.screen().input_text(field)?,
+                Some(result),
+                "{field} {input}"
+            );
+        }
+        app.press_key("mod+z")?;
+        app.press_key("escape")?;
+        app.press(&format!("id:layer-{}", 4 + index))?;
+        assert_eq!(app.screen().input_text(field)?, Some(original));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn shape_parameters_multi_edit_preserves_other_axes() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    let edit = |app: &mut Headless, field: &str, input: &str| -> Result<(), String> {
+        app.clear(field)?;
+        app.type_text(field, input)?;
+        app.submit(field)
+    };
+    for (x, start) in [(190., "10"), (390., "30")] {
+        app.press_key("o")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+        edit(&mut app, "id:Arc start", start)?;
+    }
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().input_text("id:Arc start")?, Some("Mixed"));
+    edit(&mut app, "id:Arc sweep", "65%")?;
+    assert_eq!(app.screen().input_text("id:Arc sweep")?, Some("65"));
+    edit(&mut app, "id:Arc start", "180°")?;
+    app.press_key("mod+z")?;
+    for (layer, start) in [("id:layer-4", "10"), ("id:layer-5", "30")] {
+        app.press(layer)?;
+        assert_eq!(app.screen().input_text("id:Arc start")?, Some(start));
+        assert_eq!(app.screen().input_text("id:Arc sweep")?, Some("65"));
+    }
+    Ok(())
+}
+
+const SWAP_TIPS: &str = "id:Swap start and end points";
+
+fn endpoint_scene() -> Result<Headless, String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    app.press_key("shift+l")?;
+    app.drag("id:canvas", point(px(160.), px(-120.)), Default::default())?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 1);
+    app.press_key("l")?;
+    app.drag("id:canvas", point(px(120.), px(80.)), Default::default())?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 0);
+    Ok(app)
+}
+
+fn choose_tip(app: &mut Headless, side: &str, tip: usize) -> Result<(), String> {
+    app.press(&format!("id:{side} point"))?;
+    app.press(&format!("id:{side} point-{tip}"))
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn endpoint_swap_available_when_primary_is_symmetric() -> Result<(), String> {
+    let mut app = endpoint_scene()?;
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 1);
+    app.press(SWAP_TIPS)?;
+    app.press("id:layer-5")?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 0);
+    app.press("id:layer-4")?;
+    choose_tip(&mut app, "Start", 0)?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 0);
+    app.press_key("mod+z")?;
+    app.press_key("mod+z")?;
+    app.press("id:layer-4")?;
+    choose_tip(&mut app, "End", 0)?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn endpoint_repeat_preserves_redo() -> Result<(), String> {
+    let mut app = endpoint_scene()?;
+    choose_tip(&mut app, "End", 7)?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 1);
+    app.press_key("mod+z")?;
+    choose_tip(&mut app, "End", 0)?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn endpoint_mixed_one_side_keeps_other_tips() -> Result<(), String> {
+    let mut app = endpoint_scene()?;
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().count("id:End point mixed")?, 1);
+    assert_eq!(app.screen().count("id:Start point mixed")?, 0);
+    choose_tip(&mut app, "Start", 3)?;
+    assert_eq!(app.screen().count("id:End point mixed")?, 1);
+    app.press("id:layer-4")?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 0);
+    app.press("id:layer-5")?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 1);
+    app.press_key("mod+a")?;
+    choose_tip(&mut app, "End", 3)?;
+    assert_eq!(app.screen().count("id:End point mixed")?, 0);
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 0);
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().count("id:End point mixed")?, 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn endpoint_edit_preserves_shared_cap_on_opposite_side() -> Result<(), String> {
+    let mut app = endpoint_scene()?;
+    app.press("id:tool-false-0")?;
+    app.press("id:Round cap")?;
+    choose_tip(&mut app, "Start", 7)?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 1);
+    app.press(SWAP_TIPS)?;
+    choose_tip(&mut app, "End", 1)?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 0);
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().count(SWAP_TIPS)?, 1);
+    Ok(())
+}

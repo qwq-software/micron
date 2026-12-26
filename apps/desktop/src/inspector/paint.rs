@@ -44,6 +44,47 @@ const TIPS: [&str; 8] = [
     "Circle arrow",
     "Diamond arrow",
 ];
+pub(super) fn line_tips(l: &Layer) -> Option<[usize; 2]> {
+    (l.points.len() >= 2 && !l.closed_outline())
+        .then_some(l.style.endpoints.unwrap_or([l.style.cap; 2]))
+}
+
+pub(super) fn common_tip(ed: Editor, side: usize) -> Option<usize> {
+    common_paint_value(ed, |l| line_tips(l).map(|tips| tips[side]))
+}
+
+pub(super) fn stroke_side(l: &Layer) -> Option<usize> {
+    (l.points.is_empty() && !matches!(l.kind, 4 | 7) && l.style.contours.is_none())
+        .then_some(l.style.stroke_side)
+}
+
+pub(super) fn common_position(ed: Editor) -> Option<usize> {
+    common_paint_value(ed, |l| Some(l.style.stroke_position))
+}
+
+pub(super) fn common_side(ed: Editor) -> Option<usize> {
+    common_paint_value(ed, stroke_side)
+}
+
+// Unsupported shapes do not participate in the displayed value or the edit.
+pub(super) fn common_paint_value<T: PartialEq>(
+    ed: Editor,
+    read: impl Fn(&Layer) -> Option<T>,
+) -> Option<T> {
+    ed.layers.with(|layers| {
+        ed.others.with(|others| {
+            let mut values = ed
+                .selected
+                .get()
+                .into_iter()
+                .chain(others.iter().copied())
+                .filter_map(|i| read(layers.get(i)?));
+            let first = values.next()?;
+            values.all(|n| n == first).then_some(first)
+        })
+    })
+}
+
 pub fn tip_icon(side: usize, n: usize) -> &'static str {
     [
         [
@@ -76,7 +117,7 @@ const STROKE_TYPES: [&str; 3] = ["Basic stroke", "Dynamic stroke", "Brush stroke
 fn paint_icon(name: &str) -> &'static str {
     match name {
         "Solid" => glyph!("paint-solid"),
-        "Gradient" => glyph!("paint-gradient"),
+        "Gradient" | "Linear" => glyph!("paint-gradient"),
         "Mesh gradient" => glyph!("layout-grid"),
         "Radial" => glyph!("paint-radial"),
         "Pattern" => glyph!("paint-pattern"),
@@ -102,6 +143,16 @@ fn fill_type(l: &Layer) -> usize {
     } else {
         usize::from(l.style.gradient != 0)
     }
+}
+
+pub(super) fn common_fill_name(ed: Editor) -> Option<&'static str> {
+    common_paint_value(ed, |l| {
+        Some(match fill_type(l) {
+            1 if l.style.gradient == 2 => "Radial",
+            1 => "Linear",
+            index => FILL_TYPES[index],
+        })
+    })
 }
 
 fn set_type(ed: Editor, i: usize, name: &str) {
@@ -147,30 +198,29 @@ fn set_type(ed: Editor, i: usize, name: &str) {
             ed.popup.set("Effect settings");
         }
         "Blend mode" => ed.popup.set("Blend mode"),
-        "Solid" | "Gradient" | "Radial" => {
-            let gradient = match name {
-                "Gradient" => 1,
+        "Solid" | "Gradient" | "Linear" | "Radial" => {
+            // The fill menu chooses a category. Only the picker chooses a specific gradient.
+            let gradient = |l: &Layer| match name {
+                "Gradient" if fill_type(l) == 1 => l.style.gradient,
+                "Gradient" | "Linear" => 1,
                 "Radial" => 2,
                 _ => 0,
             };
-            let l = ed.get(i);
-            if !l.filled
-                || l.style.bitmap.is_some()
-                || l.style.gradient != gradient
-                || !ed.others.with(Vec::is_empty)
-            {
-                ed.mutate(|l| {
+            ed.edit_matching(
+                |l| !l.filled || l.style.bitmap.is_some() || l.style.gradient != gradient(l),
+                |l| {
+                    let kind = gradient(l);
                     l.filled = true;
                     l.style.bitmap = None;
                     l.style.image_mode = 0;
-                    if gradient == 0 {
+                    if kind == 0 {
                         l.style.clear_stops()
                     } else {
                         l.bindings.remove("Fill");
                     }
-                    l.style.gradient = gradient;
-                });
-            }
+                    l.style.gradient = kind;
+                },
+            );
             ed.popup.set("Fill paint");
         }
         _ => {
@@ -190,14 +240,17 @@ pub(super) fn stroke_type(l: &Layer) -> usize {
     }
 }
 pub(super) fn set_stroke_type(ed: Editor, n: usize) {
-    ed.mutate(|l| {
-        if n == 0 || l.supports_profile() {
+    ed.edit_matching(
+        |l| (n == 0 || l.supports_profile()) && (!l.stroke || stroke_type(l) != n),
+        |l| {
             l.stroke = true;
-            l.style.width_points.clear();
-            l.style.width_profile = [0, 4, 3][n];
-            l.style.width_reversed = false;
-        }
-    })
+            if stroke_type(l) != n {
+                l.style.width_points.clear();
+                l.style.width_profile = [0, 4, 3][n];
+                l.style.width_reversed = false;
+            }
+        },
+    )
 }
 
 pub fn choices(ed: Editor, menu: &'static str) -> View {
@@ -212,7 +265,10 @@ pub fn choices(ed: Editor, menu: &'static str) -> View {
     let endpoint = matches!(menu, "Start point" | "End point");
     let side = usize::from(menu == "End point");
     let (opts, current): (&[&'static str], usize) = match menu {
-        "Fill type" => (&FILL_TYPES, fill_type(&l)),
+        "Fill type" => (
+            &FILL_TYPES,
+            common_paint_value(ed, |l| Some(fill_type(l))).unwrap_or(usize::MAX),
+        ),
         "Stroke type" => (
             if l.supports_profile() {
                 &STROKE_TYPES
@@ -227,15 +283,15 @@ pub fn choices(ed: Editor, menu: &'static str) -> View {
                 .and_then(|k| l.style.effect_at(k))
                 .map_or(usize::MAX, |fx| fx.effect),
         ),
-        "Start point" | "End point" => (&TIPS, l.style.endpoints.unwrap_or([l.style.cap; 2])[side]),
+        "Start point" | "End point" => (&TIPS, common_tip(ed, side).unwrap_or(usize::MAX)),
         "End points" => (&CAPS, l.style.cap),
         "Stroke sides" => (
             &["All sides", "Top", "Right", "Bottom", "Left"],
-            l.style.stroke_side,
+            common_side(ed).unwrap_or(usize::MAX),
         ),
         "Width profile" => return profile_menu(ed, &l),
 
-        "Stroke position" => (&POS, l.style.stroke_position),
+        "Stroke position" => (&POS, common_position(ed).unwrap_or(usize::MAX)),
         _ => (&GUIDES, l.style.guide),
     };
     let effects = menu == "Effect type";
@@ -309,6 +365,33 @@ pub fn choices(ed: Editor, menu: &'static str) -> View {
                                 return;
                             }
                             ed.popup.set("");
+                            if endpoint {
+                                ed.edit_matching(
+                                    |l| line_tips(l).is_some_and(|tips| tips[side] != n),
+                                    |l| {
+                                        let mut tips =
+                                            l.style.endpoints.unwrap_or([l.style.cap; 2]);
+                                        tips[side] = n;
+                                        l.style.endpoints = Some(tips);
+                                        l.style.cap = 0;
+                                    },
+                                );
+                                return;
+                            }
+                            if menu == "Stroke sides" {
+                                ed.edit_matching(
+                                    |l| stroke_side(l).is_some_and(|side| side != n),
+                                    |l| l.style.stroke_side = n,
+                                );
+                                return;
+                            }
+                            if menu == "Stroke position" {
+                                ed.edit_matching(
+                                    |l| l.style.stroke_position != n,
+                                    |l| l.style.stroke_position = n,
+                                );
+                                return;
+                            }
                             ed.mutate(|l| match menu {
                                 "Effect type" => {
                                     if let Some(k) = index {
@@ -320,19 +403,10 @@ pub fn choices(ed: Editor, menu: &'static str) -> View {
                                         l.add_effect(n)
                                     }
                                 }
-                                "Start point" | "End point" => {
-                                    let mut tips = l.style.endpoints.unwrap_or([l.style.cap; 2]);
-                                    tips[side] = n;
-                                    l.style.endpoints = Some(tips);
-                                    l.style.cap = 0;
-                                }
                                 "End points" => {
                                     l.style.cap = n;
                                     l.style.endpoints = None;
                                 }
-                                "Stroke sides" => l.style.stroke_side = n,
-
-                                "Stroke position" => l.style.stroke_position = n,
                                 _ => {
                                     l.guide = true;
                                     l.style.guide = n
@@ -376,7 +450,15 @@ fn hex((h, s, v): (f32, f32, f32)) -> u32 {
         (c << 8) | (255. * v * (1. - s * k.min(4. - k).clamp(0., 1.))).round() as u32
     })
 }
-fn update(ed: Editor, mode: &str, c: u32, a: i32) {
+// Picker controls edit one channel unless a palette swatch specifies both.
+// Keep preview, keyframe recording and document edits on the same path.
+#[derive(Clone, Copy, PartialEq)]
+enum Channel {
+    Color,
+    Alpha,
+    Both,
+}
+fn update(ed: Editor, mode: &str, c: u32, a: i32, channel: Channel) {
     if mode == "Brush paint" {
         if let Some(b) = ed.brush() {
             b.update(|v| {
@@ -387,41 +469,55 @@ fn update(ed: Editor, mode: &str, c: u32, a: i32) {
         return;
     }
     if mode == "Page paint" {
-        ed.backgrounds.update(|b| {
-            let p = &mut b[ed.page.get()];
-            p.color = c;
-            p.opacity = a as u8;
-        });
-        return;
-    }
-    if ed.motion.recording() && matches!(mode, "Stroke paint" | "Fill paint" | "End paint") {
-        ed.record_pose(ed.ids(), false, |l| {
-            if mode == "End paint" {
-                l.style.end_color = c
-            } else if mode == "Stroke paint" {
-                l.style.stroke_color = c;
-                l.style.stroke_alpha = a
-            } else {
-                l.fill = c;
-                l.style.alpha = a
+        ed.set_background(|p| {
+            if channel != Channel::Alpha {
+                p.color = c;
+            }
+            if channel != Channel::Color {
+                p.opacity = a as u8;
             }
         });
         return;
     }
-    ed.modify_selected(|l| apply_layer(l, mode, c, a))
+    if ed.motion.recording() && matches!(mode, "Stroke paint" | "Fill paint" | "End paint") {
+        ed.record_pose(ed.ids(), true, |l| apply_layer(l, mode, c, a, channel));
+        return;
+    }
+    ed.edit_matching(
+        |l| {
+            let (color, alpha) = match mode {
+                "Stroke paint" => (l.style.stroke_color, l.style.stroke_alpha),
+                "End paint" => (l.style.end_color, l.style.alpha),
+                "Accent paint" => (l.accent, a),
+                _ => (l.fill, l.style.alpha),
+            };
+            (channel != Channel::Color && a != alpha)
+                || (channel != Channel::Alpha
+                    && (color != c
+                        || (mode == "Fill paint" && (!l.filled || l.style.bitmap.is_some()))
+                        || (mode == "Stroke paint" && !l.stroke)))
+        },
+        |l| apply_layer(l, mode, c, a, channel),
+    );
 }
-fn apply_layer(l: &mut Layer, mode: &str, c: u32, a: i32) {
+fn apply_layer(l: &mut Layer, mode: &str, c: u32, a: i32, channel: Channel) {
+    if channel != Channel::Color {
+        match mode {
+            "Stroke paint" => l.style.stroke_alpha = a,
+            "Accent paint" => (),
+            _ => l.style.alpha = a,
+        }
+    }
+    if channel == Channel::Alpha {
+        return;
+    }
     match mode {
         "Stroke paint" => {
             l.style.stroke_color = c;
             l.stroke = true;
-            l.style.stroke_alpha = a
         }
         "Accent paint" => l.accent = c,
-        "End paint" => {
-            l.style.end_color = c;
-            l.style.alpha = a
-        }
+        "End paint" => l.style.end_color = c,
         _ => {
             if mode == "Fill paint" && l.style.bitmap.take().is_some() {
                 l.style.gradient = 0;
@@ -433,7 +529,6 @@ fn apply_layer(l: &mut Layer, mode: &str, c: u32, a: i32) {
             }
             l.fill = c;
             l.filled = true;
-            l.style.alpha = a
         }
     }
 }
@@ -461,11 +556,16 @@ pub(crate) struct Preview {
     pub popup: &'static str,
     mode: &'static str,
     stack: Option<(usize, usize)>,
-    stop: Option<usize>,
+    stop: Option<StopTarget>,
+    channel: Channel,
+    selection: Option<properties::selection::Targets>,
     color: u32,
     alpha: i32,
 }
 impl Preview {
+    pub fn includes_descendant(self, i: usize) -> bool {
+        self.selection.is_some_and(|targets| targets.contains(i))
+    }
     pub fn page_color(self) -> Option<(u32, u8)> {
         (self.mode == "Page paint").then_some((self.color, self.alpha as u8))
     }
@@ -473,16 +573,18 @@ impl Preview {
         if self.mode == "Page paint" {
             return;
         }
-        if let Some((target, n)) = self.stack {
+        if let Some(targets) = self.selection {
+            targets.apply(i, l, self.color, self.alpha);
+        } else if let Some((target, n)) = self.stack {
             if i == target
                 && let Some(p) = l.style.paints.get_mut(n)
             {
                 (p.color, p.alpha) = (self.color, self.alpha);
             }
-        } else if let Some(n) = self.stop {
-            set_stop(l, n, self.color, self.alpha);
+        } else if let Some(stop) = self.stop {
+            stop.apply(l, self.color, self.alpha, self.channel);
         } else {
-            apply_layer(l, self.mode, self.color, self.alpha)
+            apply_layer(l, self.mode, self.color, self.alpha, self.channel)
         }
     }
 }
@@ -567,6 +669,61 @@ fn gradient_drag_crosses_stop_with_alpha() {
     assert_eq!(l.style.stops.len(), 2);
 }
 
+// A shared endpoint has a different index on each selected gradient.
+#[derive(Clone, Copy, PartialEq)]
+struct StopTarget {
+    mode: &'static str,
+    active: Option<usize>,
+    recording: bool,
+}
+
+impl StopTarget {
+    fn opacity(self, l: &Layer) -> i32 {
+        stop_opacity(l, stop_index(l, self.mode, self.active))
+    }
+
+    fn change(
+        self,
+        l: &Layer,
+        color: u32,
+        alpha: i32,
+        channel: Channel,
+    ) -> Option<(usize, u32, i32)> {
+        if !l.filled || fill_type(l) != 1 {
+            return None;
+        }
+        let n = stop_index(l, self.mode, self.active);
+        let current = match n {
+            0 => l.fill,
+            n if n == l.style.stops.len() + 1 => l.style.end_color,
+            _ => l.style.stops[n - 1].1,
+        };
+        let opacity = stop_opacity(l, n);
+        let color = if channel == Channel::Alpha {
+            current
+        } else {
+            color
+        };
+        let alpha = if channel == Channel::Color {
+            opacity
+        } else {
+            alpha
+        };
+        (color != current || alpha != opacity).then_some((n, color, alpha))
+    }
+
+    fn apply(self, l: &mut Layer, color: u32, alpha: i32, channel: Channel) {
+        if self.recording {
+            // Key tracks store endpoint colours and a shared fill opacity.
+            if l.filled && fill_type(l) == 1 {
+                apply_layer(l, self.mode, color, alpha, channel);
+            }
+        } else if let Some((n, c, a)) = self.change(l, color, alpha, channel) {
+            set_stop(l, n, c, a);
+        }
+    }
+}
+
 // Interior indices exclude the fixed endpoints. Paint and preview use the full ramp.
 fn stop_index(l: &Layer, mode: &str, active: Option<usize>) -> usize {
     match active {
@@ -576,11 +733,11 @@ fn stop_index(l: &Layer, mode: &str, active: Option<usize>) -> usize {
     }
 }
 
-fn stop_opacity(l: &Layer, n: usize) -> i32 {
+pub(super) fn stop_opacity(l: &Layer, n: usize) -> i32 {
     l.style.stop_alpha.get(n).copied().unwrap_or(100) as i32
 }
 
-fn set_stop(l: &mut Layer, n: usize, color: u32, alpha: i32) {
+pub(super) fn set_stop(l: &mut Layer, n: usize, color: u32, alpha: i32) {
     let end = l.style.stops.len() + 1;
     if n == 0 {
         if color != l.fill {
@@ -658,6 +815,24 @@ fn ramp_view(l: &Layer, active: usize) -> View {
         .child(svg(ImageSrc::svg_markup(&xml)).w(px(208.)).h(px(24.)))
 }
 
+pub(super) fn apply_gradient_angle(ed: Editor, transform: impl Fn(i32) -> i32) {
+    let apply = |l: &mut Layer| {
+        if l.style.gradient == 1 {
+            l.style.gradient_angle = transform(l.style.gradient_angle);
+        }
+    };
+    if ed.motion.recording() {
+        ed.record_pose(ed.ids(), true, apply);
+    } else {
+        ed.edit_matching(
+            |l| {
+                l.style.gradient == 1 && transform(l.style.gradient_angle) != l.style.gradient_angle
+            },
+            apply,
+        );
+    }
+}
+
 fn gradient_bar(
     ed: Editor,
     selected: usize,
@@ -669,13 +844,25 @@ fn gradient_bar(
     let drag = signal(None::<(Option<usize>, u8)>);
     let editable = move || ed.others.with(Vec::is_empty) && !ed.motion.recording();
     let index = move |l: &Layer| stop_index(l, mode, active.get());
+    let preview = move || {
+        let mut l = ed.get(selected);
+        let pose = ed.motion.preview_pose(selected, &l);
+        l.fill = pose.fill;
+        l.style.end_color = pose.end_color;
+        l.style.alpha = pose.fill_alpha;
+        l
+    };
     let select = move |hit: Option<usize>| {
-        let l = ed.get(selected);
+        let l = preview();
         active.set(hit);
         let n = index(&l);
         if let Some(&(_, c, a)) = l.style.gradient_stops(l.fill).get(n) {
             value.set(hsv(c));
-            alpha.set(if editable() { a as i32 } else { l.style.alpha });
+            alpha.set(if ed.motion.recording() {
+                l.style.alpha
+            } else {
+                a as i32
+            });
         }
     };
     let ramp = view()
@@ -744,7 +931,7 @@ fn gradient_bar(
             }
         })
         .child(dynamic(move || {
-            let mut l = ed.get(selected);
+            let mut l = preview();
             let mut n = index(&l);
             if let Some((hit, pos)) = drag.get() {
                 n = destination(&l, hit, pos) + 1;
@@ -874,27 +1061,52 @@ fn gradient_bar(
                     .child(icon(glyph!("minus"), 14., INK))
             },
         ))
-        .child(
-            tool("Reverse gradient", "Reverse direction")
-                .on_press(move || {
-                    ed.mutate(reverse_gradient);
-                    select(
-                        active
-                            .get()
-                            .and_then(|i| ed.get(selected).style.stops.len().checked_sub(i + 1)),
-                    );
-                })
-                .child(icon(glyph!("swap-tips"), 16., INK)),
-        )
+        .child(when(
+            move || {
+                !ed.motion.recording()
+                    || ed.layers.with(|layers| {
+                        ed.ids()
+                            .into_iter()
+                            .filter_map(|i| layers.get(i))
+                            .filter(|l| !l.locked && l.style.gradient != 0)
+                            .all(reversible_at_key)
+                    })
+            },
+            move || {
+                tool("Reverse gradient", "Reverse direction")
+                    .on_press(move || {
+                        if ed.motion.recording() {
+                            ed.record_pose(ed.ids(), true, reverse_gradient);
+                        } else {
+                            ed.edit_matching(
+                                |l| {
+                                    l.style.gradient != 0
+                                        && (l.fill != l.style.end_color || !reversible_at_key(l))
+                                },
+                                reverse_gradient,
+                            );
+                        }
+                        select(
+                            active.get().and_then(|i| {
+                                ed.get(selected).style.stops.len().checked_sub(i + 1)
+                            }),
+                        );
+                    })
+                    .child(icon(glyph!("swap-tips"), 16., INK))
+            },
+        ))
         .child(when(
             move || ed.get(selected).style.gradient == 1,
             move || {
                 tool("Rotate gradient", "Rotate 90")
                     .on_press(move || {
-                        ed.mutate(|l| {
-                            if l.style.gradient == 1 {
-                                l.style.gradient_angle =
-                                    (l.style.gradient_angle.rem_euclid(360) + 90) % 360;
+                        // Keep the turn continuous across 360° when interpolating keys.
+                        let recording = ed.motion.recording();
+                        apply_gradient_angle(ed, |angle| {
+                            if recording {
+                                angle.saturating_add(90)
+                            } else {
+                                (angle.rem_euclid(360) + 90) % 360
                             }
                         })
                     })
@@ -907,6 +1119,17 @@ fn gradient_bar(
         .gap(px(8.))
         .child(view().child(ramp).children(endpoints))
         .child(controls)
+}
+
+// Only endpoint colours have key tracks. Reversing must leave all other stops intact.
+fn reversible_at_key(l: &Layer) -> bool {
+    let alpha = &l.style.stop_alpha;
+    let stops = &l.style.stops;
+    alpha.iter().eq(alpha.iter().rev())
+        && stops
+            .iter()
+            .zip(stops.iter().rev())
+            .all(|(&(p, c), &(q, d))| p + q == 100 && c == d)
 }
 
 fn reverse_gradient(l: &mut Layer) {
@@ -963,11 +1186,6 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
     };
     let brush = mode == "Brush paint";
     let mesh = mode == "Mesh paint";
-    let checkpoint = move || {
-        if !brush && !mesh {
-            ed.checkpoint()
-        }
-    };
     let selected = ed.selected.get().unwrap_or_default();
     let stack = if mode == "Stack paint" {
         let Some(n) = ed.ui.paint_index.get() else {
@@ -1014,7 +1232,7 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
             "Accent paint" => (l.accent, 100),
             "End paint" => (
                 ed.motion.preview_pose(selected, &l).end_color,
-                l.style.alpha,
+                ed.motion.preview_pose(selected, &l).fill_alpha,
             ),
             _ => (
                 ed.motion.preview_pose(selected, &l).fill,
@@ -1027,39 +1245,59 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
     let gradient = matches!(mode, "Fill paint" | "End paint");
     let active = signal(None::<usize>);
     let target = move || {
-        if !gradient || ed.motion.recording() || !ed.others.with(Vec::is_empty) {
+        if !gradient {
             return None;
         }
         ed.layers.with(|layers| {
             let l = layers.get(selected)?;
-            (l.style.gradient != 0).then(|| stop_index(l, mode, active.get()))
+            (l.style.gradient != 0).then(|| StopTarget {
+                mode,
+                active: active.get().filter(|_| ed.others.with(Vec::is_empty)),
+                recording: ed.motion.recording(),
+            })
         })
     };
-    let opacity = untracked(|| target().map_or(opacity, |n| stop_opacity(&ed.get(selected), n)));
-    let write = move |c, a| {
+    let opacity = untracked(|| {
+        target()
+            .filter(|t| !t.recording)
+            .map_or(opacity, |t| t.opacity(&ed.get(selected)))
+    });
+    let write = move |c, a, channel| {
         if let Some(colors) = grid {
             colors.update(|v| v[point.get()] = c)
         } else if let Some(n) = stack {
-            ed.modify_layers(vec![selected], |l| {
+            ed.edit(selected, |l| {
                 if let Some(p) = l.style.paints.get_mut(n) {
                     (p.color, p.alpha) = (c, a);
                 }
             });
         } else if let Some(set) = selected_colors {
-            set(c, a)
-        } else if let Some(n) = target() {
-            ed.modify_layers(vec![selected], |l| set_stop(l, n, c, a))
+            set.commit(ed, c, a)
+        } else if let Some(stop) = target() {
+            let apply = |l: &mut Layer| stop.apply(l, c, a, channel);
+            if stop.recording {
+                ed.record_pose(ed.ids(), true, apply);
+            } else if ed.others.with(Vec::is_empty) {
+                ed.edit(selected, apply);
+            } else {
+                ed.edit_matching(|l| stop.change(l, c, a, channel).is_some(), apply);
+            }
         } else {
-            update(ed, mode, c, a)
+            update(ed, mode, c, a, channel)
         }
     };
     let value = signal(hsv(color));
     let alpha = signal(opacity);
 
     let creating = signal(false);
-    let deferred = !mesh && !brush && selected_colors.is_none();
+    let deferred = !mesh && !brush;
     let origin = signal(None);
     let track = move |n: usize| {
+        let channel = if n == 2 {
+            Channel::Alpha
+        } else {
+            Channel::Color
+        };
         let (w, h) = if n == 0 { (208., 208.) } else { (172., 16.) };
         let tint = move || {
             if n == 1 {
@@ -1081,9 +1319,6 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
                 batch(|| {
                     if e.phase == TouchPhase::Start {
                         origin.set(Some((value.get(), alpha.get())));
-                        if !deferred {
-                            checkpoint()
-                        }
                     }
                     let Some((initial, a)) = origin.get() else {
                         return;
@@ -1095,7 +1330,7 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
                         if deferred {
                             ed.paint_preview.set(None)
                         } else {
-                            write(hex(initial), a)
+                            write(hex(initial), a, channel)
                         }
                         return;
                     }
@@ -1115,21 +1350,22 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
                         origin.set(None)
                     }
                     if !deferred {
-                        write(pair.0, pair.1)
+                        write(pair.0, pair.1, channel)
                     } else if end {
                         ed.paint_preview.set(None);
                         if pair != (hex(initial), a)
                             && ed.popup.get() == popup
                             && (mode == "Page paint" || ed.selected.get() == Some(selected))
                         {
-                            checkpoint();
-                            write(pair.0, pair.1);
+                            write(pair.0, pair.1, channel);
                         }
                     } else {
                         let sample = Some(Preview {
                             popup,
                             mode,
                             stop: target(),
+                            channel,
+                            selection: selected_colors,
                             stack: stack.map(|n| (selected, n)),
                             color: pair.0,
                             alpha: pair.1,
@@ -1191,12 +1427,22 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
             )
     };
     let swatch = move |c: u32, opacity: Option<i32>| {
-        checkpoint();
+        if (selected_colors.is_some() || (target().is_some() && ed.others.with(Vec::is_empty)))
+            && c == hex(value.get())
+            && opacity.is_none_or(|a| a == alpha.get())
+        {
+            return;
+        }
+        let channel = if opacity.is_some() {
+            Channel::Both
+        } else {
+            Channel::Color
+        };
         if let Some(a) = opacity {
             alpha.set(a)
         }
         value.set(hsv(c));
-        write(c, alpha.get());
+        write(c, alpha.get(), channel);
     };
     let apply = move |c: u32| swatch(c, None);
     let page = mode == "Page paint";
@@ -1284,13 +1530,12 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
         let raw = percent.get();
         percent.set(None);
         if let Some(s) = raw
-            && let Ok(a) = s.trim().trim_end_matches('%').parse::<i32>()
+            && let Some(a) = numeric::percent(&s)
         {
             let a = a.clamp(0, 100);
-            if a != alpha.get() {
-                checkpoint();
+            if a != alpha.get() || (selected_colors.is_none() && !ed.others.with(Vec::is_empty)) {
                 alpha.set(a);
-                write(hex(value.get()), a)
+                write(hex(value.get()), a, Channel::Alpha)
             }
         }
     };
@@ -1383,10 +1628,7 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
                                     .unwrap_or_else(|| format!("{:06X}", hex(value.get())))
                             })
                             .on_change(move |s: &str| {
-                                let raw = s.trim().trim_start_matches('#');
-                                if raw.len() == 6
-                                    && let Ok(c) = u32::from_str_radix(raw, 16)
-                                {
+                                if let Some(c) = numeric::hex_color(s, false) {
                                     hex_draft.set(None);
                                     apply(c)
                                 } else {
@@ -1426,7 +1668,7 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
             let items: &[&str] = if gradient || mesh {
                 &[
                     "Solid",
-                    "Gradient",
+                    "Linear",
                     "Radial",
                     "Mesh gradient",
                     "Pattern",
@@ -1453,18 +1695,14 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
                                     .w(px(24.))
                                     .h(px(24.))
                                     .test_id(&format!("paint-type-{n}"))
-                                    .tooltip(tip(if name == "Gradient" { "Linear" } else { name }))
+                                    .tooltip(tip(name))
                                     .bg(move || {
                                         let active = if mesh {
                                             "Mesh gradient"
                                         } else if !gradient {
                                             "Solid"
                                         } else {
-                                            let l = ed.get(selected);
-                                            match fill_type(&l) {
-                                                1 if l.style.gradient == 2 => "Radial",
-                                                index => FILL_TYPES[index],
-                                            }
+                                            common_fill_name(ed).unwrap_or("Mixed")
                                         };
                                         rgb(tone(if active == name { GRAY } else { PAPER }))
                                     })
@@ -1478,7 +1716,7 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
                                         } else {
                                             set_type(ed, selected, name);
                                             if gradient
-                                                && matches!(name, "Solid" | "Gradient" | "Radial")
+                                                && matches!(name, "Solid" | "Linear" | "Radial")
                                             {
                                                 active.set(None);
                                                 let l = ed.get(selected);
@@ -1486,9 +1724,9 @@ pub fn picker(ed: Editor, mode: &'static str) -> View {
                                                 alpha.set(if l.style.gradient == 0 {
                                                     l.style.alpha
                                                 } else {
-                                                    target().map_or(l.style.alpha, |n| {
-                                                        stop_opacity(&l, n)
-                                                    })
+                                                    target()
+                                                        .filter(|t| !t.recording)
+                                                        .map_or(l.style.alpha, |t| t.opacity(&l))
                                                 });
                                             }
                                         }
@@ -1882,6 +2120,10 @@ pub(super) fn profile_preview(style: &document::Style, width: f32, color: u32) -
 fn profile_menu(ed: Editor, l: &Layer) -> View {
     let (x, y) = ed.cursor.get();
     let current = l.style.width_profile;
+    let uniform = ed.others.with(|ids| {
+        ids.iter()
+            .all(|&j| ed.get(j).style.width_profile == current)
+    });
     let rows = if current == 6 { 7 } else { 6 };
     let options = [
         "Uniform",
@@ -1913,25 +2155,22 @@ fn profile_menu(ed: Editor, l: &Layer) -> View {
                 .rounded(px(5.))
                 .test_id(&format!("Width profile-{n}"))
                 .tooltip(tip(name))
-                .when(n == current, |v| v.bg(rgb(0x0d8ce9)))
+                .when(uniform && n == current, |v| v.bg(rgb(0x0d8ce9)))
                 .hover(|v| v.bg(rgb(BLUE)))
-                .child(
-                    center()
-                        .w(px(13.))
-                        .when(n == current, |v| v.child(icon(glyph!("check"), 13., PAPER))),
-                )
+                .child(center().w(px(13.)).when(uniform && n == current, |v| {
+                    v.child(icon(glyph!("check"), 13., PAPER))
+                }))
                 .child(profile_preview(&style, 90., PAPER))
                 .on_press(move || {
                     ed.popup.set("");
-                    if n != current || !ed.others.with(Vec::is_empty) {
-                        ed.mutate(|l| {
-                            if l.supports_profile() {
-                                l.style.width_points.clear();
-                                l.style.width_profile = n;
-                                l.style.width_reversed = false;
-                            }
-                        })
-                    }
+                    ed.edit_matching(
+                        |l| l.supports_profile() && l.style.width_profile != n,
+                        |l| {
+                            l.style.width_points.clear();
+                            l.style.width_profile = n;
+                            l.style.width_reversed = false;
+                        },
+                    );
                 })
         }))
         .child(divider().my(px(7.5)).bg(rgb(0x444444)))

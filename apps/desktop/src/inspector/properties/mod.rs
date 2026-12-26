@@ -959,7 +959,7 @@ pub fn properties(ed: Editor, i: usize) -> View {
                                     move || {
                                         !ed.get(i).points.is_empty() && !ed.get(i).closed_outline()
                                     },
-                                    move || draw_stroke::endpoints(ed, i),
+                                    move || draw_stroke::endpoints(ed),
                                 ))
                             })
                     }))
@@ -1164,7 +1164,7 @@ pub fn popover(ed: Editor, menu: &'static str) -> View {
                     .child(paint::profile_preview(&ed.get(i).style, 192., INK))
             }))
             .children(
-                ["0%", "25%", "50%", "75%", "100%"]
+                fields::PROFILE_SAMPLES
                     .into_iter()
                     .enumerate()
                     .map(move |(k, name)| {
@@ -1228,8 +1228,7 @@ pub fn popover(ed: Editor, menu: &'static str) -> View {
     }
     let color = signal(format!("{:06X}", fx.tint));
     let save = move || {
-        if let Ok(n) = u32::from_str_radix(color.get().trim().trim_start_matches('#'), 16)
-            && n <= 0xffffff
+        if let Some(n) = numeric::hex_color(&color.get(), true)
             && ed.get(i).style.effect_at(k).map_or(0, |fx| fx.tint) != n
         {
             ed.edit(i, |l| l.style.edit_effect(k, |fx| fx.tint = n))

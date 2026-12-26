@@ -181,15 +181,15 @@ fn show_canvas_label(l: &Layer) -> bool {
 
 // A section can contain tightly packed rows of frames. Keep the available
 // clearance in document units so zooming never has to walk the siblings.
-fn label_clearance(frame: &Layer, above: &Layer) -> f32 {
-    if !above.visible
-        || above.y >= frame.y
-        || above.x.saturating_add(above.w) <= frame.x
-        || above.x >= frame.x.saturating_add(frame.w)
-    {
+fn label_clearance([left, top, right, _]: [f64; 4], above: &Layer) -> f32 {
+    if !above.visible {
         return f32::INFINITY;
     }
-    frame.y as f32 - above.y as f32 - above.h as f32
+    let [x, y, end, bottom] = layout::world_edges(above);
+    if y >= top || end <= left || x >= right {
+        return f32::INFINITY;
+    }
+    (top - bottom) as f32
 }
 
 fn label_scale(paint: f32, zoom: f32) -> f32 {
@@ -207,6 +207,24 @@ fn labels_keep_screen_size_across_retained_paint_runs() {
 }
 
 #[test]
+fn rotated_caption_clearance_uses_visible_edges() {
+    let mut frame = Layer::new("Frame", 0);
+    frame.x = 0;
+    frame.y = 100;
+    frame.w = 160;
+    frame.h = 80;
+    frame.angle = 90;
+    let mut above = frame.clone();
+    above.angle = 0;
+    above.y = 0;
+    above.h = 55;
+    above.set_fraction(3, 55.25);
+    assert_eq!(label_clearance(layout::world_edges(&frame), &above), 4.75);
+    above.w = 40;
+    assert!(label_clearance(layout::world_edges(&frame), &above).is_infinite());
+}
+
+#[test]
 fn section_labels_ignore_other_columns_and_hidden_rows() {
     let mut frame = Layer::new("UV Transform", 0);
     frame.x = 21540;
@@ -215,12 +233,12 @@ fn section_labels_ignore_other_columns_and_hidden_rows() {
     let mut above = frame.clone();
     above.y = -3492;
     above.h = 135;
-    assert_eq!(label_clearance(&frame, &above), 57.);
+    assert_eq!(label_clearance(layout::world_edges(&frame), &above), 57.);
     above.x += frame.w;
-    assert!(label_clearance(&frame, &above).is_infinite());
+    assert!(label_clearance(layout::world_edges(&frame), &above).is_infinite());
     above.x = frame.x;
     above.visible = false;
-    assert!(label_clearance(&frame, &above).is_infinite());
+    assert!(label_clearance(layout::world_edges(&frame), &above).is_infinite());
 }
 
 #[test]
@@ -567,7 +585,12 @@ fn object(
         }
         if !layer.locked
             && ed.paint_preview_active.get()
-            && (primary.get() || ed.selection_index.with(|ids| ids.contains(&i)))
+            && (primary.get()
+                || ed.selection_index.with(|ids| ids.contains(&i))
+                || ed.popup.get() == "Selection paint"
+                    && ed
+                        .paint_preview
+                        .with_untracked(|p| p.is_some_and(|p| p.includes_descendant(i))))
             && let Some(preview) = ed.paint_preview.get()
             && ed.popup.get() == preview.popup
         {
@@ -737,8 +760,12 @@ fn object(
                         let hit = if e.clicks == 0 {
                             i
                         } else {
-                            ed.pointer_layer(Some(i), e.page_position.x.0, e.page_position.y.0)
-                                .unwrap_or(i)
+                            let Some(hit) =
+                                ed.pointer_layer(Some(i), e.page_position.x.0, e.page_position.y.0)
+                            else {
+                                return;
+                            };
+                            hit
                         };
                         press_layer(ed, hit, e.clicks, deep, e.modifiers.shift);
                     }
@@ -1082,10 +1109,11 @@ fn object(
                         else {
                             return f32::INFINITY;
                         };
+                        let bounds = layout::world_edges(frame);
                         ed.children_of(parent)
                             .into_iter()
                             .filter_map(|id| ls.get(id))
-                            .map(|l| label_clearance(frame, l))
+                            .map(|l| label_clearance(bounds, l))
                             .fold(f32::INFINITY, f32::min)
                     })
                 });

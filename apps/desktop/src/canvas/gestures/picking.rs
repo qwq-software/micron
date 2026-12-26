@@ -20,6 +20,22 @@ impl Editor {
         let (x, y) = (f64::from(x), f64::from(y));
         let visibility = self.canvas_visibility();
         self.layers.with_untracked(|ls| {
+            let blocked = |i| {
+                self.ancestors_match(i, |_, parent| {
+                    parent.locked
+                        || (!parent.visible && !visibility.include_hidden)
+                        || (parent.clip
+                            && !visibility.ignore_clips
+                            && !marquee::drop_hit(parent, x, y))
+                })
+            };
+            // Native hit boxes can extend past a rounded or transformed parent clip.
+            // An inaccessible native target must not mask selectable layers below.
+            let native = native.filter(|&i| {
+                ls.get(i)
+                    .is_some_and(|l| !l.locked && (l.visible || visibility.include_hidden))
+                    && !blocked(i)
+            });
             // Native containers may cover a child or its clipped wrapper. Search
             // front to back, stopping at the native target in paint order.
             for i in ids.into_iter().rev() {
@@ -39,15 +55,7 @@ impl Editor {
                 } else {
                     marquee::drop_hit(l, x, y)
                 };
-                if !hit
-                    || self.ancestors_match(i, |_, parent| {
-                        parent.locked
-                            || (!parent.visible && !visibility.include_hidden)
-                            || (parent.clip
-                                && !visibility.ignore_clips
-                                && !marquee::drop_hit(parent, x, y))
-                    })
-                {
+                if !hit || blocked(i) {
                     continue;
                 }
                 return Some(i);
@@ -119,6 +127,11 @@ mod tests {
             assert_eq!(hit(), Some(3));
             assert_eq!(ed.pointer_layer(Some(0), 210., 170.), Some(3));
             assert_eq!(ed.pointer_layer(None, 250., 170.), None);
+            assert_eq!(
+                ed.pointer_layer(Some(3), 250., 170.),
+                None,
+                "native target beyond clip"
+            );
             for expected in [1, 2, 3] {
                 press_layer(ed, hit().unwrap(), 1, false, false);
                 assert_eq!(ed.ids(), [expected]);
@@ -128,8 +141,10 @@ mod tests {
             assert_eq!(ed.ids(), [3]);
             ed.layers.update(|ls| ls[1].locked = true);
             assert_eq!(hit(), Some(0));
+            assert_eq!(ed.pointer_layer(Some(3), 210., 170.), Some(0));
             ed.layers.update(|ls| ls[0].visible = false);
             assert_eq!(hit(), None);
+            assert_eq!(ed.pointer_layer(Some(3), 210., 170.), None);
         });
         owner.dispose();
     }

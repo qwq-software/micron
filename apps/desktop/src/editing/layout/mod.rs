@@ -711,8 +711,12 @@ fn solve_with_slots(
     // Keep local offsets and extents fractional through every nesting level.
     let rect = |l: &Layer| std::array::from_fn::<_, 4, _>(|a| l.exact(a));
     let mut old = vec![[0.; 4]; slots];
+    let mut animated = Vec::new();
     for &i in ids {
         let l = &ls[i];
+        if !l.style.keys.is_empty() {
+            animated.push((i, l.x, l.y));
+        }
         old[slot(i)] = rect(l);
         if let Some(p) = l.parent {
             kids[slot(p)].push(i)
@@ -825,6 +829,11 @@ fn solve_with_slots(
         if !changed {
             break;
         }
+    }
+    // Flow, constraints and group bounds can move a layer several times.
+    // Rebase world-space keys once, using only the final displacement.
+    for (id, x, y) in animated {
+        commands::placement::rebase_keys(&mut ls[id], x, y);
     }
 }
 

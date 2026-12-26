@@ -511,7 +511,7 @@ pub(crate) fn execute(ed: Editor, q: &V) -> ResultV {
                     }) {
                         return Err("Move exceeds document bounds".into());
                     }
-                    ed.translate_precise(dx, dy, true)
+                    ed.translate_precise(dx, dy, true)?
                 }
                 "camera" => {
                     let pos = (coord(q, "x")? as f32, coord(q, "y")? as f32);

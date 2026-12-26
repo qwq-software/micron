@@ -22,17 +22,6 @@ pub(super) fn page_export(ed: Editor) -> View {
         )
         .child(label("Show in exports"))
 }
-fn parse_hex(s: &str) -> Option<u32> {
-    if !s.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let n = u32::from_str_radix(s, 16).ok()?;
-    match s.len() {
-        3 => Some(((n & 0xf00) << 8 | (n & 0xf0) << 4 | (n & 15)) * 17),
-        6 => Some(n),
-        _ => None,
-    }
-}
 fn page_field(ed: Editor, color: bool) -> View {
     let read = move || {
         let b = ed.background();
@@ -45,11 +34,10 @@ fn page_field(ed: Editor, color: bool) -> View {
     let draft = signal(None::<String>);
     let save = move || {
         if let Some(s) = draft.get() {
-            let s = s.trim().trim_start_matches('#');
-            if color && let Some(c) = parse_hex(s) {
+            if color && let Some(c) = numeric::hex_color(&s, true) {
                 ed.set_background(|b| b.color = c)
             }
-            if !color && let Ok(a) = s.trim_end_matches('%').trim().parse::<i32>() {
+            if !color && let Some(a) = numeric::percent(&s) {
                 ed.set_background(|b| b.opacity = a.clamp(0, 100) as u8)
             }
             draft.set(None)

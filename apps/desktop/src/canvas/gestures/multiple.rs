@@ -4,18 +4,41 @@ use super::*;
 // coordinate space. Repeated samples must not accumulate rounding errors.
 pub(crate) fn transformed(l: &Layer, from: Bounds, to: Bounds, axis: usize) -> f64 {
     let a = axis % 2;
-    let scale = [to.w, to.h][a] as f64 / [from.w, from.h][a].max(1) as f64;
-    if axis < 2 {
-        [to.x, to.y][a] as f64 + (l.exact(axis) - [from.x, from.y][a] as f64) * scale
-    } else {
-        let raw = l.exact(axis) * scale;
-        let bounded = l.bounded(a, raw.round() as i32);
-        if bounded == raw.round() as i32 {
-            raw.max(1.)
-        } else {
-            bounded as f64
+    let scale = |k: usize| [to.w, to.h][k] as f64 / [from.w, from.h][k].max(1) as f64;
+    // The selection scales in world axes. A quarter turn swaps the layer's
+    // local dimensions. Keep the transformed centre fixed when resizing it.
+    let angle = l.angle.rem_euclid(180);
+    let factor = match angle {
+        0 => scale(a),
+        90 => scale(1 - a),
+        _ => {
+            let (s, c) = (angle as f64).to_radians().sin_cos();
+            (scale(a) * c).hypot(scale(1 - a) * s)
         }
+    };
+    let original = l.exact(a + 2);
+    let size = l.bounded_exact(a, original * factor);
+    if axis >= 2 {
+        return size;
     }
+    let pos = [to.x, to.y][a] as f64 + (l.exact(a) - [from.x, from.y][a] as f64) * scale(a);
+    micron_document::thousandths(if angle == 0 {
+        pos
+    } else {
+        pos + (original * scale(a) - size) * 0.5
+    })
+}
+
+fn selection_bounds(ed: Editor, ids: &[usize]) -> Option<Bounds> {
+    let [x, y, w, h] = ed
+        .layers
+        .with(|ls| layout::view_bounds(ls, ids, false, ed.canvas_visibility()))?;
+    Some(Bounds {
+        x: x.floor() as i32,
+        y: y.floor() as i32,
+        w: ((x + w).ceil() - x.floor()) as i32,
+        h: ((y + h).ceil() - y.floor()) as i32,
+    })
 }
 
 fn commit(ed: Editor, from: Bounds, to: Bounds) {
@@ -50,7 +73,7 @@ pub(crate) fn selection_box(ed: Editor) -> impl IntoElement {
             .marquee
             .with(|hits| hits.as_ref().map(|v| v.iter().copied().collect::<Vec<_>>()))
         {
-            return ed.bounds(&ids);
+            return selection_bounds(ed, &ids);
         }
         if ed.others.with(Vec::is_empty) || !ed.ui.smart_marks.with(Vec::is_empty) {
             return None;
@@ -59,7 +82,7 @@ pub(crate) fn selection_box(ed: Editor) -> impl IntoElement {
         if ids.len() < 2 {
             return None;
         }
-        ed.bounds(&ids)
+        selection_bounds(ed, &ids)
     });
     let rect = move || {
         ed.multi_preview
@@ -210,4 +233,42 @@ pub(crate) fn selection_box(ed: Editor) -> impl IntoElement {
                 }))
         },
     )
+}
+
+#[test]
+fn multi_resize_fractional_limits() {
+    let mut layer = Layer::new("Card", 0);
+    layer.w = 100;
+    layer.h = 50;
+    layer.style.set_axis_limits(0, 0, 100);
+    layer.style.set_axis_limits(1, 50, 0);
+    let from = Bounds {
+        x: 0,
+        y: 0,
+        w: 1000,
+        h: 1000,
+    };
+    let to = Bounds {
+        w: 1001,
+        h: 999,
+        ..from
+    };
+    assert_eq!(transformed(&layer, from, to, 2), 100.);
+    assert_eq!(transformed(&layer, from, to, 3), 50.);
+}
+
+#[test]
+fn multi_resize_matches_committed_precision() {
+    let mut layer = Layer::new("Card", 0);
+    layer.w = 101;
+    layer.x = 1;
+    let from = Bounds {
+        x: 0,
+        y: 0,
+        w: 300,
+        h: 100,
+    };
+    let to = Bounds { w: 200, ..from };
+    assert_eq!(transformed(&layer, from, to, 2), 67.333);
+    assert_eq!(transformed(&layer, from, to, 0), 0.667);
 }

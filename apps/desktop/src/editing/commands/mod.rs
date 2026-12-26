@@ -279,9 +279,22 @@ impl Editor {
         self.checkpoint();
         self.modify_layers(ids, f)
     }
-    // Color drags use a single checkpoint for all updates.
-    pub fn modify_selected(self, f: impl Fn(&mut Layer)) {
-        self.modify_layers(self.ids(), f)
+    // A no-op paint edit must not discard redo or create instance overrides.
+    pub(crate) fn edit_matching(
+        self,
+        changes: impl Fn(&Layer) -> bool,
+        apply: impl Fn(&mut Layer),
+    ) {
+        let ids = self.layers.with_untracked(|ls| {
+            self.ids()
+                .into_iter()
+                .filter(|&i| ls.get(i).is_some_and(|l| !l.locked && changes(l)))
+                .collect::<Vec<_>>()
+        });
+        if !ids.is_empty() {
+            self.checkpoint();
+            self.modify_layers(ids, apply);
+        }
     }
     pub fn modify_layers(self, ids: Vec<usize>, f: impl Fn(&mut Layer)) {
         self.modify_indexed(ids, |_, l| f(l))
@@ -331,33 +344,40 @@ impl Editor {
         });
         self.relayout_many(previous);
     }
-    pub fn translate_precise(self, dx: f64, dy: f64, save: bool) {
+    pub fn translate_precise(self, dx: f64, dy: f64, save: bool) -> Result<(), &'static str> {
         if dx != 0. || dy != 0. {
             let moving = self.movable_selection();
             if moving.is_empty() {
-                return;
+                return Ok(());
             }
             if self.motion.recording() {
                 self.record_pose(moving, save, |l| l.translate_precise(dx, dy));
-                return;
+                return Ok(());
             }
             let regroup = moving
                 .iter()
                 .any(|&i| self.ancestors_match(i, |_, p| p.is_group));
             let ids = self.branch_of(moving);
+            if !self.layers.with(|ls| {
+                ids.iter()
+                    .all(|&i| placement::can_translate(&ls[i], [dx, dy]))
+            }) {
+                return Err("Position outside document limits");
+            }
             self.motion.stop();
             if save {
                 self.checkpoint()
             }
             self.layers.update(|ls| {
                 for i in ids {
-                    ls[i].translate_precise(dx, dy);
+                    placement::translate(&mut ls[i], [dx, dy]);
                 }
             });
             if regroup {
                 self.relayout(None)
             }
         }
+        Ok(())
     }
     pub fn remove(self) {
         if self.edit_marked(false) {

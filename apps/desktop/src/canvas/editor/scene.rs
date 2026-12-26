@@ -1486,7 +1486,7 @@ fn fig_whole_page_drag() {
         }
         ed.multi_preview.set(None);
         assert_eq!(shift.get().scale, (1., 1.));
-        ed.translate_precise(120., 0., true);
+        ed.translate_precise(120., 0., true).unwrap();
         ed.layers.with(|ls| {
             for (&i, x) in ids.iter().zip(before) {
                 assert!((ls[i].exact(0) - x - 120.).abs() < 0.001);

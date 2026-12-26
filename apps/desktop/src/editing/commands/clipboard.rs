@@ -70,7 +70,7 @@ impl Editor {
             (
                 [origin[0] - previous[0], origin[1] - previous[1]],
                 if ids.len() == 1 {
-                    angle - prior_angle
+                    placement::rotation_step(prior_angle, angle)
                 } else {
                     0
                 },
@@ -85,7 +85,8 @@ impl Editor {
         for (id, l) in &mut layers {
             placement::translate(l, shift);
             if *id == first && rotation != 0 {
-                l.angle = (l.angle + rotation) % 360;
+                l.angle = (l.angle % 360 + rotation) % 360;
+                placement::rotate_keys(l, rotation, f64::from(rotation).to_radians().sin_cos());
             }
         }
         match self.commit_copies(layers, (0, 0), None, false, None, None) {

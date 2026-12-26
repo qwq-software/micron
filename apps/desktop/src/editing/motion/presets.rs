@@ -530,7 +530,7 @@ pub(crate) fn transform(ed: Editor, i: usize) -> View {
                             "Rotation",
                             glyph!("motion-angle"),
                             |l| l.angle,
-                            |l, n| l.angle = n % 360,
+                            move |l, n| ed.write_rotation(l, n),
                         ))
                         .child(key(3)),
                 ),

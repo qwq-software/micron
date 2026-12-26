@@ -134,7 +134,7 @@ impl Editor {
                 self.layers.update(|ls| {
                     if let Move::Flow { dx, dy } = movement {
                         for i in free {
-                            ls[i].translate_precise(dx, dy);
+                            placement::translate(&mut ls[i], [dx, dy]);
                         }
                     }
                     for (j, rank) in ranks {

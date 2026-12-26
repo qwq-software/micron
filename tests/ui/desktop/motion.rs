@@ -1204,6 +1204,19 @@ fn grid_track_controls() -> Result<(), String> {
         app.screen().input_text("id:Column tracks")?,
         Some("80px 1fr 2fr")
     );
+    app.type_text("id:Columns", "2")?;
+    app.submit("id:Columns")?;
+    assert_eq!(app.screen().input_text("id:Columns")?, Some("2"));
+    assert_eq!(
+        app.screen().input_text("id:Column tracks")?,
+        Some("80px 1fr")
+    );
+    app.type_text("id:Columns", "4")?;
+    app.submit("id:Columns")?;
+    assert_eq!(
+        app.screen().input_text("id:Column tracks")?,
+        Some("80px 1fr 2fr 1fr")
+    );
     Ok(())
 }
 
@@ -1693,5 +1706,26 @@ fn nested_inspector_disclosures() -> Result<(), String> {
     assert_eq!(app.screen().count("id:More nested instances")?, 0);
     app.press("id:Nested instances")?;
     app.wait_for("id:More nested instances")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn motion_rotation_preserves_full_turns() -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.clear("id:Rotation")?;
+    app.type_text("id:Rotation", "720")?;
+    app.submit("id:Rotation")?;
+    app.press("id:time-0")?;
+    assert_eq!(app.screen().input_text("id:Rotation")?, Some("0°"));
+    app.press("id:time-1000")?;
+    assert_eq!(app.screen().input_text("id:Rotation")?, Some("720°"));
     Ok(())
 }

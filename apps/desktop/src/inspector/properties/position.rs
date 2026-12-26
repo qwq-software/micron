@@ -466,7 +466,7 @@ pub(super) fn position(ed: Editor, i: usize) -> View {
                                             "Rotation",
                                             "",
                                             |l| l.angle,
-                                            |l, n| l.angle = n % 360,
+                                            move |l, n| ed.write_rotation(l, n),
                                         )
                                     },
                                 )
@@ -478,15 +478,52 @@ pub(super) fn position(ed: Editor, i: usize) -> View {
                                         ("Flip vertical", glyph!("flip-vertical")),
                                     ],
                                     move |n, _| {
-                                        ed.edit(i, |l| match n {
-                                            0 => l.angle = (l.angle + 90) % 360,
-                                            1 => l.flip_x = !l.flip_x,
-                                            _ => l.flip_y = !l.flip_y,
-                                        })
+                                        if n == 0 {
+                                            ed.rotate_quarter(i)
+                                        } else {
+                                            ed.flip_axis(i, n == 1)
+                                        }
                                     },
                                 )),
                         )
                     },
                 ),
         )
+}
+
+impl Editor {
+    pub(crate) fn write_rotation(self, layer: &mut Layer, angle: i32) {
+        if self.motion.recording() {
+            // A keyframe stores the complete turn count for interpolation.
+            layer.angle = angle;
+        } else {
+            crate::editing::commands::placement::set_rotation(layer, angle);
+        }
+    }
+
+    fn transform_selection(self, i: usize, apply: impl Fn(&mut Layer)) {
+        if self.others.with(Vec::is_empty) {
+            self.edit(i, apply);
+        } else {
+            self.mutate(apply);
+        }
+    }
+
+    pub(crate) fn flip_axis(self, i: usize, horizontal: bool) {
+        self.transform_selection(i, |l| {
+            if horizontal {
+                l.flip_x = !l.flip_x;
+            } else {
+                l.flip_y = !l.flip_y;
+            }
+        });
+    }
+
+    pub(crate) fn rotate_quarter(self, i: usize) {
+        if self.motion.recording() {
+            self.record_pose(self.ids(), true, |l| l.angle = l.angle.saturating_add(90));
+        } else {
+            self.transform_selection(i, |l| self.write_rotation(l, l.angle % 360 + 90));
+        }
+    }
 }
