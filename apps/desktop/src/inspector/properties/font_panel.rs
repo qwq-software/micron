@@ -192,8 +192,9 @@ fn font_rows(
 pub(crate) fn replacement(ed: Editor) -> View {
     let source = ed.replacement_source;
     let dest = signal(String::new());
-    let can_replace =
-        move || dest.with(|name| !name.is_empty() && source.with(|from| from != name));
+    let can_replace = move || {
+        dest.with(|name| !name.is_empty() && source.with(|from| !fonts::same_family(from, name)))
+    };
     let query = signal(String::new());
     let filter = signal(0usize);
     let height = move || 426_f32.min((window().height.0 - 16.).max(1.));
@@ -313,17 +314,16 @@ pub(crate) fn picker(ed: Editor) -> View {
         .top(px((y - 18.).clamp(4., (window().height.0 - 304.).max(4.))))
         .child(browser(ed, move |name| {
             ed.popup.set("");
-            ed.mutate(|l| {
-                if l.kind == 4 {
-                    l.set_font_name(name)
-                }
-            })
+            ed.edit_matching(
+                |l| l.kind == 4 && !fonts::same_family(l.font_name(), name),
+                |l| l.set_font_name(name),
+            )
         }))
 }
 
 // Each text layer contributes once per family regardless of overlapping spans.
 fn inventory(ed: Editor) -> BTreeMap<String, usize> {
-    let mut result = BTreeMap::new();
+    let mut families = BTreeMap::new();
     ed.order.with(|order| {
         ed.layers.with(|ls| {
             for &i in order {
@@ -331,21 +331,32 @@ fn inventory(ed: Editor) -> BTreeMap<String, usize> {
                 if l.kind != 4 {
                     continue;
                 }
-                let mut names = BTreeSet::from([l.font_name()]);
-                names.extend(l.style.runs.iter().map(document::Run::font_name));
+                let names = std::iter::once(l.font_name())
+                    .chain(l.style.runs.iter().map(document::Run::font_name));
                 for name in names {
-                    *result.entry(name.to_owned()).or_default() += 1
+                    let (_, count, last) = families
+                        .entry(name.trim().to_ascii_lowercase())
+                        .or_insert_with(|| (fonts::family_label(name), 0, None));
+                    if *last != Some(i) {
+                        *count += 1;
+                        *last = Some(i);
+                    }
                 }
             }
         })
     });
-    result
+    families
+        .into_values()
+        .map(|(name, count, _)| (name, count))
+        .collect()
 }
 
 fn replace(ed: Editor, from: &str, to: &str) -> Result<usize, &'static str> {
-    if from == to || !fonts::installed(to) {
+    if fonts::same_family(from, to) || !fonts::installed(to) {
         return Ok(0);
     }
+    let to = fonts::family_label(to);
+    let to = to.as_str();
     let (family, custom) = document::font_index(to);
     let mut pages = BTreeSet::new();
     let ids = ed.order.with_untracked(|order| {
@@ -357,8 +368,11 @@ fn replace(ed: Editor, from: &str, to: &str) -> Result<usize, &'static str> {
                     let l = &ls[i];
                     l.kind == 4
                         && !l.locked
-                        && (l.font_name() == from
-                            || l.style.runs.iter().any(|r| r.font_name() == from))
+                        && (fonts::same_family(l.font_name(), from)
+                            || l.style
+                                .runs
+                                .iter()
+                                .any(|r| fonts::same_family(r.font_name(), from)))
                         && !ed.ancestors_match(i, |_, p| p.locked)
                 })
                 .collect::<Vec<_>>()
@@ -373,11 +387,11 @@ fn replace(ed: Editor, from: &str, to: &str) -> Result<usize, &'static str> {
             for &i in &ids {
                 let l = &mut ls[i];
                 pages.insert(l.page);
-                if l.font_name() == from {
+                if fonts::same_family(l.font_name(), from) {
                     l.set_font_name(to)
                 }
                 for r in &mut l.style.runs {
-                    if r.font_name() == from {
+                    if fonts::same_family(r.font_name(), from) {
                         r.family = family;
                         r.custom_family = custom.clone()
                     }
@@ -506,6 +520,70 @@ pub(crate) fn manager(ed: Editor) -> View {
         ))
 }
 
+// Decide the direction once, so a mixed selection converges on one state.
+fn all_enabled(ed: Editor, read: impl Fn(&Layer) -> Option<bool>) -> bool {
+    ed.layers.with(|layers| {
+        let mut values = ed
+            .ids()
+            .into_iter()
+            .filter_map(|i| layers.get(i))
+            .filter(|l| l.kind == 4 && !l.locked)
+            .filter_map(read);
+        values.next() == Some(true) && values.all(|on| on)
+    })
+}
+
+fn type_option(
+    ed: Editor,
+    name: &'static str,
+    read: fn(&Layer) -> bool,
+    write: fn(&mut Layer, bool),
+) -> View {
+    let active = computed(move || all_enabled(ed, |l| Some(read(l))));
+    option(
+        name,
+        move || active.get(),
+        move || {
+            let next = !active.get();
+            ed.edit_matching(|l| l.kind == 4 && read(l) != next, |l| write(l, next));
+        },
+    )
+}
+
+fn toggle_lists(ed: Editor, numbered: bool) {
+    let remove = all_enabled(ed, |l| l.list_state(numbered));
+    ed.edit_matching(
+        |l| l.list_state(numbered) == Some(remove),
+        |l| l.toggle_list(numbered),
+    );
+}
+
+fn axis_value(l: &Layer, tag: &str, min: f32, default: f32, max: f32) -> f32 {
+    if tag == "wght" {
+        return l.weight() as f32;
+    }
+    let auto = if tag == "opsz" { l.font_px() } else { default };
+    l.style
+        .typography
+        .axes
+        .get(tag)
+        .map_or(auto, |n| *n as f32 / 1000.)
+        .clamp(min, max)
+}
+
+#[test]
+fn optical_size_tracks_fractional_font_size_until_overridden() {
+    let mut l = Layer::new("Text", 0);
+    l.set_font_px(17.375);
+    let optical = |l: &Layer| axis_value(l, "opsz", 8., 12., 72.);
+    assert_eq!(optical(&l), 17.375);
+    l.style.typography.set_axis("opsz", 23.25);
+    l.set_font_px(80.);
+    assert_eq!(optical(&l), 23.25);
+    l.style.typography.axes.clear();
+    assert_eq!(optical(&l), 72.);
+}
+
 pub(super) fn advanced(ed: Editor, i: usize) -> View {
     let open = signal(false);
     view()
@@ -531,15 +609,17 @@ pub(super) fn advanced(ed: Editor, i: usize) -> View {
                                 |l, n| l.style.typography.indent = n.clamp(0, 10000),
                             )),
                     )
-                    .child(option(
+                    .child(type_option(
+                        ed,
                         "Small caps",
-                        move || ed.get(i).style.typography.small_caps,
-                        move || ed.edit(i, |l| l.style.typography.small_caps ^= true),
+                        |l| l.style.typography.small_caps,
+                        |l, on| l.style.typography.small_caps = on,
                     ))
-                    .child(option(
+                    .child(type_option(
+                        ed,
                         "Kerning",
-                        move || !ed.get(i).style.typography.no_kerning,
-                        move || ed.edit(i, |l| l.style.typography.no_kerning ^= true),
+                        |l| !l.style.typography.no_kerning,
+                        |l, on| l.style.typography.no_kerning = !on,
                     ));
                 let mut lists = row().gap(px(4.));
                 for (numbered, name) in [(false, "Bullets"), (true, "Numbered list")] {
@@ -547,7 +627,7 @@ pub(super) fn advanced(ed: Editor, i: usize) -> View {
                         button()
                             .flex_1()
                             .test_id(name)
-                            .on_press(move || ed.edit(i, |l| l.toggle_list(numbered)))
+                            .on_press(move || toggle_lists(ed, numbered))
                             .child(label(name)),
                     );
                 }
@@ -561,7 +641,9 @@ pub(super) fn advanced(ed: Editor, i: usize) -> View {
                     if !fonts::installed(&name) {
                         return view().child(caption("Missing font"));
                     }
-                    let axes = fonts::axes(&ed.layers.with_untracked(|ls| ls[i].clone()));
+                    let source = ed.layers.with_untracked(|ls| ls[i].clone());
+                    let axes = fonts::axes(&source);
+                    let accepts = fonts::axis_targets(&source);
                     if axes.is_empty() {
                         return view();
                     }
@@ -593,34 +675,50 @@ pub(super) fn advanced(ed: Editor, i: usize) -> View {
                                             .text_color(rgb(tone(INK)))
                                             .select_text_on_focus(true)
                                             .value(move || {
-                                                let l = ed.get(i);
-                                                if key == "wght" {
-                                                    return l.weight().to_string();
-                                                }
-                                                let auto = if key == "opsz" {
-                                                    (l.font_size as f32).clamp(min, max)
-                                                } else {
-                                                    default
+                                                let read = |l: &Layer| {
+                                                    axis_value(l, &key, min, default, max)
                                                 };
-                                                l.style
-                                                    .typography
-                                                    .axes
-                                                    .get(&key)
-                                                    .map_or(auto, |n| *n as f32 / 1000.)
-                                                    .to_string()
+                                                let value = read(&ed.get(i));
+                                                if ed.layers.with(|ls| {
+                                                    ed.others.with(|ids| {
+                                                        ids.iter()
+                                                            .filter_map(|&j| ls.get(j))
+                                                            .any(|l| accepts(l) && read(l) != value)
+                                                    })
+                                                }) {
+                                                    tr("Mixed").to_owned()
+                                                } else {
+                                                    value.to_string()
+                                                }
                                             })
                                             .on_submit(move |s: &str| {
-                                                if let Ok(v) = s.parse::<f32>()
-                                                    && v.is_finite()
-                                                {
-                                                    ed.edit(i, |l| {
-                                                        let v = v.clamp(min, max);
-                                                        if write == "wght" {
-                                                            l.set_weight(v.round() as i32)
-                                                        } else {
-                                                            l.style.typography.set_axis(&write, v)
-                                                        }
-                                                    })
+                                                let Ok(v) = s.trim().parse::<f32>() else {
+                                                    return;
+                                                };
+                                                if !v.is_finite() {
+                                                    return;
+                                                }
+                                                let v = v.clamp(min, max);
+                                                if write == "wght" {
+                                                    let weight = (v.round() as i32).clamp(1, 1000);
+                                                    ed.edit_matching(
+                                                        |l| accepts(l) && l.weight() != weight,
+                                                        |l| l.set_weight(weight),
+                                                    );
+                                                } else {
+                                                    let milli = (v * 1000.).round() as i32;
+                                                    ed.edit_matching(
+                                                        |l| {
+                                                            let axes = &l.style.typography.axes;
+                                                            accepts(l)
+                                                                && axes
+                                                                    .get(&write)
+                                                                    .map_or(axes.len() < 32, |&n| {
+                                                                        n != milli
+                                                                    })
+                                                        },
+                                                        |l| l.style.typography.set_axis(&write, v),
+                                                    );
                                                 }
                                             }),
                                     ),
@@ -630,11 +728,19 @@ pub(super) fn advanced(ed: Editor, i: usize) -> View {
                     rows.child(
                         button()
                             .on_press(move || {
-                                ed.edit(i, |l| {
-                                    l.style.typography.axes.clear();
-                                    l.style.font_weight = 0;
-                                    l.bold = false
-                                })
+                                ed.edit_matching(
+                                    |l| {
+                                        accepts(l)
+                                            && (!l.style.typography.axes.is_empty()
+                                                || l.style.font_weight != 0
+                                                || l.bold)
+                                    },
+                                    |l| {
+                                        l.style.typography.axes.clear();
+                                        l.style.font_weight = 0;
+                                        l.bold = false
+                                    },
+                                )
                             })
                             .child(label("Reset axes")),
                     )
@@ -681,4 +787,87 @@ fn font_inventory_replaces_all_pages_in_one_undo() {
         assert_eq!(inventory(ed)["Missing Micron X"], 3);
     });
     owner.dispose()
+}
+
+#[cfg(test)]
+fn with_font_variants(test: impl FnOnce(Editor)) {
+    let runtime = ui::element::Runtime::default();
+    let _guard = runtime.enter();
+    let (owner, ()) = ui::element::create_root(|| {
+        let ed = Editor::new(None);
+        let mut a = Layer::new("Label", 0);
+        a.kind = 4;
+        a.content = "AB".into();
+        a.set_font_name("Lato");
+        a.style.runs.push(document::Run {
+            start: 0,
+            end: 1,
+            color: 0x123456,
+            family: 0,
+            weight: 700,
+            custom_family: Some(" lato ".into()),
+        });
+        let mut b = a.clone();
+        b.page = 1;
+        b.set_font_name("Inter");
+        b.style.runs[0].custom_family = Some("LATO".into());
+        let mut parent = Layer::new("Locked", 0);
+        parent.kind = 1;
+        parent.locked = true;
+        let mut child = a.clone();
+        child.parent = Some(2);
+        ed.pages.set(vec!["One".into(), "Two".into()]);
+        ed.backgrounds.set(vec![Default::default(); 2]);
+        ed.layers.set(vec![a, b, parent, child]);
+        ed.order.set(vec![0, 1, 2, 3]);
+        ed.select(vec![0]);
+        test(ed);
+    });
+    owner.dispose()
+}
+
+#[test]
+fn project_font_inventory_groups_aliases_once_per_layer() {
+    with_font_variants(|ed| {
+        assert_eq!(
+            inventory(ed),
+            BTreeMap::from([("Lato".into(), 3), ("Inter".into(), 1)])
+        );
+    });
+}
+
+#[test]
+fn project_font_replace_aliases_across_pages_and_undo() {
+    with_font_variants(|ed| {
+        let before = ed.get(1).style.runs[0].clone();
+        assert_eq!(replace(ed, "Lato", "Montserrat"), Ok(2));
+        assert_eq!(ed.get(0).font_name(), "Montserrat");
+        assert_eq!(ed.get(0).style.runs[0].font_name(), "Montserrat");
+        assert_eq!(ed.get(1).font_name(), "Inter");
+        let mut expected = before.clone();
+        expected.family = document::font_index("Montserrat").0;
+        expected.custom_family = None;
+        assert_eq!(ed.get(1).style.runs[0], expected);
+        assert_eq!(ed.get(3).font_name(), "Lato");
+        assert_eq!(ed.get(3).style.runs[0].font_name(), " lato ");
+        ed.history(false);
+        assert_eq!(ed.get(1).style.runs[0], before);
+        assert_eq!(ed.get(0).font_name(), "Lato");
+        assert_eq!(replace(ed, "LATO", "Lato"), Ok(0));
+        ed.history(true);
+        assert_eq!(ed.get(1).style.runs[0], expected);
+    });
+}
+
+#[test]
+fn project_font_equivalent_replacement_is_noop() {
+    with_font_variants(|ed| {
+        assert_eq!(replace(ed, "LATO", "Lato"), Ok(0));
+        assert_eq!(ed.get(1).style.runs[0].font_name(), "LATO");
+    });
+}
+
+#[test]
+fn project_font_resolves_imported_family_spelling() {
+    assert!(fonts::installed(" lato "));
 }

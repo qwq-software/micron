@@ -13,6 +13,19 @@ fn scene() -> (micron_document::document::Document, micron_catalog::Data) {
     )
 }
 
+// Headless selector gestures use layout centers before the camera transform.
+// Center the initial selection at the origin so page and layout coordinates
+// agree, preserving relative positions and drag distances.
+#[cfg(test)]
+fn center_pointer_scene(doc: &mut micron_document::document::Document) {
+    let selected = &doc.layers[*doc.selection.last().unwrap()];
+    let center = (selected.x + selected.w / 2, selected.y + selected.h / 2);
+    for layer in &mut doc.layers {
+        layer.x -= center.0;
+        layer.y -= center.1;
+    }
+}
+
 /// UI integration test window.
 #[component]
 pub fn App() -> impl IntoElement {
@@ -178,6 +191,7 @@ fn SlotScene() -> impl IntoElement {
         doc.layers = vec![owner, slot, instance, target, badge, item];
         doc.order = (0..6).collect();
         doc.selection = vec![5];
+        center_pointer_scene(&mut doc);
         (doc, catalog)
     }))
 }

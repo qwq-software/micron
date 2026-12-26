@@ -821,6 +821,7 @@ fn ClippedSelection() -> impl nsh_core::prelude::IntoElement {
         doc.layers.extend([frame, child, sibling]);
         doc.order.extend([4, 5, 6]);
         doc.selection = vec![5];
+        crate::center_pointer_scene(&mut doc);
         (doc, catalog)
     }))
 }
@@ -943,6 +944,7 @@ fn NestedTokens() -> impl nsh_core::prelude::IntoElement {
             doc.order.push(i + 4);
         }
         doc.selection = vec![4];
+        crate::center_pointer_scene(&mut doc);
         (doc, catalog)
     }))
 }
@@ -967,4 +969,89 @@ fn clicks_descend_from_selected_frame_into_auto_layout() -> Result<(), String> {
         assert_eq!(selection.size, layer.size, "selected layer {i}");
     }
     Ok(())
+}
+
+#[nsh_core::prelude::component]
+fn ContextLayers() -> impl nsh_core::prelude::IntoElement {
+    micron::desktop(Some(|| {
+        let (mut doc, catalog) = crate::scene();
+        for (i, name) in ["Backdrop", "Ring"].into_iter().enumerate() {
+            let mut l = micron_document::document::Layer::new(name, 1);
+            l.kind = if i == 0 { 2 } else { 7 };
+            l.w = if i == 0 { 180 } else { 100 };
+            l.h = 100;
+            l.filled = i == 0;
+            l.stroke = i == 1;
+            l.style.weight = 8;
+            doc.layers.push(l);
+            doc.order.push(i + 4);
+        }
+        doc.selection = vec![5];
+        crate::center_pointer_scene(&mut doc);
+        (doc, catalog)
+    }))
+}
+
+fn context_selects_backdrop(selector: &str) -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<ContextLayers>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press_key("shift+0")?;
+    app.right_click(selector)?;
+    app.wait_for("id:context-Select layer")?;
+    let selection = app
+        .screen()
+        .layout("id:Canvas selection")?
+        .map(|n| n.bounds.size);
+    let backdrop = app.screen().layout("id:object-4")?.unwrap().bounds.size;
+    assert_eq!(selection, Some(backdrop));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn context_hollow_layer_passes_through_to_backdrop() -> Result<(), String> {
+    context_selects_backdrop("id:object-5")
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn context_canvas_resolves_underlying_geometry() -> Result<(), String> {
+    context_selects_backdrop("id:canvas")
+}
+
+fn hover_backdrop(selector: &str) -> Result<(), String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<ContextLayers>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press_key("shift+0")?;
+    app.hover(selector)?;
+    let bounds = |id: &str| -> Result<_, String> { Ok(app.screen().layout(id)?.map(|n| n.bounds)) };
+    assert_eq!(
+        bounds("id:Canvas hover")?.map(|b| b.size),
+        Some(bounds("id:object-4")?.unwrap().size)
+    );
+    assert_eq!(
+        bounds("id:Canvas selection")?.unwrap().size,
+        bounds("id:object-5")?.unwrap().size
+    );
+    app.hover("id:Width")?;
+    assert_eq!(app.screen().count("id:Canvas hover")?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn hover_hollow_layer_highlights_backdrop() -> Result<(), String> {
+    hover_backdrop("id:object-5")
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn hover_canvas_resolves_underlying_geometry() -> Result<(), String> {
+    hover_backdrop("id:canvas")
 }

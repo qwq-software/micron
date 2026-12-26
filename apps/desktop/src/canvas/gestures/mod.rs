@@ -18,7 +18,7 @@ pub(crate) use multiple::{selection_box, transformed};
 mod marquee;
 mod picking;
 pub(crate) use marquee::drop_hit;
-pub(crate) use picking::press_layer;
+pub(crate) use picking::{body_hit, press_layer};
 use ui::{TouchEvent, TouchPhase};
 
 impl Editor {
@@ -218,7 +218,11 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
         .w_full()
         .h_full()
         .test_id("canvas")
+        .on_mouse_leave(move |_: &MouseEvent| ed.ui.hover.set(None))
         .on_mouse_move(move |e: &MouseEvent| {
+            if start.get().is_none() {
+                ed.canvas_hover(None, e);
+            }
             if ed.tool.get() == 3 && start.get().is_none() && !ed.path.with(Vec::is_empty) {
                 pen_cursor.set(Some((e.page_position.x.0, e.page_position.y.0)));
             }
@@ -239,7 +243,7 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
                 motion::advance(ed, 1)
             }
         })
-        .on_context_menu(move |e: &ContextMenuEvent| ed.context(None, e))
+        .on_context_menu(move |e: &ContextMenuEvent| ed.canvas_context(None, e))
         .on_touch(move |e: &TouchEvent| {
             if e.phase == TouchPhase::Cancel {
                 let had_start = start.get().is_some();
@@ -284,11 +288,7 @@ pub fn background(ed: Editor, pen_cursor: Signal<Option<(f32, f32)>>) -> View {
                                 let l = ls.get(i)?;
                                 if !l.visible
                                     || (!l.stroke && !l.filled)
-                                    || !(if !l.filled && l.has_vector_path() {
-                                        drawing::stroke_hit(l, x, y, ed.zoom_factor())
-                                    } else {
-                                        marquee::drop_hit(l, x, y)
-                                    })
+                                    || !body_hit(l, x, y, ed.zoom_factor())
                                     || ed.ancestors_match(i, |_, a| {
                                         !a.visible || a.clip && !marquee::drop_hit(a, x, y)
                                     })
@@ -1092,7 +1092,13 @@ impl Editor {
         }
     }
 }
-pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
+#[derive(Clone, Copy)]
+pub enum DragSource {
+    Body,
+    Handle,
+}
+
+pub fn move_layer(ed: Editor, i: usize, source: DragSource) -> impl Fn(&TouchEvent) {
     let pull = vector::bend_drag(ed, i, None);
     let crop_start = signal([50, 50]);
     let previous = std::cell::Cell::new(None);
@@ -1192,7 +1198,7 @@ pub fn move_layer(ed: Editor, i: usize) -> impl Fn(&TouchEvent) {
         let i = if let Some(j) = target.get() {
             j
         } else {
-            let Some(hit) = ed.pointer_layer(Some(i), sx, sy) else {
+            let Some(hit) = ed.resolve_pointer(Some(i), sx, sy, source) else {
                 return;
             };
             let j = ed.canvas_target(hit, e.modifiers.cmd || e.modifiers.ctrl, false);

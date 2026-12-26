@@ -10,17 +10,23 @@ fn set_weight(l: &mut Layer, n: i32) {
 
 pub(super) fn apply_weight(ed: Editor, raw: f64, apply: impl Fn(&mut Layer)) {
     if ed.motion.recording() {
-        ed.record_pose(ed.ids(), true, apply);
+        let accepts = paint::stroke_filter(ed);
+        ed.record_pose(ed.ids(), true, |l| {
+            if accepts(l) {
+                apply(l);
+            }
+        });
     } else {
         // Match the stored subpixel width, not the rounded animation key.
         let width = if raw > 0. { raw.min(200.) as f32 } else { 1. };
-        ed.edit_matching(|l| l.style.stroke_width() != width, apply);
+        paint::edit_strokes(ed, |l| l.style.stroke_width() != width, apply);
     }
 }
 
 fn selection_matches(ed: Editor, i: usize, matches: impl Fn(&Layer) -> bool) -> bool {
+    let accepts = paint::stroke_filter(ed);
     ed.layers.with(|layers| {
-        let check = |j: usize| layers.get(j).is_some_and(&matches);
+        let check = |j: usize| layers.get(j).is_some_and(|l| !accepts(l) || matches(l));
         check(i) && ed.others.with(|ids| ids.iter().copied().all(check))
     })
 }
@@ -48,7 +54,7 @@ fn segments(
                 icon(svg, 16., if selected() { INK } else { MUTED })
             }))
             .when(enabled, |v| {
-                v.on_press(move || ed.edit_matching(|l| read(l) != n, |l| write(l, n)))
+                v.on_press(move || paint::edit_strokes(ed, |l| read(l) != n, |l| write(l, n)))
             })
     });
     view()
@@ -197,11 +203,11 @@ fn profile_controls(ed: Editor, l: &Layer, compact: bool) -> View {
                 .child(icon(glyph!("flip-horizontal"), 16., INK))
                 .when(reverse, |v| {
                     v.on_press(move || {
-                        ed.mutate(|l| {
-                            if l.supports_profile() && l.style.width_profile != 0 {
-                                l.style.width_reversed = !l.style.width_reversed
-                            }
-                        })
+                        paint::edit_strokes(
+                            ed,
+                            |l| l.supports_profile() && l.style.width_profile != 0,
+                            |l| l.style.width_reversed = !l.style.width_reversed,
+                        )
                     })
                 })
                 .when(!reverse, |v| {
@@ -374,11 +380,12 @@ fn tips(ed: Editor, compact: bool) -> View {
         )
         .child(when(
             move || {
+                let accepts = paint::stroke_filter(ed);
                 !compact
                     && ed.layers.with(|layers| {
                         ed.ids()
                             .into_iter()
-                            .any(|j| layers.get(j).is_some_and(can_swap))
+                            .any(|j| layers.get(j).is_some_and(|l| accepts(l) && can_swap(l)))
                     })
             },
             move || {
@@ -386,7 +393,7 @@ fn tips(ed: Editor, compact: bool) -> View {
                     "Swap start and end points",
                     glyph!("swap-tips"),
                     move || {
-                        ed.edit_matching(can_swap, |l| {
+                        paint::edit_strokes(ed, can_swap, |l| {
                             if let Some(ends) = &mut l.style.endpoints {
                                 ends.swap(0, 1)
                             }
@@ -485,7 +492,8 @@ pub(super) fn settings(ed: Editor, i: usize) -> View {
                                     .map(move |(n, name)| {
                                         chrome::entry(name).test_id(name).on_press(move || {
                                             show_styles.set(false);
-                                            ed.edit_matching(
+                                            paint::edit_strokes(
+                                                ed,
                                                 |l| dash_kind(l) != n,
                                                 |l| {
                                                     let w = l.style.weight.max(1);
@@ -615,7 +623,8 @@ fn custom_pattern(ed: Editor, i: usize) -> View {
         if let Ok(pattern) = values
             && Layer::valid_dash(&pattern)
         {
-            ed.edit_matching(
+            paint::edit_strokes(
+                ed,
                 |l| l.style.stroke_dash.as_ref() != Some(&pattern),
                 |l| l.style.stroke_dash = Some(pattern.clone()),
             )

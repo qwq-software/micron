@@ -2,7 +2,7 @@ use crate::*;
 use micron_vector::boolean::{
     Rings, combine, local_rings, outlined, region, rings, union, vector_result,
 };
-pub(crate) use micron_vector::boolean::{baseline, build, selection_outline};
+pub(crate) use micron_vector::boolean::{baseline, build, selection_contains};
 
 pub(crate) fn outline_stroke(ed: Editor) {
     let mut changes = Vec::new();

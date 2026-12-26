@@ -165,7 +165,7 @@ pub(super) fn header(ed: Editor, i: usize) -> View {
     let open = move || open_editor(ed, i);
     // Only the gutter and title move the sheet. Keep body edits and header
     // actions independent, and let the selection handles take resize drags.
-    let drag = std::rc::Rc::new(gestures::move_layer(ed, i));
+    let drag = std::rc::Rc::new(gestures::move_layer(ed, i, gestures::DragSource::Handle));
     let grip = |v: View| {
         let drag = drag.clone();
         v.cursor(Cursor::Move)

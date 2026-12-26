@@ -2,7 +2,11 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 
 fn same_font(l: &Layer, r: &Layer) -> bool {
-    l.kind == 4 && r.kind == 4 && l.font_name() == r.font_name() && l.weight() == r.weight()
+    l.kind == 4
+        && r.kind == 4
+        && fonts::same_family(l.font_name(), r.font_name())
+        && l.weight() == r.weight()
+        && l.style.typography.axes == r.style.typography.axes
 }
 
 fn same_text(l: &Layer, r: &Layer) -> bool {
@@ -14,6 +18,7 @@ fn same_text(l: &Layer, r: &Layer) -> bool {
         && l.style.paragraph == r.style.paragraph
         && l.style.decoration == r.style.decoration
         && l.style.text_align == r.style.text_align
+        && l.style.max_lines == r.style.max_lines
         && l.style.runs == r.style.runs
 }
 
@@ -23,6 +28,11 @@ fn same_paints(l: &Layer, r: &Layer, kind: usize) -> bool {
         .paints
         .iter()
         .filter(|p| p.kind == kind))
+}
+
+// Older documents may store explicit 100% values for every stop.
+fn same_stop_alpha(a: &[u8], b: &[u8]) -> bool {
+    a == b || (a.is_empty() || b.is_empty()) && a.iter().chain(b).all(|&v| v == 100)
 }
 
 fn same_fill(l: &Layer, r: &Layer) -> bool {
@@ -35,16 +45,44 @@ fn same_fill(l: &Layer, r: &Layer) -> bool {
                 && a.gradient == b.gradient
                 && (a.gradient == 0
                     || (a.stops == b.stops
-                        && a.stop_alpha == b.stop_alpha
+                        && same_stop_alpha(&a.stop_alpha, &b.stop_alpha)
                         && a.end_color == b.end_color
                         && a.gradient_space == b.gradient_space
-                        && a.gradient_angle == b.gradient_angle))
+                        && a.gradient_angle.rem_euclid(360) == b.gradient_angle.rem_euclid(360)))
                 && a.bitmap == b.bitmap
                 && (a.bitmap.is_none()
                     || (a.image_mode == b.image_mode
                         && a.crop_position == b.crop_position
                         && a.crop_zoom == b.crop_zoom))))
 }
+
+// Match the active source used by Style::width_at. Switching presets retains
+// custom samples so the user can switch back without losing the curve.
+fn same_width_profile(l: &Layer, r: &Layer) -> bool {
+    let (a, b) = (&l.style, &r.style);
+    if a.width_profile != b.width_profile {
+        return false;
+    }
+    let reversed = a.width_reversed != b.width_reversed;
+    match a.width_profile {
+        1..=3 => !reversed,
+        6 if a.width_points.is_empty() && b.width_points.is_empty() => {
+            if reversed {
+                a.width_samples.iter().eq(b.width_samples.iter().rev())
+            } else {
+                a.width_samples == b.width_samples
+            }
+        }
+        6 if reversed => a.width_points.iter().map(|(&k, &v)| (k, v)).eq(b
+            .width_points
+            .iter()
+            .rev()
+            .map(|(&k, &v)| (10000 - k, v))),
+        6 => a.width_points == b.width_points,
+        _ => true,
+    }
+}
+
 fn same_stroke(l: &Layer, r: &Layer) -> bool {
     let (a, b) = (&l.style, &r.style);
     l.stroke == r.stroke
@@ -55,14 +93,13 @@ fn same_stroke(l: &Layer, r: &Layer) -> bool {
                 && a.stroke_width() == b.stroke_width()
                 && a.stroke_position == b.stroke_position
                 && a.cap == b.cap
+                && a.endpoints.unwrap_or([0; 2]) == b.endpoints.unwrap_or([0; 2])
                 && a.stroke_join == b.stroke_join
                 && a.stroke_dash == b.stroke_dash
-                && a.miter_angle == b.miter_angle
+                && (a.stroke_join != 1
+                    || a.miter_angle.unwrap_or(2896) == b.miter_angle.unwrap_or(2896))
                 && a.stroke_side == b.stroke_side
-                && a.width_profile == b.width_profile
-                && a.width_reversed == b.width_reversed
-                && a.width_samples == b.width_samples
-                && a.width_points == b.width_points
+                && same_width_profile(l, r)
                 && a.trim_start == b.trim_start
                 && a.trim_end == b.trim_end))
 }
@@ -539,5 +576,114 @@ mod tests {
         assert!(same_effect(&a, &b));
         b.add_effect(2);
         assert!(!same_effect(&a, &b));
+    }
+    #[test]
+    fn gradient_match_opaque_stops() {
+        let mut a = layer("A", None);
+        a.filled = true;
+        a.style.gradient = 1;
+        let mut b = a.clone();
+        b.style.stop_alpha = vec![100, 100];
+        assert!(same_fill(&a, &b));
+        assert!(matches_property(&b, &a, "Select all with same properties"));
+        b.style.stop_alpha[1] = 99;
+        assert!(!same_fill(&a, &b));
+    }
+
+    #[test]
+    fn gradient_match_full_turns() {
+        let mut a = layer("A", None);
+        a.filled = true;
+        a.style.gradient = 1;
+        a.style.gradient_angle = -45;
+        let mut b = a.clone();
+        b.style.gradient_angle = 315;
+        assert!(same_fill(&a, &b));
+        b.style.gradient_angle = 135;
+        assert!(!same_fill(&a, &b));
+    }
+
+    #[test]
+    fn stroke_match_distinguishes_arrow_direction() {
+        let mut a = layer("Line", None);
+        a.stroke = true;
+        a.filled = false;
+        a.points = vec![(0., 0.), (1., 0.)];
+        a.style.endpoints = Some([0, 3]);
+        let mut b = a.clone();
+        b.style.endpoints = Some([3, 0]);
+        assert_ne!(a.endpoint_shapes(), b.endpoint_shapes());
+        assert!(!matches_property(&a, &b, "Select all with same stroke"));
+        assert!(!matches_property(&a, &b, "Select all with same properties"));
+    }
+
+    #[test]
+    fn stroke_match_uses_effective_miter_angle() {
+        let mut a = layer("A", None);
+        a.stroke = true;
+        a.style.stroke_join = 1;
+        let mut b = a.clone();
+        b.style.miter_angle = Some(2896);
+        assert!(same_stroke(&a, &b));
+        b.style.miter_angle = Some(4500);
+        assert!(!same_stroke(&a, &b));
+        a.style.stroke_join = 2;
+        b.style.stroke_join = 2;
+        assert!(same_stroke(&a, &b));
+    }
+
+    #[test]
+    fn stroke_match_uses_active_profile_data() {
+        let mut a = layer("A", None);
+        a.stroke = true;
+        let mut b = a.clone();
+        b.style.width_samples[0] = 40;
+        b.style.width_reversed = true;
+        assert!(same_stroke(&a, &b));
+        a.style.width_profile = 1;
+        b.style.width_profile = 1;
+        assert!(!same_stroke(&a, &b));
+        b.style.width_reversed = false;
+        assert!(same_stroke(&a, &b));
+        a.style.width_profile = 6;
+        b.style.width_profile = 6;
+        assert!(!same_stroke(&a, &b));
+        a.style.width_points.insert(2500, 60);
+        b.style.width_points.insert(2500, 60);
+        assert!(same_stroke(&a, &b));
+        b.style.width_points.insert(2500, 70);
+        assert!(!same_stroke(&a, &b));
+    }
+
+    #[test]
+    fn stroke_match_reversed_custom_curves() {
+        let mut a = layer("A", None);
+        a.stroke = true;
+        a.style.width_profile = 6;
+        a.style.width_samples = [10, 20, 30, 40, 50];
+        let mut b = a.clone();
+        b.style.width_reversed = true;
+        assert!(!same_stroke(&a, &b));
+        b.style.width_samples.reverse();
+        assert!(same_stroke(&a, &b));
+        a.style.width_points.insert(2500, 80);
+        assert!(!same_stroke(&a, &b));
+        b.style.width_points.insert(7500, 80);
+        assert!(same_stroke(&a, &b));
+        b.style.width_points.insert(5000, 30);
+        assert!(!same_stroke(&a, &b));
+    }
+
+    #[test]
+    fn text_match_respects_line_limit_and_font_axes() {
+        let mut a = layer("A", None);
+        a.kind = 4;
+        let mut b = a.clone();
+        b.style.max_lines = 2;
+        assert!(same_font(&a, &b));
+        assert!(!same_text(&a, &b));
+        b.style.max_lines = a.style.max_lines;
+        b.style.typography.set_axis("wdth", 75.);
+        assert!(!same_font(&a, &b));
     }
 }

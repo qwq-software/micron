@@ -315,7 +315,7 @@ pub fn run(ed: Editor, s: &'static str) {
         "Auto layout" | "Add auto layout" => ed.auto_layout(),
         "Create component" => ed.mutate(|l| l.component = true),
         "Text tool" => ed.choose(4),
-        "Bold" => ed.mutate(|l| l.set_weight(if l.bold { 400 } else { 700 })),
+        "Bold" => ed.toggle_text_bold(),
         "Uppercase" => ed.mutate(|l| l.content = l.content.to_uppercase()),
         "Lowercase" => ed.mutate(|l| l.content = l.content.to_lowercase()),
         "Bring forward" => ed.arrange(true, false),

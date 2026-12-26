@@ -132,12 +132,16 @@ pub(super) fn typography(ed: Editor, i: usize) -> View {
                             .tooltip(tip("Bold"))
                             .w(px(24.))
                             .h(px(24.))
-                            .bg(move || rgb(tone(if ed.get(i).bold { SELECT } else { GRAY })))
-                            .on_press(move || {
-                                ed.mutate(|l| l.set_weight(if l.bold { 400 } else { 700 }))
+                            .bg(move || {
+                                rgb(tone(if ed.selected_text_bold() {
+                                    SELECT
+                                } else {
+                                    GRAY
+                                }))
                             })
+                            .on_press(move || ed.toggle_text_bold())
                             .child(label("B").font_weight(FontWeight::BOLD).text_color(
-                                move || rgb(tone(if ed.get(i).bold { BLUE } else { INK })),
+                                move || rgb(tone(if ed.selected_text_bold() { BLUE } else { INK })),
                             )),
                     ),
             )
@@ -196,6 +200,32 @@ pub(super) fn typography(ed: Editor, i: usize) -> View {
     )
 }
 
+pub(super) fn mixed<T: PartialEq>(ed: Editor, i: usize, read: impl Fn(&Layer) -> T) -> bool {
+    ed.layers.with(|ls| {
+        let current = read(&ls[i]);
+        ed.others.with(|ids| {
+            ids.iter()
+                .filter_map(|&j| ls.get(j))
+                .any(|l| l.kind == 4 && read(l) != current)
+        })
+    })
+}
+
+pub(super) fn edit_metric(ed: Editor, metric: document::TextMetric, value: f32) {
+    ed.edit_matching(
+        |l| l.kind == 4 && l.text_px_would_change(metric, value),
+        |l| l.set_text_px(metric, value),
+    );
+}
+
+pub(super) fn edit_weight(ed: Editor, value: i32) {
+    let value = value.clamp(1, 1000);
+    ed.edit_matching(
+        |l| l.kind == 4 && l.weight() != value,
+        |l| l.set_weight(value),
+    );
+}
+
 pub(crate) fn font_menu(ed: Editor) -> View {
     const SIZES: [&str; 15] = [
         "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "32", "36", "48", "64", "96",
@@ -209,7 +239,11 @@ pub(crate) fn font_menu(ed: Editor) -> View {
             SIZES[n].parse().unwrap()
         }
     };
-    let ids = ed.ids();
+    let ids: Vec<_> = ed
+        .ids()
+        .into_iter()
+        .filter(|&i| ed.get(i).kind == 4)
+        .collect();
     let selected = (0..entries.len()).find(|&n| {
         !ids.is_empty()
             && ids.iter().all(|&i| {
@@ -222,13 +256,11 @@ pub(crate) fn font_menu(ed: Editor) -> View {
             })
     });
     menu::choices(ed, entries, selected, move |n| {
-        ed.mutate(|l| {
-            if weight {
-                l.set_weight(value(n))
-            } else {
-                l.set_font_px(value(n) as f32)
-            }
-        })
+        if weight {
+            edit_weight(ed, value(n))
+        } else {
+            edit_metric(ed, document::TextMetric::Size, value(n) as f32)
+        }
     })
 }
 
@@ -248,7 +280,41 @@ pub(super) fn hint(id: &'static str) -> View {
     tip(id)
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum TextLayout {
+    Align(usize),
+    Decoration,
+    MaxLines,
+}
+
+impl TextLayout {
+    fn read(self, l: &Layer) -> usize {
+        match self {
+            Self::Align(axis) => l.style.text_align[axis],
+            Self::Decoration => l.style.decoration,
+            Self::MaxLines => l.style.max_lines,
+        }
+    }
+
+    pub(super) fn common(self, ed: Editor, i: usize) -> Option<usize> {
+        (!mixed(ed, i, |l| self.read(l))).then(|| self.read(&ed.get(i)))
+    }
+
+    pub(super) fn apply(self, ed: Editor, value: usize) {
+        ed.edit_matching(
+            |l| l.kind == 4 && self.read(l) != value,
+            |l| match self {
+                Self::Align(axis) => l.style.text_align[axis] = value,
+                Self::Decoration => l.style.decoration = value,
+                Self::MaxLines => l.style.max_lines = value,
+            },
+        );
+    }
+}
+
 fn alignment(ed: Editor, i: usize, axis: usize) -> View {
+    let property = TextLayout::Align(axis);
+    let selected = computed(move || property.common(ed, i));
     let symbols = [
         [
             glyph!("text-align-left"),
@@ -268,31 +334,21 @@ fn alignment(ed: Editor, i: usize, axis: usize) -> View {
         .bg(rgb(tone(GRAY)))
         .children(symbols[axis].into_iter().enumerate().map(move |(n, svg)| {
             let id = [["Left", "Center", "Right"], ["Top", "Middle", "Bottom"]][axis][n];
-            let active = computed(move || {
-                ed.layers
-                    .with(|ls| ls.get(i).is_some_and(|l| l.style.text_align[axis] == n))
-            });
+            let active = move || selected.get() == Some(n);
             button()
                 .flex_1()
                 .h(px(24.))
                 .rounded(px(5.))
                 .test_id(&format!("Text align {id}"))
                 .tooltip(hint(id))
-                .style_when(
-                    move || active.get(),
-                    |v| {
-                        v.bg(rgb(tone(PAPER)))
-                            .border_1()
-                            .border_color(rgb(tone(LINE)))
-                    },
-                )
-                .on_press(move || {
-                    if !active.get() {
-                        ed.edit(i, |l| l.style.text_align[axis] = n)
-                    }
+                .style_when(active, |v| {
+                    v.bg(rgb(tone(PAPER)))
+                        .border_1()
+                        .border_color(rgb(tone(LINE)))
                 })
+                .on_press(move || property.apply(ed, n))
                 .child(dynamic(move || {
-                    icon(svg, 16., if active.get() { INK } else { MUTED })
+                    icon(svg, 16., if active() { INK } else { MUTED })
                 }))
         }))
 }
@@ -318,6 +374,9 @@ pub(super) fn draw_typography(ed: Editor, i: usize) -> View {
                             .on_press(move |e: &PressEvent| paint::open(ed, e, "Weight presets"))
                             .child(
                                 text(move || {
+                                    if mixed(ed, i, Layer::weight) {
+                                        return tr("Mixed").to_owned();
+                                    }
                                     let w = ed.get(i).weight();
                                     if w % 100 != 0 || !(100..=900).contains(&w) {
                                         return w.to_string();

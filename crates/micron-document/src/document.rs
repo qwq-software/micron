@@ -978,6 +978,12 @@ impl TextMetric {
         Self::Paragraph,
         Self::Indent,
     ];
+    fn milli(self, value: f32) -> Option<i32> {
+        let range = self.range();
+        value
+            .is_finite()
+            .then(|| ((value * 1000.).round() as i32).clamp(*range.start(), *range.end()))
+    }
     fn range(self) -> std::ops::RangeInclusive<i32> {
         match self {
             Self::Size => 1000..=512000,
@@ -1006,12 +1012,16 @@ impl Layer {
         whole as f32
     }
 
+    pub fn text_px_would_change(&self, metric: TextMetric, value: f32) -> bool {
+        metric
+            .milli(value)
+            .is_some_and(|m| self.text_px(metric) != m as f32 / 1000.)
+    }
+
     pub fn set_text_px(&mut self, metric: TextMetric, value: f32) {
-        if !value.is_finite() {
+        let Some(milli) = metric.milli(value) else {
             return;
-        }
-        let range = metric.range();
-        let milli = ((value * 1000.).round() as i32).clamp(*range.start(), *range.end());
+        };
         let whole = (milli as f32 / 1000.).round() as i32;
         match metric {
             TextMetric::Size => self.font_size = whole,

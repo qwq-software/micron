@@ -699,7 +699,7 @@ fn object(
                         Cursor::Default
                     }
                 })
-                .on_touch(gestures::move_layer(ed, i))
+                .on_touch(gestures::move_layer(ed, i, gestures::DragSource::Body))
                 .on_mouse_enter(move |e: &MouseEvent| {
                     if ed.preview.get() {
                         if ed
@@ -718,9 +718,10 @@ fn object(
                         return;
                     }
                     ed.ui.measure.set(e.modifiers.alt);
-                    ed.ui.hover.set(Some(i))
+                    ed.canvas_hover(Some(i), e)
                 })
                 .on_mouse_move(move |e: &MouseEvent| {
+                    ed.canvas_hover(Some(i), e);
                     if gestures::vector::editing(ed, i) && ed.ui.resizing.with(Option::is_none) {
                         let hit = gestures::vector::hover(ed, i, e);
                         if path_hover.get() != hit {
@@ -730,9 +731,7 @@ fn object(
                 })
                 .on_mouse_leave(move |_: &MouseEvent| {
                     path_hover.set(Default::default());
-                    if ed.ui.hover.get() == Some(i) {
-                        ed.ui.hover.set(None)
-                    }
+                    ed.ui.hover.set(None);
                 })
                 .on_press(move |e: &PressEvent| {
                     if ed.preview.get() {
@@ -770,10 +769,7 @@ fn object(
                         press_layer(ed, hit, e.clicks, deep, e.modifiers.shift);
                     }
                 })
-                .on_context_menu(move |e: &ContextMenuEvent| {
-                    let target = ed.canvas_target(i, e.modifiers.cmd || e.modifiers.ctrl, false);
-                    ed.context(Some(target), e)
-                })
+                .on_context_menu(move |e: &ContextMenuEvent| ed.canvas_context(Some(i), e))
                 .child(dynamic(move || {
                     // Keep focus and the native text range across wheel/pinch updates.
                     if editing.get()
@@ -1192,7 +1188,7 @@ fn object(
                         }))
                         .test_id(&format!("canvas-label-{i}"))
                         .top(px(if section { -32. } else { -18. }))
-                        .on_touch(gestures::move_layer(ed, i))
+                        .on_touch(gestures::move_layer(ed, i, gestures::DragSource::Handle))
                         .on_press(move |e: &PressEvent| {
                             ed.pick(i, e.modifiers.shift);
                             if e.clicks == 2 {

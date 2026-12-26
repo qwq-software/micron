@@ -55,10 +55,6 @@ pub(crate) fn number(
     write: impl Fn(&mut Layer, i32) + Copy + 'static,
 ) -> View {
     decimal_field(ed, i, id, symbol, read, move |l, raw| {
-        if let Some(metric) = text_metric(id) {
-            l.set_text_px(metric, raw as f32);
-            return;
-        }
         write(l, raw.round() as i32);
         if id == "Stroke weight" && raw > 0. {
             l.style.set_stroke_width(raw as f32);
@@ -106,8 +102,6 @@ pub(super) fn decimal_field(
                 | "Opacity"
                 | "Corner radius"
                 | "Rotation"
-                | "Font weight"
-                | "Font size"
                 | "Corner smoothing"
                 | "Miter angle"
                 | "Dash length"
@@ -137,11 +131,27 @@ pub(super) fn decimal_field(
         if invalid.get() {
             return tr("Invalid").to_owned();
         }
-        if id == "Line height"
-            && ed.motion.mode.get() == 0
-            && ed.get(i).text_px(document::TextMetric::Line) == 0.
-        {
-            return tr("Auto").to_owned();
+        if let Some(metric) = text_metric(id) {
+            let l = ed.get(i);
+            // Auto and a fixed height stay distinct even when their pixels coincide.
+            if text::mixed(ed, i, |l| l.text_px(metric)) {
+                return tr("Mixed").to_owned();
+            }
+            if metric == document::TextMetric::Line
+                && ed.motion.mode.get() == 0
+                && l.text_px(metric) == 0.
+            {
+                return tr("Auto").to_owned();
+            }
+            return displayed_metric(&l, metric).to_string();
+        }
+        if id == "Maximum lines" {
+            return text::TextLayout::MaxLines
+                .common(ed, i)
+                .map_or_else(|| tr("Mixed").to_owned(), |n| n.to_string());
+        }
+        if id == "Font weight" && text::mixed(ed, i, Layer::weight) {
+            return tr("Mixed").to_owned();
         }
         if id == "Gap" && ed.get(i).auto_gap() {
             return tr("Auto").to_owned();
@@ -165,11 +175,12 @@ pub(super) fn decimal_field(
             });
         }
         if id == "Stroke weight" {
+            let accepts = paint::stroke_filter(ed);
             // The integer animation track can mask distinct subpixel widths.
             return ed.layers.with(|layers| {
                 let sampling = ed.motion.sampling();
                 let width = |j: usize| {
-                    let layer = layers.get(j)?;
+                    let layer = layers.get(j).filter(|l| accepts(l))?;
                     Some(if sampling {
                         ed.motion.preview_pose(j, layer).weight as f32
                     } else {
@@ -193,7 +204,7 @@ pub(super) fn decimal_field(
             return ed.layers.with(|layers| {
                 let angle = |j: usize| {
                     let l = layers.get(j)?;
-                    (l.style.gradient == 1)
+                    paint::active_linear_gradient(l)
                         .then(|| ed.motion.preview_pose(j, l).gradient_angle.rem_euclid(360))
                 };
                 let Some(current) = angle(i) else {
@@ -234,10 +245,12 @@ pub(super) fn decimal_field(
                     let current = displayed_value(i);
                     return v.iter().any(|&j| displayed_value(j) != current);
                 }
+                let stroke_field =
+                    sample.is_some() || matches!(id, "Dash length" | "Dash gap" | "Miter angle");
+                let filter = stroke_field.then(|| paint::stroke_filter(ed));
                 v.iter().any(|&j| {
-                    if let Some(metric) = text_metric(id) {
-                        return displayed_metric(&ed.get(j), metric)
-                            != displayed_metric(&ed.get(i), metric);
+                    if filter.is_some_and(|accepts| !accepts(&ed.get(j))) {
+                        return false;
                     }
                     numeric::axis(id).map_or_else(
                         || read(&ed.get(j)) != read(&ed.get(i)),
@@ -253,9 +266,6 @@ pub(super) fn decimal_field(
             && !ed.motion.sampling()
         {
             return numeric::thousandths(ed.display_axis(i, a) - ed.axis_origin(i, a)).to_string();
-        }
-        if let Some(metric) = text_metric(id) {
-            return displayed_metric(&ed.get(i), metric).to_string();
         }
         if id == "Miter angle" {
             return format!("{}°", f64::from(read(&ed.get(i))) / 100.);
@@ -278,9 +288,7 @@ pub(super) fn decimal_field(
         if id == "Line height" && (s.trim().eq_ignore_ascii_case("auto") || s.trim() == tr("Auto"))
         {
             invalid.set(false);
-            if ed.get(i).text_px(document::TextMetric::Line) != 0. {
-                ed.edit(i, |l| l.set_text_px(document::TextMetric::Line, 0.))
-            }
+            text::edit_metric(ed, document::TextMetric::Line, 0.);
             return;
         }
         if id == "Gap"
@@ -298,6 +306,18 @@ pub(super) fn decimal_field(
         invalid.set(raw.is_none());
         if let Some(input) = raw {
             let value = numeric::thousandths(input + axis.map_or(0., |a| ed.axis_origin(i, a)));
+            if let Some(metric) = text_metric(id) {
+                text::edit_metric(ed, metric, value as f32);
+                return;
+            }
+            if id == "Maximum lines" {
+                text::TextLayout::MaxLines.apply(ed, value.round().clamp(0., 10000.) as usize);
+                return;
+            }
+            if id == "Font weight" {
+                text::edit_weight(ed, value.round() as i32);
+                return;
+            }
             if all_sides.is_some_and(|flag| flag.get()) {
                 ed.edit(i, |l| l.set_padding_edges([value.round() as i32; 4]));
                 return;
@@ -305,7 +325,8 @@ pub(super) fn decimal_field(
             if let Some(k) = sample
                 && bulk
             {
-                ed.edit_matching(
+                paint::edit_strokes(
+                    ed,
                     |l| {
                         if !l.supports_profile() {
                             return false;
@@ -344,10 +365,16 @@ pub(super) fn decimal_field(
             }
             if matches!(id, "Dash length" | "Dash gap") {
                 let n = (value.round() as i32).clamp(1, 10000);
-                ed.edit_matching(
+                paint::edit_strokes(
+                    ed,
                     |l| l.style.stroke_dash.is_some() && read(l) != n,
                     |l| write(l, value),
                 );
+                return;
+            }
+            if id == "Miter angle" {
+                let angle = (value.clamp(1., 180.) * 100.).round() as i32;
+                paint::edit_strokes(ed, |l| read(l) != angle, |l| write(l, value));
                 return;
             }
             if id == "Corner smoothing" {

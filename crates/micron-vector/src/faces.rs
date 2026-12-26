@@ -181,13 +181,14 @@ fn split(lines: &[(P, P)]) -> Option<Vec<Vec<P>>> {
     }
     Some(out)
 }
-pub(crate) fn contains(ring: &[P], [x, y]: P) -> bool {
-    let mut inside = false;
-    let Some(mut a) = ring.last().copied() else {
-        return false;
-    };
+pub(crate) fn contains(ring: &[P], seed: P) -> bool {
+    ring.last()
+        .is_some_and(|&last| contains_edges(last, ring.iter().copied(), seed))
+}
 
-    for &b in ring {
+pub(crate) fn contains_edges(mut a: P, points: impl Iterator<Item = P>, [x, y]: P) -> bool {
+    let mut inside = false;
+    for b in points {
         if (a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] {
             inside = !inside
         }

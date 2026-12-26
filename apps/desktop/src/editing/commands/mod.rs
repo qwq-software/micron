@@ -279,7 +279,26 @@ impl Editor {
         self.checkpoint();
         self.modify_layers(ids, f)
     }
-    // A no-op paint edit must not discard redo or create instance overrides.
+    pub(crate) fn selected_text_bold(self) -> bool {
+        self.layers.with(|layers| {
+            let ids = self.ids();
+            let mut text = ids
+                .into_iter()
+                .filter_map(|i| layers.get(i))
+                .filter(|l| l.kind == 4 && !l.locked);
+            text.next().is_some_and(|l| l.weight() >= 600) && text.all(|l| l.weight() >= 600)
+        })
+    }
+
+    pub(crate) fn toggle_text_bold(self) {
+        let weight = if self.selected_text_bold() { 400 } else { 700 };
+        self.edit_matching(
+            |l| l.kind == 4 && l.weight() != weight,
+            |l| l.set_weight(weight),
+        );
+    }
+
+    // A no-op must not discard redo or create instance overrides.
     pub(crate) fn edit_matching(
         self,
         changes: impl Fn(&Layer) -> bool,

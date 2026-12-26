@@ -12,24 +12,18 @@ pub(super) fn advanced_panel(ed: Editor, i: usize) -> View {
         .enumerate()
         .skip(if ed.motion.mode.get() != 1 { 2 } else { 0 })
         {
+            let property = if a == 2 {
+                text::TextLayout::Decoration
+            } else {
+                text::TextLayout::Align(a)
+            };
+            let selected = computed(move || property.common(ed, i));
             controls = controls.child(segmented().children(items.into_iter().enumerate().map(
                 move |(n, name)| {
-                    let active = move || {
-                        let layer = ed.get(i);
-                        let s = &layer.style;
-                        [s.text_align[0], s.text_align[1], s.decoration][a] == n
-                    };
+                    let active = move || selected.get() == Some(n);
                     segment(active)
                         .tooltip(tip(name))
-                        .on_press(move || {
-                            ed.edit(i, |l| {
-                                if a == 2 {
-                                    l.style.decoration = n
-                                } else {
-                                    l.style.text_align[a] = n
-                                }
-                            })
-                        })
+                        .on_press(move || property.apply(ed, n))
                         .child(
                             label(name)
                                 .number_of_lines(1)

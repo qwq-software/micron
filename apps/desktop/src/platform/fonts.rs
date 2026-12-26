@@ -191,6 +191,12 @@ pub fn families() -> &'static [String] {
     })
 }
 
+// Axis tags and ranges belong to a face, not necessarily the whole family.
+pub(crate) fn axis_targets(source: &Layer) -> impl Fn(&Layer) -> bool + Copy + use<> {
+    let id = face(source.font_name(), source.weight());
+    move |l| l.kind == 4 && !l.locked && id.is_some() && face(l.font_name(), l.weight()) == id
+}
+
 pub fn axes(l: &Layer) -> Vec<(String, f32, f32, f32)> {
     use skrifa::MetadataProvider;
     let Some(id) = face(l.font_name(), l.weight()) else {
@@ -339,11 +345,40 @@ fn editable(data: &[u8]) -> bool {
 fn source(b: &Arc<Vec<u8>>) -> usvg::fontdb::Source {
     usvg::fontdb::Source::Binary(b.clone())
 }
+pub(crate) fn same_family(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+// Keep the spelling supplied by the font, including localized family names.
+pub(crate) fn family_label(name: &str) -> String {
+    let name = name.trim();
+    let db = active();
+    face(name, 400)
+        .and_then(|id| db.face(id))
+        .and_then(|f| {
+            f.families
+                .iter()
+                .find(|(family, _)| same_family(family, name))
+        })
+        .map_or_else(|| name.to_owned(), |(family, _)| family.clone())
+}
+
 fn resolve(db: &Database, name: &str, weight: i32) -> Option<usvg::fontdb::ID> {
-    db.query(&Query {
-        families: &[Family::Name(name)],
-        weight: Weight(weight as u16),
-        ..Default::default()
+    let name = name.trim();
+    let query = |family: &str| {
+        db.query(&Query {
+            families: &[Family::Name(family)],
+            weight: Weight(weight as u16),
+            ..Default::default()
+        })
+    };
+    // fontdb matches literally. Retry with the installed spelling only on a miss.
+    query(name).or_else(|| {
+        let (family, _) = db
+            .faces()
+            .flat_map(|f| &f.families)
+            .find(|(family, _)| same_family(family, name))?;
+        query(family)
     })
 }
 pub(crate) fn collect(doc: &document::Document) -> Vec<Arc<Vec<u8>>> {

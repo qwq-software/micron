@@ -3302,3 +3302,1007 @@ fn gradient_multi_repeat_end_keeps_redo() -> Result<(), String> {
     assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("85"));
     Ok(())
 }
+
+fn solid_primary_scene() -> Result<Headless, String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "81")?;
+    app.press("id:Close color")?;
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-1")?;
+    stroke_input(&mut app, "id:Picker hex", "1188BB")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+a")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_preserves_gradient_start() -> Result<(), String> {
+    let mut app = solid_primary_scene()?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().count("id:Gradient ramp")?, 0);
+    stroke_input(&mut app, "id:Picker hex", "CC7733")?;
+    app.press("id:Close color")?;
+    for (id, color) in [("id:layer-5", "CC7733"), ("id:layer-4", "1188BB")] {
+        app.press(id)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(
+            app.screen().input_text("id:Picker hex")?,
+            Some(color),
+            "{id}"
+        );
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_preserves_gradient_opacity() -> Result<(), String> {
+    let mut app = solid_primary_scene()?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "37")?;
+    app.press("id:Close color")?;
+    app.press("id:layer-4")?;
+    // Switching to solid exposes the overall fill alpha instead of the stop alpha.
+    app.press("id:Fill type")?;
+    app.press("id:Fill type-0")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("81"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_key_skips_gradient() -> Result<(), String> {
+    let mut app = solid_primary_scene()?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker hex", "CC7733")?;
+    stroke_input(&mut app, "id:Picker opacity", "37")?;
+    app.press("id:Close color")?;
+    for (id, color, opacity) in [
+        ("id:layer-5", "CC7733", "37"),
+        ("id:layer-4", "1188BB", "81"),
+    ] {
+        app.press(id)?;
+        app.press("id:time-1000")?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(
+            app.screen().input_text("id:Picker hex")?,
+            Some(color),
+            "{id}"
+        );
+        assert_eq!(
+            app.screen().input_text("id:Picker opacity")?,
+            Some(opacity),
+            "{id}"
+        );
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_inline_respects_fill_kind() -> Result<(), String> {
+    let mut app = solid_primary_scene()?;
+    stroke_input(&mut app, "id:Fill color", "CC7733")?;
+    for (id, color) in [("id:layer-5", "CC7733"), ("id:layer-4", "1188BB")] {
+        app.press(id)?;
+        assert_eq!(
+            app.screen().input_text("id:Fill color")?,
+            Some(color),
+            "{id}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_inline_gradient_preserves_solid() -> Result<(), String> {
+    let mut app = mixed_gradient_scene()?;
+    stroke_input(&mut app, "id:Fill color", "CC7733")?;
+    for (id, color) in [("id:layer-5", "CC7733"), ("id:layer-4", "D9D9D9")] {
+        app.press(id)?;
+        assert_eq!(
+            app.screen().input_text("id:Fill color")?,
+            Some(color),
+            "{id}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_unchanged_mixed_keeps_redo() -> Result<(), String> {
+    let mut app = solid_primary_scene()?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "42")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "100")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("42"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_same_kind_batch_and_undo() -> Result<(), String> {
+    let mut app = paint_selection_scene()?;
+    stroke_input(&mut app, "id:Fill color", "2255AA")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "37")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        app.press("id:swatch-Fill color")?;
+        assert_eq!(app.screen().input_text("id:Picker hex")?, Some("2255AA"));
+        assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("100"));
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+fn mixed_stroke_scene() -> Result<Headless, String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Stroke color")?;
+    stroke_input(&mut app, "id:Picker hex", "115599")?;
+    stroke_input(&mut app, "id:Picker opacity", "83")?;
+    app.press("id:Close color")?;
+    app.press("id:Remove stroke")?;
+    assert_eq!(app.screen().count("id:Stroke color")?, 0);
+    app.press_key("mod+a")?;
+    Ok(app)
+}
+
+fn check_inactive_stroke(app: &mut Headless) -> Result<(), String> {
+    app.press("id:layer-4")?;
+    assert_eq!(app.screen().count("id:Stroke color")?, 0);
+    app.press("id:Add stroke")?;
+    app.press("id:swatch-Stroke color")?;
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("115599"));
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("83"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_stroke_picker_skips_missing() -> Result<(), String> {
+    let mut app = mixed_stroke_scene()?;
+    app.press("id:swatch-Stroke color")?;
+    stroke_input(&mut app, "id:Picker hex", "DD7722")?;
+    app.press("id:Close color")?;
+    assert_eq!(app.screen().input_text("id:Stroke color")?, Some("DD7722"));
+    check_inactive_stroke(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_stroke_inline_skips_missing() -> Result<(), String> {
+    let mut app = mixed_stroke_scene()?;
+    stroke_input(&mut app, "id:Stroke color", "DD7722")?;
+    assert_eq!(app.screen().input_text("id:Stroke color")?, Some("DD7722"));
+    check_inactive_stroke(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_stroke_opacity_skips_missing() -> Result<(), String> {
+    let mut app = mixed_stroke_scene()?;
+    app.press("id:swatch-Stroke color")?;
+    stroke_input(&mut app, "id:Picker opacity", "34")?;
+    app.press("id:Close color")?;
+    check_inactive_stroke(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_stroke_key_skips_missing() -> Result<(), String> {
+    let mut app = mixed_stroke_scene()?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    stroke_input(&mut app, "id:Stroke alpha", "34")?;
+    app.press("id:swatch-Stroke color")?;
+    stroke_input(&mut app, "id:Picker hex", "DD7722")?;
+    app.press("id:Close color")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add stroke")?;
+    app.press("id:time-1000")?;
+    assert_eq!(app.screen().input_text("id:Stroke alpha")?, Some("83"));
+    assert_eq!(app.screen().input_text("id:Stroke color")?, Some("115599"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_stroke_visible_batch_and_undo() -> Result<(), String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:swatch-Stroke color")?;
+    stroke_input(&mut app, "id:Picker hex", "DD7722")?;
+    stroke_input(&mut app, "id:Picker opacity", "73")?;
+    stroke_input(&mut app, "id:Picker opacity", "27")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        app.press("id:swatch-Stroke color")?;
+        assert_eq!(app.screen().input_text("id:Picker hex")?, Some("DD7722"));
+        assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("73"));
+        app.press("id:Close color")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_stroke_missing_does_not_consume_redo() -> Result<(), String> {
+    let mut app = mixed_stroke_scene()?;
+    app.press("id:swatch-Stroke color")?;
+    stroke_input(&mut app, "id:Picker opacity", "54")?;
+    stroke_input(&mut app, "id:Picker opacity", "29")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Stroke color")?;
+    stroke_input(&mut app, "id:Picker opacity", "54")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    app.press("id:swatch-Stroke color")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("29"));
+    app.press("id:Close color")?;
+    check_inactive_stroke(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_solid_inline_alpha_skips_gradient() -> Result<(), String> {
+    let mut app = solid_primary_scene()?;
+    app.press("id:tool-false-2")?;
+    stroke_input(&mut app, "id:Fill alpha", "34")?;
+    assert_eq!(app.screen().input_text("id:Fill alpha")?, Some("34"));
+    app.press("id:layer-4")?;
+    assert_eq!(app.screen().input_text("id:Fill alpha")?, Some("81"));
+    Ok(())
+}
+
+fn inactive_stroke_geometry() -> Result<Headless, String> {
+    let mut app = stroke_scene()?;
+    app.press("id:layer-4")?;
+    stroke_input(&mut app, "id:Stroke weight", "7")?;
+    choose_stroke_option(&mut app, "Stroke position", 2)?;
+    app.press("id:Remove stroke")?;
+    app.press_key("mod+a")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_inactive_not_mixed() -> Result<(), String> {
+    let app = inactive_stroke_geometry()?;
+    assert_eq!(app.screen().input_text("id:Stroke weight")?, Some("1"));
+    assert!(app.shows("Inside"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_inactive_preserves_width() -> Result<(), String> {
+    let mut app = inactive_stroke_geometry()?;
+    stroke_input(&mut app, "id:Stroke weight", "2.75")?;
+    assert_eq!(app.screen().input_text("id:Stroke weight")?, Some("2.75"));
+    app.press("id:layer-4")?;
+    app.press("id:Add stroke")?;
+    assert_eq!(app.screen().input_text("id:Stroke weight")?, Some("7"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_inactive_preserves_position() -> Result<(), String> {
+    let mut app = inactive_stroke_geometry()?;
+    choose_stroke_option(&mut app, "Stroke position", 1)?;
+    app.press("id:layer-4")?;
+    app.press("id:Add stroke")?;
+    assert!(app.shows("Outside"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_inactive_preserves_dash_pattern() -> Result<(), String> {
+    let mut app = inactive_stroke_geometry()?;
+    app.press("id:Stroke settings")?;
+    app.press("id:Line style")?;
+    app.press("id:Custom")?;
+    stroke_input(&mut app, "id:Dash pattern", "3 4 5 6")?;
+    app.press("id:Close settings")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add stroke")?;
+    app.press("id:Stroke settings")?;
+    assert_eq!(app.screen().count("id:Dash pattern")?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_inactive_width_key() -> Result<(), String> {
+    let mut app = inactive_stroke_geometry()?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    stroke_input(&mut app, "id:Stroke weight", "12")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add stroke")?;
+    app.press("id:time-1000")?;
+    assert_eq!(app.screen().input_text("id:Stroke weight")?, Some("7"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_inactive_sides_and_redundant_width_keep_redo() -> Result<(), String> {
+    let mut app = inactive_stroke_geometry()?;
+    choose_stroke_option(&mut app, "Stroke sides", 1)?;
+    stroke_input(&mut app, "id:Stroke weight", "4")?;
+    app.press_key("mod+z")?;
+    stroke_input(&mut app, "id:Stroke weight", "1")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text("id:Stroke weight")?, Some("4"));
+    app.press("id:layer-4")?;
+    app.press("id:Add stroke")?;
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().count("id:Stroke sides mixed")?, 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_inactive_dash_gap_is_excluded_from_mixed_value_and_edit() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    for (id, gap) in [("id:layer-5", "9"), ("id:layer-4", "13")] {
+        app.press(id)?;
+        app.press("id:Stroke settings")?;
+        app.press("id:Line style")?;
+        app.press("id:Dashed")?;
+        stroke_input(&mut app, "id:Dash gap", gap)?;
+        app.press("id:Close settings")?;
+    }
+    app.press("id:Remove stroke")?;
+    app.press_key("mod+a")?;
+    app.press("id:Stroke settings")?;
+    assert_eq!(app.screen().input_text("id:Dash gap")?, Some("9"));
+    stroke_input(&mut app, "id:Dash gap", "17")?;
+    assert_eq!(app.screen().input_text("id:Dash gap")?, Some("17"));
+    app.press("id:Close settings")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add stroke")?;
+    app.press("id:Stroke settings")?;
+    assert_eq!(app.screen().input_text("id:Dash gap")?, Some("13"));
+    Ok(())
+}
+
+fn inactive_fill_scene(action: &str) -> Result<Headless, String> {
+    let mut app = paint_selection_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker hex", "115599")?;
+    stroke_input(&mut app, "id:Picker opacity", "83")?;
+    app.press("id:Close color")?;
+    app.press(action)?;
+    app.press_key("mod+a")?;
+    Ok(app)
+}
+
+fn check_inactive_fill(app: &mut Headless) -> Result<(), String> {
+    app.press("id:layer-4")?;
+    assert_eq!(app.screen().count("id:Fill color")?, 0);
+    app.press("id:Add fill")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("115599"));
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("83"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_fill_hidden_inline() -> Result<(), String> {
+    let mut app = inactive_fill_scene("id:Toggle fill")?;
+    stroke_input(&mut app, "id:Fill color", "CC7733")?;
+    assert_eq!(app.screen().input_text("id:Fill color")?, Some("CC7733"));
+    check_inactive_fill(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_fill_removed_picker() -> Result<(), String> {
+    let mut app = inactive_fill_scene("id:Remove fill")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker hex", "CC7733")?;
+    app.press("id:Close color")?;
+    check_inactive_fill(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_fill_opacity() -> Result<(), String> {
+    let mut app = inactive_fill_scene("id:Remove fill")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "27")?;
+    app.press("id:Close color")?;
+    check_inactive_fill(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_fill_key() -> Result<(), String> {
+    let mut app = inactive_fill_scene("id:Toggle fill")?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    stroke_input(&mut app, "id:Fill alpha", "27")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add fill")?;
+    app.press("id:time-1000")?;
+    assert_eq!(app.screen().input_text("id:Fill alpha")?, Some("83"));
+    Ok(())
+}
+
+fn inactive_gradient_scene() -> Result<Headless, String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker hex", "115599")?;
+    app.press("id:stop-1")?;
+    stroke_input(&mut app, "id:Picker hex", "CC7733")?;
+    app.press("id:Close color")?;
+    app.press("id:Toggle fill")?;
+    app.press_key("mod+a")?;
+    app.press("id:swatch-Fill color")?;
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_gradient_not_mixed() -> Result<(), String> {
+    let app = inactive_gradient_scene()?;
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("315"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_gradient_rotate() -> Result<(), String> {
+    let mut app = inactive_gradient_scene()?;
+    app.press("id:Rotate gradient")?;
+    app.press("id:Close color")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add fill")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("30"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_gradient_reverse() -> Result<(), String> {
+    let mut app = inactive_gradient_scene()?;
+    app.press("id:Reverse gradient")?;
+    app.press("id:Close color")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add fill")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Picker hex")?, Some("115599"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_fill_undo_redo() -> Result<(), String> {
+    let mut app = inactive_fill_scene("id:Toggle fill")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Picker opacity", "41")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+z")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("100"));
+    stroke_input(&mut app, "id:Picker opacity", "100")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+shift+z")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Picker opacity")?, Some("41"));
+    app.press("id:Close color")?;
+    check_inactive_fill(&mut app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn paint_selection_inactive_gradient_key_ignores_hidden_stops() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-4")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Add stop")?;
+    stroke_input(&mut app, "id:Stop position", "25")?;
+    app.press("id:Close color")?;
+    app.press("id:Toggle fill")?;
+    app.press_key("mod+a")?;
+    app.press("id:tool-false-2")?;
+    app.press("id:Auto key")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    app.press("id:Reverse gradient")?;
+    app.press("id:Rotate gradient")?;
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("45"));
+    app.press("id:Close color")?;
+    app.press("id:layer-4")?;
+    app.press("id:Add fill")?;
+    app.press("id:time-1000")?;
+    app.press("id:swatch-Fill color")?;
+    assert_eq!(app.screen().input_text("id:Gradient angle")?, Some("30"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn gradient_match_after_removing_translucent_stop() -> Result<(), String> {
+    let mut app = linear_gradient_scene()?;
+    app.press("id:layer-4")?;
+    stroke_input(&mut app, "id:Width", "84")?;
+    app.press("id:swatch-Fill color")?;
+    stroke_input(&mut app, "id:Gradient angle", "315")?;
+    app.press("id:Add stop")?;
+    stroke_input(&mut app, "id:Picker opacity", "32")?;
+    app.press("id:Remove stop")?;
+    app.press("id:Close color")?;
+    app.press_key("mod+k")?;
+    app.type_text("id:actions-query", "Select all with same fill")?;
+    app.submit("id:actions-query")?;
+    assert_eq!(app.screen().input_text("id:Width")?, Some("Mixed"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn stroke_match_after_switching_to_bevel() -> Result<(), String> {
+    let mut app = stroke_scene()?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        if id == "id:layer-4" {
+            stroke_input(&mut app, "id:Width", "84")?;
+        }
+        app.press("id:Stroke settings")?;
+        if id == "id:layer-4" {
+            app.press("id:Miter")?;
+            stroke_input(&mut app, "id:Miter angle", "45")?;
+            assert_eq!(app.screen().input_text("id:Miter angle")?, Some("45°"));
+        }
+        app.press("id:Bevel")?;
+        app.press("id:Close settings")?;
+    }
+    app.press("id:tool-false-0")?;
+    app.press_key("mod+k")?;
+    app.type_text("id:actions-query", "Select all with same stroke")?;
+    app.submit("id:actions-query")?;
+    assert_eq!(app.screen().input_text("id:Width")?, Some("Mixed"));
+    Ok(())
+}
+
+fn text_multi_scene() -> Result<Headless, String> {
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<crate::App>());
+    config.environment.os = Os::Windows;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport.width = px(1440.);
+    config.viewport.height = px(1400.);
+    let mut app = Headless::start(config).unwrap();
+    app.first_render()?;
+    app.press("id:add-page")?;
+    for x in [160., 400.] {
+        app.press_key("t")?;
+        app.press_at("id:canvas", point(px(x), px(200.)))?;
+        app.type_text("id:inline-text", "Sample")?;
+        app.press_key("escape")?;
+    }
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_multi_spacing_and_undo() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    let field = "id:Letter spacing";
+    stroke_input(&mut app, field, "1.25")?;
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    stroke_input(&mut app, field, "-0.5")?;
+    assert_eq!(app.screen().input_text(field)?, Some("-0.5"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_multi_auto_line_height() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    let field = "id:Line height";
+    let auto = app.screen().input_text(field)?.unwrap().to_owned();
+    app.press_key("mod+a")?;
+    stroke_input(&mut app, field, "30.25")?;
+    app.press("id:layer-4")?;
+    assert_eq!(app.screen().input_text(field)?, Some("30.25"));
+    app.press_key("mod+a")?;
+    stroke_input(&mut app, field, "Auto")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        assert_eq!(app.screen().input_text(field)?, Some(auto.as_str()));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_multi_same_size_keeps_redo() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    app.press_key("mod+a")?;
+    let field = "id:Font size";
+    stroke_input(&mut app, field, "17.5")?;
+    stroke_input(&mut app, field, "23")?;
+    app.press_key("mod+z")?;
+    stroke_input(&mut app, field, "17.5")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("23"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_multi_repeat_preset_keeps_redo() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    app.press_key("mod+a")?;
+    let field = "id:Font size";
+    stroke_input(&mut app, field, "16")?;
+    stroke_input(&mut app, field, "21")?;
+    app.press_key("mod+z")?;
+    app.press("id:Size presets")?;
+    app.press("id:Size presets-6")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("21"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_multi_paragraph_spacing() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    app.press_key("mod+a")?;
+    let field = "id:Paragraph spacing";
+    stroke_input(&mut app, field, "6.125")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        assert_eq!(app.screen().input_text(field)?, Some("6.125"));
+    }
+    Ok(())
+}
+
+fn text_layout_pair() -> Result<Headless, String> {
+    let mut app = text_multi_scene()?;
+    stroke_input(&mut app, "id:Width", "140")?;
+    Ok(app)
+}
+
+fn text_layout_matched(app: &mut Headless) -> Result<bool, String> {
+    // A second rapid press on the same tree row can activate inline rename.
+    app.press("id:layer-4")?;
+    app.press("id:layer-5")?;
+    assert_eq!(app.screen().input_text("id:Width")?, Some("140"));
+    app.press_key("mod+k")?;
+    app.type_text("id:actions-query", "Select all with same text properties")?;
+    app.submit("id:actions-query")?;
+    Ok(app.screen().input_text("id:Width")? == Some("Mixed"))
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_layout_horizontal_multi() -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    assert!(text_layout_matched(&mut app)?);
+    app.press("id:tool-false-0")?;
+    app.press("id:Text align Right")?;
+    assert!(text_layout_matched(&mut app)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_layout_vertical_mixed_undo() -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    app.press("id:tool-false-0")?;
+    app.press("id:Text align Bottom")?;
+    assert!(!text_layout_matched(&mut app)?);
+    app.press_key("mod+a")?;
+    app.press("id:Text align Bottom")?;
+    assert!(text_layout_matched(&mut app)?);
+    app.press_key("mod+z")?;
+    assert!(!text_layout_matched(&mut app)?);
+    app.press_key("mod+shift+z")?;
+    assert!(text_layout_matched(&mut app)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_layout_line_limit_multi() -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    let field = "id:Maximum lines";
+    stroke_input(&mut app, field, "3")?;
+    app.press_key("mod+a")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    stroke_input(&mut app, field, "2")?;
+    assert!(text_layout_matched(&mut app)?);
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_layout_decoration_multi() -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    app.press("Underline")?;
+    assert!(!text_layout_matched(&mut app)?);
+    app.press_key("mod+a")?;
+    app.press("Strike")?;
+    assert!(text_layout_matched(&mut app)?);
+    app.press_key("mod+z")?;
+    assert!(!text_layout_matched(&mut app)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_layout_mixed_bold() -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    app.press("id:Bold")?;
+    app.press_key("mod+a")?;
+    let field = "id:Font weight";
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    app.press("id:Bold")?;
+    assert_eq!(app.screen().input_text(field)?, Some("700"));
+    app.press("id:Bold")?;
+    assert_eq!(app.screen().input_text(field)?, Some("400"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("700"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_layout_menu_bold_and_undo() -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    app.press("id:Bold")?;
+    app.press_key("mod+a")?;
+    app.press("id:Main menu")?;
+    app.press("id:main-6")?;
+    app.press("id:command-Bold")?;
+    let field = "id:Font weight";
+    assert_eq!(app.screen().input_text(field)?, Some("700"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("Mixed"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_layout_repeated_line_limit_preserves_redo() -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    app.press_key("mod+a")?;
+    let field = "id:Maximum lines";
+    stroke_input(&mut app, field, "2")?;
+    stroke_input(&mut app, field, "4")?;
+    app.press_key("mod+z")?;
+    stroke_input(&mut app, field, "2")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text(field)?, Some("4"));
+    Ok(())
+}
+
+fn text_details_toggle(field: &str) -> Result<(), String> {
+    let mut app = text_layout_pair()?;
+    app.press_key("mod+a")?;
+    app.press("id:Type details")?;
+    app.press(field)?;
+    assert!(text_layout_matched(&mut app)?);
+    app.press_key("mod+z")?;
+    app.press("id:layer-4")?;
+    app.press("id:Type details")?;
+    app.press(field)?;
+    assert!(!text_layout_matched(&mut app)?);
+    app.press_key("mod+a")?;
+    app.press("id:Type details")?;
+    app.press(field)?;
+    assert!(text_layout_matched(&mut app)?);
+    app.press_key("mod+z")?;
+    assert!(!text_layout_matched(&mut app)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_details_small_caps() -> Result<(), String> {
+    text_details_toggle("id:Small caps")
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_details_kerning() -> Result<(), String> {
+    text_details_toggle("id:Kerning")
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_details_list_multi() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    app.press_key("mod+a")?;
+    app.press("id:Type details")?;
+    app.press("id:Bullets")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        assert_eq!(
+            app.screen().input_text("id:Text content")?,
+            Some("• Sample")
+        );
+    }
+    app.press_key("mod+z")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        assert_eq!(app.screen().input_text("id:Text content")?, Some("Sample"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_details_repeat_family_keeps_redo() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    app.press_key("mod+a")?;
+    let pick = |app: &mut Headless| -> Result<(), String> {
+        app.press("id:Font family")?;
+        app.type_text("id:Search fonts", "Lato")?;
+        app.press("id:Font family-7")
+    };
+    pick(&mut app)?;
+    stroke_input(&mut app, "id:Font size", "29")?;
+    app.press_key("mod+z")?;
+    pick(&mut app)?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text("id:Font size")?, Some("29"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated seeded UI environment"]
+fn text_details_mixed_list() -> Result<(), String> {
+    let mut app = text_multi_scene()?;
+    app.press("id:Type details")?;
+    app.press("id:Numbered list")?;
+    app.press_key("mod+a")?;
+    if app.screen().count("id:Numbered list")? == 0 {
+        app.press("id:Type details")?;
+    }
+    app.press("id:Numbered list")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        assert_eq!(
+            app.screen().input_text("id:Text content")?,
+            Some("1. Sample")
+        );
+    }
+    app.press_key("mod+a")?;
+    app.press("id:Type details")?;
+    app.press("id:Numbered list")?;
+    for id in ["id:layer-4", "id:layer-5"] {
+        app.press(id)?;
+        assert_eq!(app.screen().input_text("id:Text content")?, Some("Sample"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn text_axes_pair() -> Result<Headless, String> {
+    let mut app = text_layout_pair()?;
+    app.press_key("mod+a")?;
+    app.press("id:Font family")?;
+    app.type_text("id:Search fonts", "STIX Two Text")?;
+    app.press("id:font-STIX Two Text")?;
+    Ok(app)
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires isolated seeded UI environment and variable STIX Two Text"]
+fn text_axes_multi_weight() -> Result<(), String> {
+    let mut app = text_axes_pair()?;
+    app.press("id:Type details")?;
+    stroke_input(&mut app, "id:axis-wght", "575")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("575"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("400"));
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires isolated seeded UI environment and variable STIX Two Text"]
+fn text_axes_reset_multi() -> Result<(), String> {
+    let mut app = text_axes_pair()?;
+    stroke_input(&mut app, "id:Font weight", "625")?;
+    app.press("id:Type details")?;
+    app.press("Reset axes")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("400"));
+    app.press_key("mod+z")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("625"));
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires isolated seeded UI environment and variable STIX Two Text"]
+fn text_axes_mixed_weight() -> Result<(), String> {
+    let mut app = text_axes_pair()?;
+    app.press("id:layer-4")?;
+    stroke_input(&mut app, "id:Font weight", "525")?;
+    app.press_key("mod+a")?;
+    app.press("id:Type details")?;
+    assert_eq!(app.screen().input_text("id:axis-wght")?, Some("Mixed"));
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires isolated seeded UI environment and variable STIX Two Text"]
+fn text_axes_skip_other_family() -> Result<(), String> {
+    let mut app = text_axes_pair()?;
+    app.press("id:layer-4")?;
+    app.press("id:Font family")?;
+    app.type_text("id:Search fonts", "Lato")?;
+    app.press("id:Font family-7")?;
+    stroke_input(&mut app, "id:Font weight", "700")?;
+    app.press_key("mod+a")?;
+    app.press("id:Type details")?;
+    assert_eq!(app.screen().input_text("id:axis-wght")?, Some("400"));
+    stroke_input(&mut app, "id:axis-wght", "550")?;
+    app.press("id:layer-4")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("700"));
+    app.press("id:layer-5")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("550"));
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires isolated seeded UI environment and variable STIX Two Text"]
+fn text_axes_clamp_and_redo() -> Result<(), String> {
+    let mut app = text_axes_pair()?;
+    app.press("id:Type details")?;
+    stroke_input(&mut app, "id:axis-wght", "950")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("700"));
+    app.press_key("mod+z")?;
+    if app.screen().count("id:axis-wght")? == 0 {
+        app.press("id:Type details")?;
+    }
+    stroke_input(&mut app, "id:axis-wght", "100")?;
+    app.press_key("mod+shift+z")?;
+    assert_eq!(app.screen().input_text("id:Font weight")?, Some("700"));
+    Ok(())
+}

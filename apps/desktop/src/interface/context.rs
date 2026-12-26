@@ -17,14 +17,8 @@ fn stack_hits(
             blocked[i] = true;
             continue;
         }
-        let inside = gestures::drop_hit(l, x, y);
-        blocked[i] = l.clip && !visibility.ignore_clips && !inside;
-        let hit = if !l.filled && l.has_vector_path() {
-            drawing::stroke_hit(l, x, y, zoom)
-        } else {
-            inside
-        };
-        if hit {
+        blocked[i] = l.clip && !visibility.ignore_clips && !gestures::drop_hit(l, x, y);
+        if gestures::body_hit(l, x, y, zoom) {
             hits.push(i);
         }
     }
@@ -55,6 +49,13 @@ fn context_stack_tracks_frontmost_branches_and_visible_geometry() {
     let hits = |ls: &[Layer], x, y| stack_hits(ls, &[0, 1, 2, 3], x, y, 1., Default::default());
     assert_eq!(hits(&ls, 50., 50.), [1, 2, 0]);
     assert_eq!(hits(&ls, 1., 1.), [0]);
+    ls[1].filled = false;
+    ls[1].stroke = true;
+    assert_eq!(hits(&ls, 50., 50.), [1, 2, 0]);
+    ls[2].visible = false;
+    assert_eq!(hits(&ls, 50., 50.), [0]);
+    assert_eq!(hits(&ls, 50., 1.), [1, 0]);
+    ls[2].visible = true;
     ls[1].clip = false;
     assert_eq!(hits(&ls, 1., 1.), [1, 2, 0]);
     ls[1].visible = false;

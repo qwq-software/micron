@@ -608,45 +608,13 @@ pub(super) fn color(
     };
     let apply = move |s: &str| {
         if let Some(value) = numeric::hex_color(s, false) {
-            if ed.motion.recording() && !accent {
-                ed.record_pose(ed.ids(), true, |l| {
-                    if id == "Stroke color" {
-                        l.style.stroke_color = value
-                    } else {
-                        l.fill = value
-                    }
-                });
-                return;
+            if id == "Stroke color" {
+                paint::edit_stroke_color(ed, value);
+            } else if accent {
+                ed.edit_matching(|l| l.accent != value, |l| l.accent = value);
+            } else {
+                paint::edit_fill_color(ed, value);
             }
-            ed.edit_matching(
-                |l| {
-                    if id == "Stroke color" {
-                        l.style.stroke_color != value
-                    } else if accent {
-                        l.accent != value
-                    } else {
-                        l.fill != value || !l.filled || l.style.bitmap.is_some()
-                    }
-                },
-                |l| {
-                    if id == "Stroke color" {
-                        l.style.stroke_color = value
-                    } else if accent {
-                        l.accent = value
-                    } else {
-                        if l.fill != value {
-                            l.bindings.remove("Fill");
-                        }
-                        if l.style.bitmap.take().is_some() {
-                            l.style.image_mode = 0;
-                            l.style.gradient = 0;
-                            l.style.clear_stops();
-                        }
-                        l.fill = value;
-                        l.filled = true
-                    }
-                },
-            )
         }
     };
     let stroke = id == "Stroke color";
@@ -843,28 +811,11 @@ pub(super) fn color(
                 .value(move || alpha().to_string())
                 .on_submit(move |s: &str| {
                     if let Some(value) = numeric::percent(s) {
-                        let set = |l: &mut Layer| {
-                            let alpha = if id == "Stroke color" {
-                                &mut l.style.stroke_alpha
-                            } else {
-                                &mut l.style.alpha
-                            };
-                            *alpha = value.clamp(0, 100)
-                        };
-                        if ed.motion.recording() && !accent {
-                            ed.record_pose(ed.ids(), true, set)
+                        if accent {
+                            let value = value.clamp(0, 100);
+                            ed.edit_matching(|l| l.style.alpha != value, |l| l.style.alpha = value);
                         } else {
-                            ed.edit_matching(
-                                |l| {
-                                    let current = if stroke {
-                                        l.style.stroke_alpha
-                                    } else {
-                                        l.style.alpha
-                                    };
-                                    current != value.clamp(0, 100)
-                                },
-                                set,
-                            )
+                            paint::edit_paint_alpha(ed, stroke, value);
                         }
                     }
                 }),

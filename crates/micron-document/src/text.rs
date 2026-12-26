@@ -377,31 +377,41 @@ fn width_cache_keys_include_style_offsets() {
     assert_eq!(calls.get(), 2);
 }
 
+fn list_marker(line: &str) -> (usize, bool) {
+    if line.starts_with("• ") {
+        return ("• ".len(), false);
+    }
+    let n = line.bytes().take_while(u8::is_ascii_digit).count();
+    if n > 0 && line[n..].starts_with(". ") {
+        return (n + 2, true);
+    }
+    (0, false)
+}
+
 impl Layer {
+    /// Empty layers and blank lines do not decide a multi-selection's list mode.
+    pub fn list_state(&self, numbered: bool) -> Option<bool> {
+        if self.kind != 4 {
+            return None;
+        }
+        let mut lines = self
+            .content
+            .split('\n')
+            .filter(|line| !line.is_empty())
+            .peekable();
+        lines.peek()?;
+        Some(lines.all(|line| {
+            let (n, num) = list_marker(line);
+            n > 0 && num == numbered
+        }))
+    }
+
     /// Use portable plain-text markers. Map byte ranges once after all edits,
     /// keeping the original rich text attached to the same graphemes.
     pub fn toggle_list(&mut self, numbered: bool) {
-        if self.kind != 4 || self.content.is_empty() {
+        let Some(remove) = self.list_state(numbered) else {
             return;
-        }
-        fn marker(line: &str) -> (usize, bool) {
-            if line.starts_with("• ") {
-                return ("• ".len(), false);
-            }
-            let n = line.bytes().take_while(u8::is_ascii_digit).count();
-            if n > 0 && line[n..].starts_with(". ") {
-                return (n + 2, true);
-            }
-            (0, false)
-        }
-        let remove = self
-            .content
-            .split('\n')
-            .filter(|p| !p.is_empty())
-            .all(|line| {
-                let (n, num) = marker(line);
-                n > 0 && num == numbered
-            });
+        };
         let mut text = String::new();
         let mut starts = vec![];
         let mut count = 0;
@@ -410,7 +420,7 @@ impl Layer {
             if offset > 0 {
                 text.push('\n')
             }
-            let (skip, _) = marker(line);
+            let (skip, _) = list_marker(line);
             if !remove && !line.is_empty() {
                 count += 1;
                 if numbered {
@@ -466,4 +476,20 @@ fn lists_and_indent_preserve_unicode() {
         wrap_indented("文字混排测试", 4, 2, 8, |s| s.chars().count() as i32),
         ["文字", "混排测试"]
     );
+}
+
+#[test]
+fn list_state_ignores_empty_lines_and_detects_mixed_markers() {
+    let mut l = Layer::new("Text", 0);
+    l.kind = 4;
+    l.content = "\n\n".into();
+    assert_eq!(l.list_state(true), None);
+    l.content = "\n1. 字体\n\n• Type\n".into();
+    assert_eq!(l.list_state(true), Some(false));
+    assert_eq!(l.list_state(false), Some(false));
+    l.toggle_list(true);
+    assert_eq!(l.content, "\n1. 字体\n\n2. Type\n");
+    assert_eq!(l.list_state(true), Some(true));
+    l.toggle_list(true);
+    assert_eq!(l.content, "\n字体\n\nType\n");
 }
