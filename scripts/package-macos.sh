@@ -57,7 +57,9 @@ cargo +stable build --locked --release -p micron --target aarch64-apple-darwin -
 bundle=target/Micron.app/Contents
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/micron -output "$bundle/MacOS/micron"
-lipo "$bundle/MacOS/micron" -verify_arch arm64 x86_64
+for arch in arm64 x86_64; do
+    lipo "$bundle/MacOS/micron" -verify_arch "$arch"
+done
 cp NOTICE.txt apps/desktop/icons/Micron.icns "$bundle/Resources/"
 python3 - "$version" <<'PY'
 import plistlib,sys
