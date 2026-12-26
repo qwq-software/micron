@@ -19,7 +19,7 @@ pub(super) fn shared<T: Copy + Eq>(ed: Editor, i: usize, read: impl Fn(&Layer) -
 fn all_selected(ed: Editor, accept: impl Fn(&Layer, &[Layer]) -> bool) -> bool {
     ed.layers.with(|ls| {
         let accepts = |id: usize| ls.get(id).is_some_and(|l| accept(l, ls));
-        ed.selected.get().is_some_and(&accepts)
+        ed.selected.get().is_some_and(accepts)
             && ed.others.with(|ids| ids.iter().copied().all(accepts))
     })
 }

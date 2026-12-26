@@ -29,6 +29,12 @@ pub enum Format {
 impl TryFrom<&str> for Format {
     type Error = &'static str;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+impl std::str::FromStr for Format {
+    type Err = &'static str;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "PNG" => Ok(Self::Png),
             "JPEG" => Ok(Self::Jpeg),
@@ -52,7 +58,12 @@ fn supported_formats_have_distinct_encoders() {
             Format::Html
         ]
     );
+    assert_eq!(
+        FORMATS.map(|label| label.parse::<Format>().unwrap()),
+        encoders
+    );
     assert!(Format::try_from("unknown").is_err());
+    assert!("unknown".parse::<Format>().is_err());
 }
 /// Encode one rendered document. The font resolver is called only for outputs that require it.
 pub fn encode(
